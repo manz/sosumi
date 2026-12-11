@@ -145,7 +145,7 @@ scale:  yld(s3, ESLOT)
 ; finish of point n - 1, which x03.acp's A10 <- Y:[e7] (fact 193) then scatters; x03.acp's
 ; template also loads s7 with that Y word (facts 190, 748).
 .macro im_pre5(N2, IN) {
-        pkf(s1, A4, s10, s3, s4, 0, s0, s0, 0, 0, 2, R2) ; xr; s10 = xi c
+        pkf(s1, A4, s10, s3, s4, 15, s15, s8, 2, 31, 2, R2) ; xr; s10 = xi c; s15 |= s8
         pkf(s4, A8, s6, s3, s5, 1, s9, s1, 0, 7, 3, R3) ; c; s6 = xi s; xr >>= c
         pkf(s3, A6, s2, s1, s4, 6, s2, s6, 0, 0, 3, R2) ; xi; s2 = xr c; s6 = re
         pkf(s5, A14, s0, s0, s0, 3, s9, s3, 0, 7, 2, R3) ; s; xi >>= c
@@ -163,17 +163,19 @@ scale:  yld(s3, ESLOT)
         rimm R3, #PSTEP
         rimm R4, #IN + N2 + 2
         ldi s15, #0
+        ldi s8, #0
         im_pre5(N2, IN)
+        ; |re| (s8) and |im| (s11) in the stores' third slots (code 0 m 7, fact 238); s8 joins
+        ; s15 in the next point's first load (code 31 m 2: or, 628), s11 in the jump's slot
 pre:    im_pre5(N2, IN)
         x03.acp A10, A0, e7, #1
-        pks(6, A10, 0, s0, s0, 0)
-        pks(10, A10, 0, s0, s0, 0)
-        im_trk(s6, s8)
-        x18.una s8, s10, #7, R13, s0
+        pks(6, A10, 8, s0, s6, 7) ; re; s8 = |re|
+        pks(10, A10, 11, s0, s10, 7) ; im; s11 = |im|
         pcond p3, R4, A4, #30   ; more: A4 != IN + N2 + 2
         jmp #3, #3, pre
-        x18.or s15, s15, s8     ; (delay slot)
+        x18.or s15, s15, s11    ; (delay slot)
         x18.eagu e7, e7, #AGU_INC ; (delay slot)
+        x18.or s15, s15, s8
 }
 
 ; RD = s<src> (the R write path of mem.sm's amov). Uses s13, e6.
