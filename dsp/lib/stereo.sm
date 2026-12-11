@@ -221,39 +221,34 @@ rgw2:   x18.eagu e10, e10, #AGU_INC
         x17.sty e7, #4, #0      ; len 0
 }
 
-; X[BUF ..] moved down by n = s6 >= 0 over 1024 words, rounded, 0 from 24 on. Uses s1, s4,
-; s11, s12, A4.
+; X[BUF ..] moved down by n = s6 >= 0 over 1024 words, rounded, 0 from 24 on. Three bundles a
+; word on x03's counted loop (x17 handbook §10 "Counted loop", reference.md x03.rep: stores s3
+; at X:[A8], A8 + 1, e11 counting through p3), software-pipelined: its first slot loads the
+; next word and steps A4 (pk), its second rounds it into s3 for the next pass's store, so the
+; loop reads X:[BUF + 1024] and drops it. 24 and up: xzero. Uses s1, s3, s4, s11, s12, e11,
+; p3, A4, A8, A9.
 .macro st_move(BUF) {
-        aimm_e(2, BUF)
-        ldi s11, #1024
         ldi s4, #24
         alu s4, s6, s4, #OP_SUB
         ptst p3, s0, #LT4, #PTST ; n < 24
         jmp #3, #3, mshift
         alu s12, s6, s0, #OP_ADD ; (delay slot) n
-        nop()
-        alu s4, s0, s0, #OP_ADD ; stx An, s0 stores the X latch (x17 fact 709)
-mz:     stx A4, s4
-        x02.ainc #4, #4
-        alu s11, s11, s14, #OP_SUB
-        alu s4, s11, s0, #OP_ADD
-        ptst p3, s0, #EQ4, #PTST
-        jmp #IF_NOT, #3, mz
-        alu s4, s0, s0, #OP_ADD ; (delay slot) 0 again for the store
-        nop()
+        ldi s11, #1024 - 2      ; (delay slot)
+        xzero(BUF, 1024)
         jmp #ALWAYS, #0, mdone
         nop()
         nop()
-mshift: x19.xrd s1, #4
-        alu s1, s12, s1, #ASRRS
-        stx A4, s1
+mshift: aimm_e(2, BUF)
+        aimm_e(4, BUF)
+        x19.xrd s1, #4          ; w0
         x02.ainc #4, #4
-        alu s11, s11, s14, #OP_SUB
-        alu s4, s11, s0, #OP_ADD
-        ptst p3, s0, #EQ4, #PTST
-        jmp #IF_NOT, #3, mshift
-        nop()
-        nop()
+        alu s3, s12, s1, #ASRRS ; w0 moved
+        x17.mve e11, s11        ; e11 = 1023
+        alu s4, s0, s14, #OP_SUB
+        ptst p3, s0, #LT4, #PTST ; p3 = 1
+        x03.rep p3              ; X:[A8] = s3, A8 + 1
+        pk(s1, A4, s0, s0, s0, 0, s0, s0, 0, 0) ; (delay slot) the next word, A4 + 1
+        alu s3, s12, s1, #ASRRS ; (delay slot) moved
 mdone:
 }
 
