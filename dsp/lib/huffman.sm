@@ -39,36 +39,30 @@ step:   alu s7, s10, s11, #OP_SUB ; sh = avail - w, negative when fewer are cach
         alu s12, s2, s15, #OP_SUB ; f - 16
         ptst p3, s0, #LT12, #PTST ; p3 = leaf
         jmp #3, #3, leaf
-        nop()
-        nop()
+        alu s12, s10, s2, #OP_SUB ; (delay slot) leaf: avail - f
+        ptst p3, s0, #LT12, #PTST ; (delay slot) leaf: f past the cached bits (redone below if not)
         alu s12, s7, s0, #OP_ADD
         ptst p3, s0, #LT12, #PTST ; pointer with sh < 0: w bits not all cached
         jmp #IF_NOT, #3, ptr
-        nop()
-        nop()
+        alu s12, s6, s5, #ASR   ; (delay slot) pointer: consume w bits, t << sh
+        nop()                   ; (delay slot)
         refill()
         jmp #ALWAYS, #0, step
         nop()
         nop()
 ptr:    alu s1, s3, s13, #OP_ADD ; pointer: next table
-        alu s11, s2, s15, #OP_SUB ; pointer: its width, f - 16
-        alu s12, s6, s5, #ASR   ; pointer: consume w bits, t << sh
-        alu s9, s9, s12, #OP_SUB ;          cache keeps the low sh bits
-        alu s10, s7, s0, #OP_ADD ;          avail = sh
+        alu s10, s7, s0, #OP_ADD ; avail = sh
         jmp #ALWAYS, #0, step
-        nop()
-        nop()
-leaf:   alu s12, s10, s2, #OP_SUB ; avail - f
-        ptst p3, s0, #LT12, #PTST ; f past the cached bits: the zero padding chose it
-        jmp #IF_NOT, #3, take
-        nop()
-        nop()
+        alu s11, s2, s15, #OP_SUB ; (delay slot) pointer: its width, f - 16
+        alu s9, s9, s12, #OP_SUB ; (delay slot) the cache keeps the low sh bits
+leaf:   jmp #IF_NOT, #3, take ; f within the cached bits (else the zero padding chose it)
+        alu s12, s2, s0, #OP_ADD ; (delay slot) f, for take
+        alu s2, s13, s0, #OP_ADD ; (delay slot) the value, kept past getbits_s; a refill's step reloads s2
         refill()
         jmp #ALWAYS, #0, step
         nop()
         nop()
-take:   alu s11, s2, s0, #OP_ADD ; consume f bits
-        alu s2, s13, s0, #OP_ADD ; keep the value past getbits_s
+take:   alu s11, s12, s0, #OP_ADD ; consume f bits
         getbits_s(s13)
         alu dst, s2, s0, #OP_ADD
 }
