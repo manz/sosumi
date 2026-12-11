@@ -84,8 +84,8 @@
         rimm R7, #(1 - 2 * FALL) * (LONG + 4 * (1 - LONG))
         ldi s12, #2
         pkf(s3, A6, s0, s0, s0, 0, s0, s0, 0, 0, 2, R7) ; w
-sl:     pk(s1, A4, s0, s0, s0, 4, s12, s3, 0, 7) ; t; s4 = rshr(w, 2)
-        pkf(s3, A6, s5, s1, s4, 0, s0, s0, 0, 0, 2, R7) ; the next w; t w
+        pk(s1, A4, s0, s0, s0, 4, s12, s3, 0, 7) ; t; s4 = rshr(w, 2)
+sl:     pkf(s3, A6, s5, s1, s4, 0, s0, s0, 0, 0, 2, R7) ; the next w; t w
         pk(s1, A4, s0, s0, s0, 4, s12, s3, 0, 7)
         pks(5, A8, 0, s0, s0, 0)
         pkf(s3, A6, s5, s1, s4, 0, s0, s0, 0, 0, 2, R7)
@@ -98,7 +98,7 @@ sl:     pk(s1, A4, s0, s0, s0, 4, s12, s3, 0, 7) ; t; s4 = rshr(w, 2)
         pcond p3, R4, A4, #30   ; more: A4 != T + COUNT (four words a pass)
         jmp #3, #3, sl
         pks(5, A8, 0, s0, s0, 0) ; (delay slot)
-        nop()                   ; (delay slot)
+        pk(s1, A4, s0, s0, s0, 4, s12, s3, 0, 7) ; (delay slot) the next t; s4 = rshr(w, 2)
         jmp #ALWAYS, #0, done
         nop()
         nop()
