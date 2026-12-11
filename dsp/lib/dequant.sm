@@ -400,9 +400,13 @@ nz:     pk(s0, A0, s0, s0, s0, 1, s0, s8, 7, 0) ; |q|
         alu s5, s5, s11, #OP_ADD ; min(n, 23)
         pk(s0, A0, s0, s0, s0, 6, s5, s6, 0, 7) ; v = rshr(P, n)
         pk(s0, A0, s6, s6, s4, 0, s0, s0, 0, 0) ; the sign
-        jmp #ALWAYS, #0, cnext
-        pks(6, A3, 0, s0, s0, 0) ; (delay slot)
-        nop()                   ; (delay slot)
+        pks(6, A3, 0, s0, s0, 0)
+        jmp #3, #5, co          ; cnext's step (p5 from co's slot)
+        pk(s8, A2, s0, s0, s0, 0, s0, s0, 0, 0) ; (delay slot) the next q
+        ptst p3, s0, #EQ8, #PTST ; (delay slot)
+        jmp #ALWAYS, #0, cod
+        nop()
+        nop()
 big:    alu s11, s8, s0, #OP_ADD
         dq_mant()
         yld(s4, DQ_GB)
