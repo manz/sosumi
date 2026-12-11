@@ -372,14 +372,13 @@ win:    yld(s4, DQ_WL)
         jmp #ALWAYS, #0, fsx    ; the constants, then the first q at cnext
         nop()
         nop()
-co:     ptst p3, s0, #EQ8, #PTST
-        jmp #IF_NOT, #3, nz
+        ; per q: p3 = (q == 0), set beside its load; p5 = another q follows (the run end in R4)
+co:     jmp #IF_NOT, #3, nz
         x02.aa A3, A2, R5, #2, A0, A0 ; (delay slot) A3 = q's DQ_OUT word
-        nop()                   ; (delay slot)
-cnext:  pcond p3, R4, A2, #30   ; more: A2 != the end
-        jmp #3, #3, co
+        pcond p5, R4, A2, #30   ; (delay slot) more: A2 != the end
+cnext:  jmp #3, #5, co
         pk(s8, A2, s0, s0, s0, 0, s0, s0, 0, 0) ; (delay slot) the next q
-        nop()                   ; (delay slot)
+        ptst p3, s0, #EQ8, #PTST ; (delay slot)
         jmp #ALWAYS, #0, cod
         nop()
         nop()
@@ -422,8 +421,8 @@ big:    alu s11, s8, s0, #OP_ADD
 put:    stx A3, s6
 fsx:    dq_fset()
         jmp #ALWAYS, #0, cnext
-        nop()
-        nop()
+        pcond p5, R4, A2, #30   ; (delay slot) more: a run's first q, or one past a big q
+        nop()                   ; (delay slot)
 cod:    yld(s3, DQ_CW)
         yld(s4, DQ_WIN)
         alu s3, s3, s4, #OP_ADD
