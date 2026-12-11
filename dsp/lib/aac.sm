@@ -789,9 +789,7 @@ gain:   getbits(s3, 1)          ; gain_control_data_present
         jmp #IF_NOT, #3, SYN
         nop()
         nop()
-        ak_walk(ESC)
-        ak_ycopy(CUR + R_BOOK, AAC_BOOK, 129)
-        ak_ycopy(CUR + R_SF, AAC_SF, 128)
+        ak_walk(ESC)            ; the band lists are already CUR's (AAC_BOOK, AAC_SF)
         ak_rsave()
         ak_pulse()
         yld(s3, CUR + R_GRP)
