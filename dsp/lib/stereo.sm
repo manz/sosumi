@@ -338,20 +338,25 @@ msrun:  ldy s9, e7              ; start
         ldi s4, #ST_R
         alu s4, s4, s9, #OP_ADD
         amov_e(3, s4)
-msw:    x19.xrd s1, #4
-        x19.xrd s5, #6
-        alu s7, s1, s5, #OP_ADD
-        alu s8, s1, s5, #OP_SUB
-        stx A4, s7
-        stx A6, s8
-        x02.ainc #4, #4
-        x02.ainc #6, #6
-        alu s10, s10, s14, #OP_SUB
-        alu s4, s10, s0, #OP_ADD
-        ptst p3, s0, #EQ4, #PTST
-        jmp #IF_NOT, #3, msw
-        nop()
-        nop()
+        alu s4, s9, s10, #OP_ADD
+        rset_k(R4, s4, ST_L)    ; R4 = the run's end in ST_L
+        x02.aa A4, A4, R0, #2, A5, A0 ; the store pointers on the load pointers
+        x02.aa A6, A6, R0, #2, A7, A0
+        ; l + r to ST_L, l - r to ST_R, six bundles a pair: the next pair loads in the back
+        ; edge's slots (pk, A4 and A6 stepping; one pair past the run is read and dropped), each
+        ; store's third slot makes the next value (pks, x17 handbook §10)
+        pk(s1, A4, s0, s0, s0, 0, s0, s0, 0, 0) ; l
+        pk(s5, A6, s0, s0, s0, 0, s0, s0, 0, 0) ; r
+        jmp #ALWAYS, #0, msp
+        alu s7, s1, s5, #OP_ADD ; (delay slot) l + r
+        nop()                   ; (delay slot)
+msw:    pks(8, A7, 7, s1, s5, 0) ; ST_R = the last l - r; s7 = l + r
+msp:    pcond p3, R4, A4, #30   ; more: A4 != the end
+        pks(7, A5, 8, s1, s5, 5) ; ST_L = l + r; s8 = l - r
+        jmp #3, #3, msw
+        pk(s1, A4, s0, s0, s0, 0, s0, s0, 0, 0) ; (delay slot) the next l
+        pk(s5, A6, s0, s0, s0, 0, s0, s0, 0, 0) ; (delay slot) the next r
+        pks(8, A7, 0, s0, s0, 0) ; ST_R = the run's last l - r
         jmp #ALWAYS, #0, msrun
         nop()
         nop()
