@@ -190,14 +190,20 @@ done:
         ldi s13, #1024
         alu s12, s12, s13, #OP_ADD
         win_rset(s12, R4)       ; R4 = OVL + 1024
+        ; two samples a pass (1024 is even): the first's saturating shift rides in the second's
+        ; overlap load (pk code 7 with s9 = -8, as alu ASRRS: fact 730)
         pk(s5, A4, s0, s0, s0, 0, s0, s0, 0, 0)
 wo:     pk(s6, A8, s0, s0, s0, 0, s0, s0, 0, 0)
-        pkn(s5, A4, s0, s0, s0, 7, s5, s6, 0, 4, 5) ; the next; rshr(b + overlap, 5)
-        alu s7, s9, s7, #ASRRS  ; v << 8, saturated at 24 bits
+        pkn(s5, A4, s0, s0, s0, 7, s5, s6, 0, 4, 5) ; the next b; v = rshr(b + overlap, 5)
+        pk(s6, A8, s0, s0, s0, 7, s9, s7, 0, 7) ; the next overlap; v << 8, saturated at 24 bits
+        pkn(s5, A4, s0, s0, s0, 4, s5, s6, 0, 4, 5) ; the next b; v' = rshr(b + overlap, 5)
+        alu s7, s10, s7, #ASR   ; >> 8: clamp(v)
+        x17.stys e7, #7, #0, e7, R6
+        alu s4, s9, s4, #ASRRS  ; v' << 8, saturated
         pcond p3, R4, A8, #30
         jmp #3, #3, wo
-        alu s7, s10, s7, #ASR   ; (delay slot) >> 8: clamp(v)
-        x17.stys e7, #7, #0, e7, R6 ; (delay slot)
+        alu s4, s10, s4, #ASR   ; (delay slot) clamp(v')
+        x17.stys e7, #4, #0, e7, R6 ; (delay slot)
         ldi s5, #B + 1024       ; the second half to the overlap
         ldi s6, #1024
         yld(s12, WIN_OVL)
