@@ -71,8 +71,8 @@ take:   alu s9, s9, s6, #OP_SUB ; consume f bits: the cache keeps the low avail 
 
 ; huff_value1(): huff_value with s1 = the code's Y address - 1 already, and that word at Y:[e12]:
 ; a pointer step rereads it there instead of keeping it in s3 (the spectral loops, aac.sm).
+; s8 = 31 on entry, the length field's mask, kept by the spectral macros.
 .macro huff_value1() {
-        ldi s8, #31             ; the length field's mask
 ; The peek takes w bits from the cache, zeros past its avail, so the reader never asks the
 ; stream for bits past the code (a byte beyond the access unit would wait for the next packet,
 ; fact 784). The entry holds only when the bits it rests on were cached: a leaf's f <= avail,
@@ -154,17 +154,17 @@ take:   alu s9, s9, s6, #OP_SUB ; consume f bits: the cache keeps the low avail 
 }
 
 ; spec_sign(x, XN): a non-zero x (s<XN>) reads one sign bit b; x = (x ^ -b) + b, branch-free:
-; -b is 0 or all ones, the xor in x02's third slot (code 31 m 0, fact 628). Uses s4, s8.
+; -b is 0 or all ones, the xor in x02's third slot (code 31 m 0, fact 628). Uses s4, s13.
 .macro spec_sign(x, XN) {
         alu s4, x, s0, #OP_ADD
         ptst p3, s0, #EQ4, #PTST ; zero: no sign bit
         jmp #3, #3, done
         ldi s11, #1             ; (delay slot) getbits_s's k
         nop()                   ; (delay slot)
-        getbits_s(s8)
-        alu s4, s0, s8, #OP_SUB ; -b
+        getbits_s(s13)          ; (s13: the codeword's value, its fields already out)
+        alu s4, s0, s13, #OP_SUB ; -b
         x02.vc s0, A0, A0, A0, A0, s0, s0, s0, s0, #1, #(XN >> 2), #(XN & 3), x, s4, #0, #0, #31, #0, R0 ; x ^ -b
-        alu x, x, s8, #OP_ADD   ; + b
+        alu x, x, s13, #OP_ADD  ; + b
 done:
 }
 
@@ -200,6 +200,7 @@ word:   ldi s4, #4
         alu s5, s0, s4, #OP_SUB
         alu s5, s5, s14, #ASRRS ; 2^(N+4)
         alu s5, s5, s8, #OP_ADD ; + word
+        ldi s8, #31             ; the callers' mask back
         alu s4, x, s0, #OP_ADD
         ptst p3, s0, #LT4, #PTST
         alu x, s5, s0, #OP_ADD
@@ -214,7 +215,7 @@ done:
 .macro spec_pair_s() {
         huff_value1()
         shr(2, s13, 5)
-        x18.and s3, s13, s8     ; the low field (s8 = 31 from huff_value)
+        x18.and s3, s13, s8     ; the low field (s8 = 31, the loop's)
         ldi s4, #4
         alu s2, s2, s4, #OP_SUB
         spec_putx(2, 3, s3, s4, 5) ; s3 - 4 beside the first store
@@ -225,7 +226,7 @@ done:
 .macro spec_pair_u() {
         huff_value1()
         shr(2, s13, 5)
-        x18.and s3, s13, s8     ; the low field (s8 = 31 from huff_value)
+        x18.and s3, s13, s8     ; the low field (s8 = 31, the loop's)
         spec_sign(s2, 2)
         spec_sign(s3, 3)
         spec_putn(2)
@@ -236,7 +237,7 @@ done:
 .macro spec_pair_esc(fail) {
         huff_value1()
         shr(2, s13, 5)
-        x18.and s3, s13, s8     ; the low field (s8 = 31 from huff_value)
+        x18.and s3, s13, s8     ; the low field (s8 = 31, the loop's)
         spec_sign(s2, 2)
         spec_sign(s3, 3)
         ldi s1, #31             ; spec_esc's mask (s1 is reloaded with the book before the next codeword)

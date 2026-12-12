@@ -443,6 +443,7 @@ wnext:  alu s1, s1, s14, #OP_SUB
         lde e12, #AK_WTAB       ; e12: the table's word, reread past each codeword
         ldy s1, e12
         ldi s11, #HUFF_ROOT
+        ldi s8, #31             ; huff_value1's mask, kept across codewords
 more:
         spec_quad_s()
         pcond p3, R3, A6, #30   ; more: A6 != the window's band end
@@ -458,6 +459,7 @@ more:
         lde e12, #AK_WTAB       ; e12: the table's word, reread past each codeword
         ldy s1, e12
         ldi s11, #HUFF_ROOT
+        ldi s8, #31             ; huff_value1's mask, kept across codewords
 more:
         spec_quad_u()
         pcond p3, R3, A6, #30   ; more: A6 != the window's band end
@@ -473,6 +475,7 @@ more:
         lde e12, #AK_WTAB       ; e12: the table's word, reread past each codeword
         ldy s1, e12
         ldi s11, #HUFF_ROOT
+        ldi s8, #31             ; huff_value1's mask, kept across codewords
 more:
         spec_pair_s()
         pcond p3, R3, A6, #30   ; more: A6 != the window's band end
@@ -488,6 +491,7 @@ more:
         lde e12, #AK_WTAB       ; e12: the table's word, reread past each codeword
         ldy s1, e12
         ldi s11, #HUFF_ROOT
+        ldi s8, #31             ; huff_value1's mask, kept across codewords
 more:
         spec_pair_u()
         pcond p3, R3, A6, #30   ; more: A6 != the window's band end
@@ -503,6 +507,7 @@ more:
         lde e12, #AK_WTAB       ; e12: the table's word, reread past each codeword
         ldy s1, e12
         ldi s11, #HUFF_ROOT
+        ldi s8, #31             ; huff_value1's mask, kept across codewords
 more:
         spec_pair_esc(FAIL)
         pcond p3, R3, A6, #30   ; more: A6 != the window's band end
