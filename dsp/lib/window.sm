@@ -204,28 +204,13 @@ wo:     pk(s6, A8, s0, s0, s0, 0, s0, s0, 0, 0)
         jmp #3, #3, wo
         alu s4, s10, s4, #ASR   ; (delay slot) clamp(v')
         x17.stys e7, #4, #0, e7, R6 ; (delay slot)
-        ldi s5, #B + 1024       ; the second half to the overlap
-        ldi s6, #1024
-        yld(s12, WIN_OVL)
+        yld(s12, WIN_OVL)       ; the second half to the overlap
         amov_e(4, s12)
-        amov_e(2, s5)
-        win_xrep()
+        aimm_e(2, B + 1024)
+        rimm R4, #B + 2048 + 2
+        xcp()
 }
 
-; X[A8 ..] = X[A4 ..], s6 >= 2 words on x03's counted loop (aac.sm's ak_xrep). Uses s3, s12,
-; s13, e11, p3.
-.macro win_xrep() {
-        x19.xrd s3, #4
-        x02.ainc #4, #4
-        alu s12, s6, s14, #OP_SUB
-        alu s12, s12, s14, #OP_SUB
-        x17.mve e11, s12
-        alu s12, s0, s14, #OP_SUB
-        ptst p3, s0, #LT12, #PTST
-        x03.rep p3
-        x03.tap0 s3, #4, s0, s12, s13 ; (delay slot) the next word
-        nop()                   ; (delay slot)
-}
 
 
 ; only_long: both halves long. Both sine: one fused pass (win_lsine); otherwise in place, then
@@ -249,7 +234,7 @@ done:
 }
 
 ; only_long with both shapes sine, one pass over k < 1024 (the same products and sums as
-; win_mulr's two halves, win_out and win_xrep): PCM[k] = clamp(rshr(OVL[k] + rnd(T[k] r), 5)),
+; win_mulr's two halves and win_out): PCM[k] = clamp(rshr(OVL[k] + rnd(T[k] r), 5)),
 ; OVL[k] = rnd(T[1024 + k] f), r = rshr(SINE[k], 2), f = rshr(SINE[1023 - k], 2).
 ; Sample k's five loads (F: t, its window word, the second half's word and its window word,
 ; the overlap) carry sample k - 1's sum, clamp and second product in their third and product
@@ -365,8 +350,8 @@ sa:     pk(s6, A8, s0, s0, s0, 0, s0, s0, 0, 0)
         yst(WIN_OUT)
         amov_e(4, s7)
         aimm_e(2, T + 128)
-        ldi s6, #128
-        win_xrep()
+        rimm R4, #T + 256 + 2
+        xcp()
 }
 
 ; After the eighth window: B's untouched ends to 0, then the overlap and PCM.

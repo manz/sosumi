@@ -144,6 +144,33 @@
         x02.vs s0, SA, SA, A0, SA, s0, s0, s0, s0, #1, #(XD >> 2), #(XD & 3), XA, XB, #OP, #0, #(SN & 7), #(SN >> 3), #0, R0
 }
 
+; X[A8 ..] = X[A4 ..] until A4 = R4 - 2: loads two words ahead of the stores (pk at A4, pks at
+; A8, s1, s3, s5, s7 in turn), eight a pass, 2.25 bundles a word; the last pass reads two words
+; past the end, unused. Uses s1, s3, s5, s7, A4, A8, p3.
+.macro xcp() {
+        pk(s1, A4, s0, s0, s0, 0, s0, s0, 0, 0) ; word 0
+        pk(s3, A4, s0, s0, s0, 0, s0, s0, 0, 0) ; word 1
+cp:
+        pk(s5, A4, s0, s0, s0, 0, s0, s0, 0, 0) ; word 2 of the pass's (+ 8j)
+        pks(1, A8, 0, s0, s0, 0) ; word 0
+        pk(s7, A4, s0, s0, s0, 0, s0, s0, 0, 0) ; word 3 of the pass's (+ 8j)
+        pks(3, A8, 0, s0, s0, 0) ; word 1
+        pk(s1, A4, s0, s0, s0, 0, s0, s0, 0, 0) ; word 4 of the pass's (+ 8j)
+        pks(5, A8, 0, s0, s0, 0) ; word 2
+        pk(s3, A4, s0, s0, s0, 0, s0, s0, 0, 0) ; word 5 of the pass's (+ 8j)
+        pks(7, A8, 0, s0, s0, 0) ; word 3
+        pk(s5, A4, s0, s0, s0, 0, s0, s0, 0, 0) ; word 6 of the pass's (+ 8j)
+        pks(1, A8, 0, s0, s0, 0) ; word 4
+        pk(s7, A4, s0, s0, s0, 0, s0, s0, 0, 0) ; word 7 of the pass's (+ 8j)
+        pks(3, A8, 0, s0, s0, 0) ; word 5
+        pk(s1, A4, s0, s0, s0, 0, s0, s0, 0, 0) ; word 8 of the pass's (+ 8j)
+        pk(s3, A4, s0, s0, s0, 0, s0, s0, 0, 0) ; word 9 of the pass's (+ 8j)
+        pcond p3, R4, A4, #30   ; more: A4 != R4
+        jmp #3, #3, cp
+        pks(5, A8, 0, s0, s0, 0) ; (delay slot) word 6
+        pks(7, A8, 0, s0, s0, 0) ; (delay slot) word 7
+}
+
 ; xzero at the base in `src` (not s7, s13): A8, A9 by amov. Uses s3, s7, s12, s13, e6, e11, p3,
 ; R7, A8, A9.
 .macro xzero_r(src, COUNT) {
