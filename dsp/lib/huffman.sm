@@ -88,6 +88,11 @@ take:   alu s9, s9, s6, #OP_SUB ; consume f bits: the cache keeps the low avail 
         x02.ainc #6, #6
 }
 
+; spec_putn(N): X:[A6] <- s<N>, A6 + 1, in one bundle (mem.sm's pks: x02.vs's store and A step).
+.macro spec_putn(N) {
+        pks(N, A6, 0, s0, s0, 0)
+}
+
 ; spec_sign(x, XN): a non-zero x (s<XN>) reads one sign bit b; x = (x ^ -b) + b, branch-free:
 ; -b is 0 or all ones, the xor in x02's third slot (code 31 m 0, fact 628). Uses s4, s8.
 .macro spec_sign(x, XN) {
@@ -157,8 +162,8 @@ done:
         ldi s4, #4
         alu s2, s2, s4, #OP_SUB
         alu s3, s3, s4, #OP_SUB
-        spec_put(s2)
-        spec_put(s3)
+        spec_putn(2)
+        spec_putn(3)
 }
 
 ; Books 7..10: two magnitudes, then a sign bit for each non-zero one.
@@ -167,8 +172,8 @@ done:
         field(s2, s3, s1, 5, 2, 3)
         spec_sign(s2, 2)
         spec_sign(s3, 3)
-        spec_put(s2)
-        spec_put(s3)
+        spec_putn(2)
+        spec_putn(3)
 }
 
 ; Book 11: as 7..10, then escapes for 16s.
@@ -179,8 +184,8 @@ done:
         spec_sign(s3, 3)
         spec_esc(s2, fail)
         spec_esc(s3, fail)
-        spec_put(s2)
-        spec_put(s3)
+        spec_putn(2)
+        spec_putn(3)
 }
 
 ; quad: s2, s3, s5, s7 <- the four 2-bit fields of s1, first value first. Uses s8.
@@ -198,10 +203,10 @@ done:
         alu s3, s3, s14, #OP_SUB
         alu s5, s5, s14, #OP_SUB
         alu s7, s7, s14, #OP_SUB
-        spec_put(s2)
-        spec_put(s3)
-        spec_put(s5)
-        spec_put(s7)
+        spec_putn(2)
+        spec_putn(3)
+        spec_putn(5)
+        spec_putn(7)
 }
 
 ; Books 3, 4: four magnitudes, then sign bits.
@@ -211,8 +216,8 @@ done:
         spec_sign(s3, 3)
         spec_sign(s5, 5)
         spec_sign(s7, 7)
-        spec_put(s2)
-        spec_put(s3)
-        spec_put(s5)
-        spec_put(s7)
+        spec_putn(2)
+        spec_putn(3)
+        spec_putn(5)
+        spec_putn(7)
 }
