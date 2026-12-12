@@ -11,7 +11,7 @@
 ;
 ; huff_decode(dst): s1 = the code's Y address, s11 = its root width (1..8). dst = the value.
 ; Uses the bit reader's registers (lib/bits.sm) and s2, s3, s4, s5, s7, s8; s1 and s11 are
-; clobbered. hi = floor(e / 32) by the alu head's asr (fact 774). ldy sign-extends
+; clobbered. hi = floor(e / 32) by x02's third slot (code 3, facts 182, 549). ldy sign-extends
 ; (reference.md `ldy`, own-ldysx), so every entry must stay below 0x8000: values and bases below 1024.
 
 ; Every code's root table width (ref/dsp/aac/huffman.zig root_width): 6 keeps the codes in 2910
@@ -26,7 +26,6 @@
 ; huff_value(): huff_decode leaving the value in s13 (its last copy saved).
 .macro huff_value() {
         alu s1, s1, s14, #OP_SUB ; s1, s3 sit one below the table: x17.mve adds 1
-        ldi s4, #5
         alu s3, s1, s0, #OP_ADD ; start of the code - 1
         ldi s8, #31             ; the length field's mask
 ; The peek takes w bits from the cache, zeros past its avail, so the reader never asks the
@@ -38,7 +37,7 @@ step:   alu s7, s10, s11, #OP_SUB ; sh = avail - w, negative when fewer are cach
         alu s13, s1, s5, #OP_ADD ; entry address - 1
         x17.mve e6, s13         ; e6 = entry address
         ldy s2, e6              ; e
-        alu s13, s4, s2, #ASR   ; hi = floor(e / 32)
+        x02.vc s0, A0, A0, A0, A0, s0, s0, s0, s0, #1, #3, #1, s2, s0, #0, #5, #3, #0, R0 ; hi = floor(e / 32) (x02's third slot, code 3: shr below)
         x18.and s2, s2, s8      ; f = e & 31 (reference.md x18.and)
         alu s12, s2, s15, #OP_SUB ; f - 16
         ptst p3, s0, #LT12, #PTST ; p3 = leaf
@@ -73,7 +72,6 @@ take:   alu s9, s9, s6, #OP_SUB ; consume f bits: the cache keeps the low avail 
 ; huff_value1(): huff_value with s1 = the code's Y address - 1 already, and that word at Y:[e12]:
 ; a pointer step rereads it there instead of keeping it in s3 (the spectral loops, aac.sm).
 .macro huff_value1() {
-        ldi s4, #5
         ldi s8, #31             ; the length field's mask
 ; The peek takes w bits from the cache, zeros past its avail, so the reader never asks the
 ; stream for bits past the code (a byte beyond the access unit would wait for the next packet,
@@ -84,7 +82,7 @@ step:   alu s7, s10, s11, #OP_SUB ; sh = avail - w, negative when fewer are cach
         alu s13, s1, s5, #OP_ADD ; entry address - 1
         x17.mve e6, s13         ; e6 = entry address
         ldy s2, e6              ; e
-        alu s13, s4, s2, #ASR   ; hi = floor(e / 32)
+        x02.vc s0, A0, A0, A0, A0, s0, s0, s0, s0, #1, #3, #1, s2, s0, #0, #5, #3, #0, R0 ; hi = floor(e / 32) (x02's third slot, code 3: shr below)
         x18.and s2, s2, s8      ; f = e & 31 (reference.md x18.and)
         alu s12, s2, s15, #OP_SUB ; f - 16
         ptst p3, s0, #LT12, #PTST ; p3 = leaf
