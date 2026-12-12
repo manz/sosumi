@@ -440,65 +440,75 @@ wnext:  alu s1, s1, s14, #OP_SUB
 ; One family's tuples for the current window from the code at AK_WTAB, until the stores' A6
 ; reaches R3 (the band's end in this window; a band holds at least one tuple).
 .macro ak_tuples_qs(NEXT) {
-        yld(s1, AK_WTAB)
-more:   ldi s11, #HUFF_ROOT
+        lde e12, #AK_WTAB       ; e12: the table's word, reread past each codeword
+        ldy s1, e12
+        ldi s11, #HUFF_ROOT
+more:
         spec_quad_s()
         pcond p3, R3, A6, #30   ; more: A6 != the window's band end
         jmp #3, #3, more
-        lde e6, #AK_WTAB        ; (delay slot)
-        ldy s1, e6              ; (delay slot)
+        ldy s1, e12             ; (delay slot)
+        ldi s11, #HUFF_ROOT     ; (delay slot)
         jmp #ALWAYS, #0, NEXT
         nop()
         nop()
 }
 
 .macro ak_tuples_qu(NEXT) {
-        yld(s1, AK_WTAB)
-more:   ldi s11, #HUFF_ROOT
+        lde e12, #AK_WTAB       ; e12: the table's word, reread past each codeword
+        ldy s1, e12
+        ldi s11, #HUFF_ROOT
+more:
         spec_quad_u()
         pcond p3, R3, A6, #30   ; more: A6 != the window's band end
         jmp #3, #3, more
-        lde e6, #AK_WTAB        ; (delay slot)
-        ldy s1, e6              ; (delay slot)
+        ldy s1, e12             ; (delay slot)
+        ldi s11, #HUFF_ROOT     ; (delay slot)
         jmp #ALWAYS, #0, NEXT
         nop()
         nop()
 }
 
 .macro ak_tuples_ps(NEXT) {
-        yld(s1, AK_WTAB)
-more:   ldi s11, #HUFF_ROOT
+        lde e12, #AK_WTAB       ; e12: the table's word, reread past each codeword
+        ldy s1, e12
+        ldi s11, #HUFF_ROOT
+more:
         spec_pair_s()
         pcond p3, R3, A6, #30   ; more: A6 != the window's band end
         jmp #3, #3, more
-        lde e6, #AK_WTAB        ; (delay slot)
-        ldy s1, e6              ; (delay slot)
+        ldy s1, e12             ; (delay slot)
+        ldi s11, #HUFF_ROOT     ; (delay slot)
         jmp #ALWAYS, #0, NEXT
         nop()
         nop()
 }
 
 .macro ak_tuples_pu(NEXT) {
-        yld(s1, AK_WTAB)
-more:   ldi s11, #HUFF_ROOT
+        lde e12, #AK_WTAB       ; e12: the table's word, reread past each codeword
+        ldy s1, e12
+        ldi s11, #HUFF_ROOT
+more:
         spec_pair_u()
         pcond p3, R3, A6, #30   ; more: A6 != the window's band end
         jmp #3, #3, more
-        lde e6, #AK_WTAB        ; (delay slot)
-        ldy s1, e6              ; (delay slot)
+        ldy s1, e12             ; (delay slot)
+        ldi s11, #HUFF_ROOT     ; (delay slot)
         jmp #ALWAYS, #0, NEXT
         nop()
         nop()
 }
 
 .macro ak_tuples_esc(NEXT, FAIL) {
-        yld(s1, AK_WTAB)
-more:   ldi s11, #HUFF_ROOT
+        lde e12, #AK_WTAB       ; e12: the table's word, reread past each codeword
+        ldy s1, e12
+        ldi s11, #HUFF_ROOT
+more:
         spec_pair_esc(FAIL)
         pcond p3, R3, A6, #30   ; more: A6 != the window's band end
         jmp #3, #3, more
-        lde e6, #AK_WTAB        ; (delay slot)
-        ldy s1, e6              ; (delay slot)
+        ldy s1, e12             ; (delay slot)
+        ldi s11, #HUFF_ROOT     ; (delay slot)
         jmp #ALWAYS, #0, NEXT
         nop()
         nop()
