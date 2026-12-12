@@ -480,7 +480,8 @@ more:   ldi s11, #HUFF_ROOT
 }
 
 ; spectral_data() for CUR into X DQ_SPEC, window-major (w * 128 + k); zero, noise and
-; intensity bands stay 0. An escape past 8 ones jumps to FAIL. Each band's windows are decoded,
+; intensity bands are left as they were (nothing reads them: pass 2 runs only the records'
+; bands, and DQ_OUT is cleared). An escape past 8 ones jumps to FAIL. Each band's windows are decoded,
 ; then scanned for the band's largest |q| M (dequant.sm's pass 1, here while the walk is at the
 ; band): a band with M > 0 gets a DQ_REC record and moves DQ_E, M = 0 ends the list. With
 ; pulse_data the first walk only decodes; the pulses are added, and the walk runs again only to
@@ -488,7 +489,6 @@ more:   ldi s11, #HUFF_ROOT
 ; e11 the band's swb_offset bounds, e10 the group's length, e5 the records; A4 the window's run,
 ; R3 its end (A6 the tuples' stores), R10 the band's width, R12 the window length, R11 = 0.
 .macro ak_walk(FAIL) {
-        xzero(DQ_SPEC, 1024)
         yld(s4, CUR + R_PUL)
         alu s4, s4, s14, #OP_SUB
         ptst p4, s0, #EQ4, #PTST ; p4: pulses, so the first walk only decodes
