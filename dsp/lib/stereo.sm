@@ -221,34 +221,46 @@ rgw2:   x18.eagu e10, e10, #AGU_INC
         x17.sty e7, #4, #0      ; len 0
 }
 
-; X[BUF ..] moved down by n = s6 >= 0 over 1024 words, rounded, 0 from 24 on. Three bundles a
-; word on x03's counted loop (x17 handbook §10 "Counted loop", reference.md x03.rep: stores s3
-; at X:[A8], A8 + 1, e11 counting through p3), software-pipelined: its first slot loads the
-; next word and steps A4 (pk), its second rounds it into s3 for the next pass's store, so the
-; loop reads X:[BUF + 1024] and drops it. 24 and up: xzero. Uses s1, s3, s4, s11, s12, e11,
-; p3, A4, A8, A9.
+; X[BUF ..] moved down by n = s6 >= 0 over 1024 words, rounded, 0 from 24 on: in place, the
+; loads two words ahead of the stores (pk at A4, pks at A8), each word rounded in the third slot
+; of the next load (code 7, asrrs by s12: facts 627, 628, 730), eight a pass, 2.25 bundles a
+; word; the last pass reads X:[BUF + 1024 ..+ 1] and drops them. 24 and up: xzero. Uses s1 ..
+; s4, s6 .. s8, s11, s12, A4, A8, A9, R4, p3.
 .macro st_move(BUF) {
         ldi s4, #24
         alu s4, s6, s4, #OP_SUB
         ptst p3, s0, #LT4, #PTST ; n < 24
         jmp #3, #3, mshift
         alu s12, s6, s0, #OP_ADD ; (delay slot) n
-        ldi s11, #1024 - 2      ; (delay slot)
+        nop()                   ; (delay slot)
         xzero(BUF, 1024)
         jmp #ALWAYS, #0, mdone
         nop()
         nop()
 mshift: aimm_e(2, BUF)
         aimm_e(4, BUF)
-        x19.xrd s1, #4          ; w0
-        x02.ainc #4, #4
-        alu s3, s12, s1, #ASRRS ; w0 moved
-        x17.mve e11, s11        ; e11 = 1023
-        alu s4, s0, s14, #OP_SUB
-        ptst p3, s0, #LT4, #PTST ; p3 = 1
-        x03.rep p3              ; X:[A8] = s3, A8 + 1
-        pk(s1, A4, s0, s0, s0, 0, s0, s0, 0, 0) ; (delay slot) the next word, A4 + 1
-        alu s3, s12, s1, #ASRRS ; (delay slot) moved
+        rimm R4, #BUF + 1026    ; A4 after the last pass
+        pk(s1, A4, s0, s0, s0, 0, s0, s0, 0, 0) ; word 0
+        pk(s3, A4, s0, s0, s0, 2, s12, s1, 0, 7) ; word 1, move 0
+mloop:
+        pk(s7, A4, s0, s0, s0, 4, s12, s3, 0, 7) ; load +2, move +1
+        pks(2, A8, 0, s0, s0, 0) ; store +0
+        pk(s11, A4, s0, s0, s0, 6, s12, s7, 0, 7) ; load +3, move +2
+        pks(4, A8, 0, s0, s0, 0) ; store +1
+        pk(s1, A4, s0, s0, s0, 8, s12, s11, 0, 7) ; load +4, move +3
+        pks(6, A8, 0, s0, s0, 0) ; store +2
+        pk(s3, A4, s0, s0, s0, 2, s12, s1, 0, 7) ; load +5, move +4
+        pks(8, A8, 0, s0, s0, 0) ; store +3
+        pk(s7, A4, s0, s0, s0, 4, s12, s3, 0, 7) ; load +6, move +5
+        pks(2, A8, 0, s0, s0, 0) ; store +4
+        pk(s11, A4, s0, s0, s0, 6, s12, s7, 0, 7) ; load +7, move +6
+        pks(4, A8, 0, s0, s0, 0) ; store +5
+        pk(s1, A4, s0, s0, s0, 8, s12, s11, 0, 7) ; load +8, move +7
+        pk(s3, A4, s0, s0, s0, 2, s12, s1, 0, 7) ; load +9, move +8
+        pcond p3, R4, A4, #30   ; more: A4 != BUF + 1026
+        jmp #3, #3, mloop
+        pks(6, A8, 0, s0, s0, 0) ; (delay slot) store +6
+        pks(8, A8, 0, s0, s0, 0) ; (delay slot) store +7
 mdone:
 }
 
