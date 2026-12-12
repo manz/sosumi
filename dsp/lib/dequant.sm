@@ -36,7 +36,7 @@
 .const DQ_GL   = DQ_Y + 12      ; groups left
 .const DQ_SL   = DQ_Y + 13      ; bands left in the group
 .const DQ_WB   = DQ_Y + 14      ; the group's first window * window length
-.const DQ_WL   = DQ_Y + 15      ; windows left in the band
+.const DQ_WL   = DQ_Y + 15      ; windows left in the band (pass 1); DQ_LMAX - M (pass 2)
 .const DQ_CW   = DQ_Y + 16      ; this window's base
 .const DQ_GB   = DQ_Y + 17      ; DQ_G + b
 .const DQ_MQ   = DQ_Y + 18      ; the band's largest |q|
@@ -364,9 +364,12 @@ rec:    ldy s8, e5              ; M
         x02.aa A9, A5, R6, #2, A0, A0 ; DQ_G + b
         x19.xrd s13, #9         ; G
         ldi s4, #DQ_LMAX
-        alu s4, s4, s8, #OP_SUB ; negative past DQ_LMAX
-        ptst p7, s0, #LT4, #PTST ; p7: the checked loop
-        jmp #3, #7, chk
+        alu s4, s4, s8, #OP_SUB ; negative past DQ_LMAX: the checked loop
+        alu s3, s4, s0, #OP_ADD
+        yst(DQ_WL)              ; tested again at each window: p7 held across the runs never took
+                                ; the table on silicon (dirty-side verdict, 2026-12-13)
+        ptst p3, s0, #LT4, #PTST
+        jmp #3, #3, chk
         alu s7, s10, s11, #OP_SUB ; (delay slot) base - 23
         nop()                   ; (delay slot)
         ; the table: k = 1 .. M (M + 1 when M is odd) up from DQ_D + 2 (m, em pairs), +v at C + k
@@ -420,7 +423,9 @@ runs:   ldy s4, e5
 win:    x02.aa A2, A6, R0, #2, A0, A0 ; A2 = A6 = the window's run
         x18.rag101 s0, R4, A2, R10, #2
         x02.aa A3, A2, R8, #2, A0, A0
-        jmp #3, #7, fsx         ; the checked loop: its constants, then the first q at cnext
+        yld(s4, DQ_WL)
+        ptst p3, s0, #LT4, #PTST
+        jmp #3, #3, fsx         ; the checked loop: its constants, then the first q at cnext
         x02.aa A6, A6, R9, #2, A0, A0 ; (delay slot) A6 = the next window's run
         nop()                   ; (delay slot)
         ; the table's run: q in pairs x, y; R6, R7 = q (x17.styr, a bundle before its use), A9,
