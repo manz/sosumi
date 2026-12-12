@@ -477,14 +477,19 @@ lb:     pk(s2, A12, s0, s0, s0, 8, s8, s14, 5, 0) ; m; the count less one
 end:
 }
 
-; dq_channel(): clears DQ_OUT + Y:[DQ_OB], then both passes into it; E = 0 when no band has a
-; non-zero value.
+; dq_channel(): both passes into DQ_OUT + Y:[DQ_OB]; E = 0 when no band has a non-zero value.
 .macro dq_channel() {
+        dq_pass1()
+        dq_finish()
+}
+
+; dq_finish(): clears DQ_OUT + Y:[DQ_OB], then pass 2 from pass 1's records (aac.sm's ak_walk
+; makes them while it decodes).
+.macro dq_finish() {
         yld(s4, DQ_OB)
         ldi s5, #DQ_OUT
         alu s4, s4, s5, #OP_ADD
         xzero_r(s4, 1024)
-        dq_pass1()
         yld(s4, DQ_E)
         ldi s12, #DQ_NONE
         alu s4, s4, s12, #OP_SUB

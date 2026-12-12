@@ -480,49 +480,55 @@ more:   ldi s11, #HUFF_ROOT
 }
 
 ; spectral_data() for CUR into X DQ_SPEC, window-major (w * 128 + k); zero, noise and
-; intensity bands stay 0. An escape past 8 ones jumps to FAIL.
+; intensity bands stay 0. An escape past 8 ones jumps to FAIL. Each band's windows are decoded,
+; then scanned for the band's largest |q| M (dequant.sm's pass 1, here while the walk is at the
+; band): a band with M > 0 gets a DQ_REC record and moves DQ_E, M = 0 ends the list. With
+; pulse_data the first walk only decodes; the pulses are added, and the walk runs again only to
+; scan (p6 skips the decoding, p4 the scanning). Walk state: e7 books, e8 scale factors, e9 and
+; e11 the band's swb_offset bounds, e10 the group's length, e5 the records; A4 the window's run,
+; R3 its end (A6 the tuples' stores), R10 the band's width, R12 the window length, R11 = 0.
 .macro ak_walk(FAIL) {
         xzero(DQ_SPEC, 1024)
+        yld(s4, CUR + R_PUL)
+        alu s4, s4, s14, #OP_SUB
+        ptst p4, s0, #EQ4, #PTST ; p4: pulses, so the first walk only decodes
+        alu s4, s14, s0, #OP_ADD
+        ptst p6, s0, #EQ4, #PTST ; p6 clear: decode
+walk:   ldi s3, #DQ_NONE
+        yst(DQ_E)
+        lde e5, #DQ_REC
+        lde e7, #AAC_BOOK
+        lde e8, #AAC_SF
+        lde e10, #CUR + R_GLEN
         ldi s3, #0
-        yst(AK_WGI)
-        yst(AK_WFW)
-        ldi s3, #AAC_BOOK
-        yst(AK_WI)
+        x17.styr R11, s3, #0, e6, #0
+        ldi s3, #DQ_SPEC
+        yst(AK_WFW)             ; the group's first window's base
+        yld(s3, CUR + R_GRP)
+        yst(AK_WGI)             ; groups left
         ak_isshort(CUR)
-        ldi s3, #SWB_L
-        jmp #IF_NOT, #3, offl
-        nop()
-        nop()
-        ldi s3, #SWB_S
-offl:   yst(AK_WOFF)
-grp:    yld(s3, AK_WGI)
-        yld(s5, CUR + R_GRP)
-        alu s4, s3, s5, #OP_SUB
-        ptst p3, s0, #EQ4, #PTST
-        jmp #3, #3, done
-        ldi s13, #CUR + R_GLEN - 1 ; (delay slot)
-        alu s13, s13, s3, #OP_ADD ; (delay slot)
-        x17.mve e6, s13
-        ldy s5, e6              ; group_len[g]
-        yld(s3, AK_WFW)
-        alu s3, s3, s5, #OP_ADD
-        yst(AK_WWE)
-        ldi s3, #0
-        yst(AK_WSFB)
-band:   yld(s3, AK_WSFB)
-        yld(s5, CUR + R_MAX)
-        alu s4, s3, s5, #OP_SUB
-        ptst p3, s0, #EQ4, #PTST
-        jmp #3, #3, gnext
-        nop()
-        nop()
-        yld(s13, AK_WI)
+        ldi s3, #1024
+        jmp #IF_NOT, #3, wlen
+        ldi s5, #SWB_L          ; (delay slot)
+        nop()                   ; (delay slot)
+        ldi s3, #128
+        ldi s5, #SWB_S
+wlen:   yst(DQ_WIN)
+        x17.styr R12, s3, #0, e6, #0
+        alu s3, s5, s0, #OP_ADD
+        yst(AK_WOFF)
+grp:    yld(s13, AK_WOFF)
         alu s13, s13, s14, #OP_SUB
-        x17.mve e6, s13
-        ldy s2, e6              ; the band's book
-        yld(s3, AK_WI)
-        alu s3, s3, s14, #OP_ADD
-        yst(AK_WI)
+        x17.mve e9, s13         ; swb_offset[0] (x17.mve adds one)
+        x18.eagu e11, e9, #AGU_INC
+        yld(s3, CUR + R_MAX)
+        yst(AK_WSFB)            ; bands left
+band:   yld(s4, AK_WSFB)
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, gdone
+        nop()
+        nop()
+        ldy s2, e7              ; the band's book
         alu s4, s2, s14, #OP_SUB
         ptst p3, s0, #LT4, #PTST ; ZERO_HCB
         jmp #3, #3, bnext
@@ -530,42 +536,37 @@ band:   yld(s3, AK_WSFB)
         alu s4, s4, s2, #OP_SUB ; (delay slot)
         ptst p3, s0, #LT4, #PTST ; noise or intensity
         jmp #3, #3, bnext
-        nop()
-        nop()
-        ldi s13, #AK_BOOKS - 1
-        alu s13, s13, s2, #OP_ADD
+        ldi s13, #AK_BOOKS - 1  ; (delay slot)
+        alu s13, s13, s2, #OP_ADD ; (delay slot)
         x17.mve e6, s13
         ldy s3, e6
         yst(AK_WTAB)
         alu s3, s2, s0, #OP_ADD
         yst(AK_WBK)
-        yld(s3, AK_WOFF)
-        yld(s5, AK_WSFB)
-        alu s13, s3, s5, #OP_ADD
-        alu s13, s13, s14, #OP_SUB
-        x17.mve e6, s13
-        ldy s6, e6              ; swb_offset[sfb]
-        x18.eagu e6, e6, #AGU_INC
-        ldy s7, e6              ; swb_offset[sfb + 1]
-        alu s3, s6, s0, #OP_ADD
-        yst(AK_WO)
-        alu s3, s7, s6, #OP_SUB ; the band's width
-        yst(AK_WNT)
+        ldy s5, e9              ; swb_offset[sfb]
+        ldy s6, e11             ; swb_offset[sfb + 1]
+        alu s6, s6, s5, #OP_SUB ; the band's width
+        x17.styr R10, s6, #0, e6, #0
         yld(s3, AK_WFW)
-        yst(AK_WW)
-win:    yld(s3, AK_WW)
-        yld(s5, AK_WWE)
-        alu s4, s3, s5, #OP_SUB
-        ptst p3, s0, #EQ4, #PTST
-        jmp #3, #3, bnext
-        ldi s4, #-7             ; (delay slot)
-        alu s3, s4, s3, #ASRRS  ; (delay slot) w * 128
-        yld(s5, AK_WO)
         alu s3, s3, s5, #OP_ADD
-        amov_e(3, s3)
-        yld(s5, AK_WNT)
-        alu s5, s3, s5, #OP_ADD
-        rset_k(R3, s5, 0)       ; R3 = A6's end
+        yld(s4, DQ_WIN)
+        alu s3, s3, s4, #OP_SUB ; the first window's run - window length
+        amov(A4, s3)
+        ldy s3, e10
+        yst(AK_WW)              ; windows left
+        ldi s3, #0
+        yst(DQ_MQ)
+win:    yld(s4, AK_WW)
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, wdone
+        alu s3, s4, s14, #OP_SUB ; (delay slot)
+        nop()                   ; (delay slot)
+        yst(AK_WW)
+        x02.aa A6, A4, R12, #2, A4, A0 ; A6 = A4 = the window's run
+        x18.rag101 s0, R3, A6, R10, #2 ; R3 = its end
+        jmp #3, #6, scan        ; the second walk: decoded already
+        nop()
+        nop()
         yld(s2, AK_WBK)
         ldi s4, #3
         alu s4, s2, s4, #OP_SUB
@@ -585,29 +586,113 @@ win:    yld(s3, AK_WW)
         jmp #3, #3, fpu
         nop()
         nop()
-        ak_tuples_esc(wnext, FAIL)
-fqs:    ak_tuples_qs(wnext)
-fqu:    ak_tuples_qu(wnext)
-fps:    ak_tuples_ps(wnext)
-fpu:    ak_tuples_pu(wnext)
-wnext:  yld(s3, AK_WW)
-        alu s3, s3, s14, #OP_ADD
-        yst(AK_WW)
+        ak_tuples_esc(scan, FAIL)
+fqs:    ak_tuples_qs(scan)
+fqu:    ak_tuples_qu(scan)
+fps:    ak_tuples_ps(scan)
+fpu:    ak_tuples_pu(scan)
+        ; the run's largest |q| into DQ_MQ (bands are multiples of 4; the last pass loads one q
+        ; past the run, unused): s2 = smax(s2, |q|), |q| from the loads' third slot (s3)
+scan:   jmp #3, #4, win         ; the first of two walks: no scan
+        x02.aa A2, A4, R11, #2, A0, A0 ; (delay slot) A2 = the run
+        x18.rag101 s0, R4, A4, R10, #2 ; (delay slot) R4 = its end
+        yld(s2, DQ_MQ)
+        ldi s7, #0
+        pk(s1, A2, s0, s0, s0, 3, s0, s7, 7, 0) ; q; s3 = |the previous| (0 first)
+        alu s2, s2, s3, #OP_SUB ; smax(s2, s3) begins
+mx:     x18.max s2, s2, s0
+        alu s2, s2, s3, #OP_ADD
+        pk(s4, A2, s0, s0, s0, 3, s0, s1, 7, 0)
+        smax(s2, s3)
+        pk(s5, A2, s0, s0, s0, 3, s0, s4, 7, 0)
+        smax(s2, s3)
+        pk(s7, A2, s0, s0, s0, 3, s0, s5, 7, 0)
+        smax(s2, s3)
+        pcond p3, R4, A2, #30   ; more: A2 != the end
+        jmp #3, #3, mx
+        pk(s1, A2, s0, s0, s0, 3, s0, s7, 7, 0) ; (delay slot) the next q; s3 = |s7|
+        alu s2, s2, s3, #OP_SUB ; (delay slot)
+        x18.max s2, s2, s0
+        alu s2, s2, s3, #OP_ADD
+        alu s3, s2, s0, #OP_ADD
+        yst(DQ_MQ)
         jmp #ALWAYS, #0, win
         nop()
         nop()
-bnext:  yld(s3, AK_WSFB)
-        alu s3, s3, s14, #OP_ADD
+        ; a band with M > 0: its record (M, b, floor(t / 4) + 2, the first window's run - window
+        ; length, the last window's run, width) and e = em + 2 + floor(t / 4) into DQ_E's maximum
+wdone:  yld(s1, DQ_MQ)
+        alu s4, s1, s0, #OP_ADD
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, bnext
+        nop()
+        nop()
+        x17.styi e5, #1, #0, e5 ; M
+        dq_call()               ; em (s3)
+        dq_sh()                 ; from Y:[e8]
+        x17.styi e5, #6, #0, e5 ; b
+        x17.styi e5, #7, #0, e5 ; floor(t / 4) + 2
+        ldy s5, e9
+        yld(s4, AK_WFW)
+        alu s5, s5, s4, #OP_ADD
+        yld(s4, DQ_WIN)
+        alu s5, s5, s4, #OP_SUB
+        x17.styi e5, #5, #0, e5 ; the first window's run - window length
+        alu s5, s5, s4, #OP_ADD
+        ldy s4, e10
+        alu s4, s4, s14, #OP_SUB
+        ldi s2, #-7
+        alu s4, s2, s4, #ASRRS  ; (group_len - 1) * 128: only short windows group
+        alu s5, s5, s4, #OP_ADD
+        x17.styi e5, #5, #0, e5 ; the last window's run
+        ldy s5, e9
+        ldy s4, e11
+        alu s5, s4, s5, #OP_SUB
+        x17.styi e5, #5, #0, e5 ; width
+        alu s3, s3, s7, #OP_ADD ; e
+        yld(s5, DQ_E)
+        alu s4, s5, s3, #OP_SUB
+        ptst p3, s0, #LT4, #PTST
+        jmp #IF_NOT, #3, bnext
+        nop()
+        nop()
+        yst(DQ_E)
+bnext:  x18.eagu e7, e7, #AGU_INC
+        x18.eagu e8, e8, #AGU_INC
+        x18.eagu e9, e9, #AGU_INC
+        x18.eagu e11, e11, #AGU_INC
+        yld(s3, AK_WSFB)
+        alu s3, s3, s14, #OP_SUB
         yst(AK_WSFB)
         jmp #ALWAYS, #0, band
         nop()
         nop()
-gnext:  yld(s3, AK_WWE)
+gdone:  ldy s4, e10
+        ldi s2, #-7
+        alu s4, s2, s4, #ASRRS  ; group_len * 128
+        yld(s3, AK_WFW)
+        alu s3, s3, s4, #OP_ADD
         yst(AK_WFW)
+        x18.eagu e10, e10, #AGU_INC
         yld(s3, AK_WGI)
-        alu s3, s3, s14, #OP_ADD
+        alu s3, s3, s14, #OP_SUB
         yst(AK_WGI)
-        jmp #ALWAYS, #0, grp
+        alu s4, s3, s0, #OP_ADD
+        ptst p3, s0, #EQ4, #PTST
+        jmp #IF_NOT, #3, grp
+        nop()
+        nop()
+        ldi s3, #0
+        x17.sty e5, #3, #0      ; M = 0: the last record
+        jmp #IF_NOT, #4, done
+        nop()
+        nop()
+        ak_pulse()
+        alu s4, s14, s0, #OP_ADD
+        ptst p4, s0, #EQ4, #PTST ; p4 clear: scan
+        alu s4, s0, s0, #OP_ADD
+        ptst p6, s0, #EQ4, #PTST ; p6: skip the decoding
+        jmp #ALWAYS, #0, walk
         nop()
         nop()
 done:
@@ -752,14 +837,6 @@ gain:   getbitc(s3, 1)          ; gain_control_data_present
         nop()
         ak_walk(ESC)            ; the band lists are already CUR's (AAC_BOOK, AAC_SF)
         ak_rsave()
-        ak_pulse()
-        yld(s3, CUR + R_GRP)
-        yst(DQ_GRP)
-        yld(s3, CUR + R_MAX)
-        yst(DQ_MAX)
-        ak_win(DQ_WIN, CUR)
-        ak_ycopy(DQ_GLEN, CUR + R_GLEN, 8)
-        ak_offs(DQ_OFF, CUR)
         ldi s3, #0              ; the words at DQ_OUT, but a pair's left with no noise band
         yld(s4, AK_PH)          ; straight to ST_L: no copy (ak_left)
         alu s4, s4, s14, #OP_SUB
@@ -775,7 +852,7 @@ gain:   getbitc(s3, 1)          ; gain_control_data_present
         nop()
         ldi s3, #0
 dqo:    yst(DQ_OB)
-        dq_channel()
+        dq_finish()             ; pass 1 ran in ak_walk
         yld(s3, DQ_E)
         yst(CUR + R_E)
 }
