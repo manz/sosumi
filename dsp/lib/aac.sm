@@ -134,36 +134,13 @@ cp:     x17.styi e7, #3, #0, e7
         x18.eagu e8, e8, #AGU_INC ; (delay slot)
 }
 
-; X[A8 ..] = X[A4 ..], s6 words (s6 > 0), three bundles a word: x03's counted loop (x17
-; handbook §10 "Counted loop", reference.md x03.rep: stores s3, all 24 bits (708), at X:[A8]
-; and steps A8 each pass, e11 counting through p3; N >= 2, so one word is stored apart) with
-; x03.tap0's X load in its first slot (s3 <- X:[A4], A4 += 1, after its product; the last load
-; is a dummy). Uses s3, s12, s13, e11, p3.
-.macro ak_xrep() {
-        x19.xrd s3, #4          ; the first word
-        x02.ainc #4, #4
-        alu s12, s6, s14, #OP_SUB
-        alu s12, s12, s14, #OP_SUB ; N - 2
-        x17.mve e11, s12        ; e11 = N - 1
-        alu s12, s0, s14, #OP_SUB
-        ptst p3, s0, #LT12, #PTST ; p3 = 1
-        x03.rep p3
-        x03.tap0 s3, #4, s0, s12, s13 ; (delay slot) the next word
-        nop()                   ; (delay slot)
-}
-
-; X[DST ..] = X[s5 ..], s6 words (s6 > 0). Uses s3, s12, s13, e11, p3, A4, A8 and amov's registers.
-.macro ak_xcopyd(DST) {
+; X[DST ..] = X[s5 ..], N words, N a multiple of 8 (ak_cploop). Uses ak_cploop's registers,
+; s13, e6 and R7.
+.macro ak_xcopyd(DST, N) {
         amov_e(2, s5)
         aimm_e(4, DST)
-        ak_xrep()
-}
-
-; X[s4 ..] = X[s5 ..], s6 words (s6 > 0). Uses s3, s12, s13, e11, p3, A4, A8 and amov's registers.
-.macro ak_xcopyr() {
-        amov_e(2, s5)
-        amov_e(4, s4)
-        ak_xrep()
+        rset_k(R4, s5, N + 2)   ; A4 after the last pass
+        ak_cploop()
 }
 
 ; X[DST ..] = X[SRC ..], N words, one at a time (the small tables). Uses s1, s3, s4, A4, A8.
@@ -183,13 +160,18 @@ xc:     x19.xrd s1, #4
         nop()
 }
 
-; X[DST ..] = X[SRC ..], N words, N a multiple of 8: loads two words ahead of the stores
-; (pk at A4, pks at A8, s1, s3, s5, s7 in turn), eight a pass, 2.25 bundles a word; the last
-; pass reads two words past SRC + N, unused. Uses s1, s3, s5, s7, A4, A8, R4, p3.
+; X[DST ..] = X[SRC ..], N words, N a multiple of 8 (ak_cploop).
 .macro ak_xcopyf(DST, SRC, N) {
         aimm_e(2, SRC)
         aimm_e(4, DST)
         rimm R4, #SRC + N + 2   ; A4 after the last pass
+        ak_cploop()
+}
+
+; X[A8 ..] = X[A4 ..] until A4 = R4 - 2: loads two words ahead of the stores (pk at A4, pks at
+; A8, s1, s3, s5, s7 in turn), eight a pass, 2.25 bundles a word; the last pass reads two words
+; past the end, unused. Uses s1, s3, s5, s7, A4, A8, p3.
+.macro ak_cploop() {
         pk(s1, A4, s0, s0, s0, 0, s0, s0, 0, 0) ; word 0
         pk(s3, A4, s0, s0, s0, 0, s0, s0, 0, 0) ; word 1
 cp:
@@ -207,7 +189,7 @@ cp:
         pks(3, A8, 0, s0, s0, 0) ; word 5
         pk(s1, A4, s0, s0, s0, 0, s0, s0, 0, 0) ; word 8 of the pass's (+ 8j)
         pk(s3, A4, s0, s0, s0, 0, s0, s0, 0, 0) ; word 9 of the pass's (+ 8j)
-        pcond p3, R4, A4, #30   ; more: A4 != SRC + N + 2
+        pcond p3, R4, A4, #30   ; more: A4 != R4
         jmp #3, #3, cp
         pks(5, A8, 0, s0, s0, 0) ; (delay slot) word 6
         pks(7, A8, 0, s0, s0, 0) ; (delay slot) word 7
@@ -1072,8 +1054,7 @@ ishort: win_sinit(WORK)
         ldi s3, #8
         yst(AK_IMW)
 sloop:  yld(s5, AK_IMI)
-        ldi s6, #128
-        ak_xcopyd(IMS_IN)
+        ak_xcopyd(IMS_IN, 128)
         imdct_even(128, 64, 7, 6, IMS_IN, WORK, WORK, SINE4 + 510, SINE4 + 2, 8, SINE4, REVS, ESLOT)
         win_sone(WORK)
         yld(s3, AK_IMI)
