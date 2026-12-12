@@ -124,16 +124,11 @@ done:
 }
 
 ; spec_esc(x, fail): |x| = 16 reads escape_prefix (N ones, a zero; N > 8 jumps to fail) and an
-; (N + 4)-bit word; x = sign(x) (2^(N+4) + word). Uses s4, s5, s7, s8 and readn's registers.
+; (N + 4)-bit word; x = sign(x) (2^(N+4) + word). |x| <= 16, so |x| = 16 iff (x + 16) & 31 = 0:
+; s1 holds 31 (the caller's). Uses s4, s5, s7, s8 and readn's registers.
 .macro spec_esc(x, fail) {
-        alu s4, x, s0, #OP_ADD
-        ptst p3, s0, #LT4, #PTST
-        alu s5, x, s0, #OP_ADD  ; |x|
-        jmp #IF_NOT, #3, pos
-        nop()
-        nop()
-        alu s5, s0, x, #OP_SUB
-pos:    alu s4, s5, s15, #OP_SUB ; |x| - 16
+        alu s4, x, s15, #OP_ADD ; x + 16
+        x18.and s4, s4, s1      ; 0 iff |x| = 16 (reference.md x18.and)
         ptst p3, s0, #EQ4, #PTST
         jmp #IF_NOT, #3, done
         ldi s7, #0              ; (delay slot) N = 0
@@ -199,6 +194,7 @@ done:
         x18.and s3, s13, s8     ; the low field (s8 = 31 from huff_value)
         spec_sign(s2, 2)
         spec_sign(s3, 3)
+        ldi s1, #31             ; spec_esc's mask (s1 is reloaded with the book before the next codeword)
         spec_esc(s2, fail)
         spec_esc(s3, fail)
         spec_putn(2)
