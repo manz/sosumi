@@ -822,6 +822,21 @@ gain:   getbits(s3, 1)          ; gain_control_data_present
         ak_win(DQ_WIN, CUR)
         ak_ycopy(DQ_GLEN, CUR + R_GLEN, 8)
         ak_offs(DQ_OFF, CUR)
+        ldi s3, #0              ; the words at DQ_OUT, but a pair's left with no noise band
+        yld(s4, AK_PH)          ; straight to ST_L: no copy (ak_left)
+        alu s4, s4, s14, #OP_SUB
+        ptst p3, s0, #EQ4, #PTST
+        jmp #IF_NOT, #3, dqo
+        nop()
+        nop()
+        ak_hasbook(CUR, 13, 13)
+        ldi s3, #ST_L - DQ_OUT
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, dqo
+        nop()
+        nop()
+        ldi s3, #0
+dqo:    yst(DQ_OB)
         dq_channel()
         yld(s3, DQ_E)
         yst(CUR + R_E)
@@ -1297,10 +1312,15 @@ ak_pnr: ak_ycopy(FIN, STR, R_HEAD)
 
 ak_left:                        ; a pair's left: its PNS, its words to ST_L, parse the right
         ak_ycopy(STL, CUR, R_SIZE)
+        yld(s4, DQ_OB)          ; already at ST_L: no noise band
+        ptst p3, s0, #EQ4, #PTST
+        jmp #IF_NOT, #3, ak_pd1
+        nop()
+        nop()
         ak_pns(STL, 0, 0, ak_pd0, ak_pnc)
 ak_pr0: ak_pnsret(STL)
 ak_pd0: ak_xcopyf(ST_L, DQ_OUT, 1024)
-        ak_rload()
+ak_pd1: ak_rload()
         ldi s3, #2
         yst(AK_PH)
         jmp #ALWAYS, #0, ak_parse

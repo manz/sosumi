@@ -40,6 +40,7 @@
 .const DQ_CW   = DQ_Y + 16      ; this window's base
 .const DQ_GB   = DQ_Y + 17      ; DQ_G + b
 .const DQ_MQ   = DQ_Y + 18      ; the band's largest |q|
+.const DQ_OB   = DQ_Y + 19      ; the words' offset from DQ_OUT: 0, or ST_L - DQ_OUT for a pair's left
 .const DQ_NONE = -32767         ; E before any band
 
 ; dq_mant(): s1 = mag (1..16383) -> s2 = m, s3 = em, s5 = 4 rem: |q|^(4/3) = m * 2^em * 2^(rem/3).
@@ -164,7 +165,7 @@ done:
 }
 
 ; Pass 2's run constants: s9 = 129, s11 = 23, s12 = 2^23 - 1, s13 = G = X[Y:[DQ_GB]] (rem 0),
-; s7 = base - 23 (s10 = base), A12 = DQ_D, R5 = DQ_OUT - DQ_SPEC - 1. Uses s3, s4 and amov's
+; s7 = base - 23 (s10 = base), A12 = DQ_D, R5 = DQ_OUT + DQ_OB - DQ_SPEC - 1. Uses s3, s4 and amov's
 ; registers.
 .macro dq_fset() {
         ldi s9, #129
@@ -175,9 +176,10 @@ done:
         ldi s11, #23
         yld(s4, DQ_GB)
         amov(A9, s4)
+        yld(s4, DQ_OB)
+        rset_k(R5, s4, DQ_OUT - DQ_SPEC - 1)
         x19.xrd s13, #9         ; G
         aimm_e(6, DQ_D)
-        rimm R5, #DQ_OUT - DQ_SPEC - 1
         alu s7, s10, s11, #OP_SUB ; base - 23, after amov (it clobbers s7)
 }
 
@@ -471,9 +473,13 @@ gw2:    yst(DQ_WB)
         nop()
 }
 
-; dq_channel(): clears DQ_OUT, then both passes; E = 0 when no band has a non-zero value.
+; dq_channel(): clears DQ_OUT + Y:[DQ_OB], then both passes into it; E = 0 when no band has a
+; non-zero value.
 .macro dq_channel() {
-        xzero(DQ_OUT, 1024)
+        yld(s4, DQ_OB)
+        ldi s5, #DQ_OUT
+        alu s4, s4, s5, #OP_ADD
+        xzero_r(s4, 1024)
         dq_pass1()
         yld(s4, DQ_E)
         ldi s12, #DQ_NONE

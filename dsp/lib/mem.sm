@@ -144,6 +144,24 @@
         x02.vs s0, SA, SA, A0, SA, s0, s0, s0, s0, #1, #(XD >> 2), #(XD & 3), XA, XB, #OP, #0, #(SN & 7), #(SN >> 3), #0, R0
 }
 
+; xzero at the base in `src` (not s7, s13): A8, A9 by amov. Uses s3, s7, s12, s13, e6, e11, p3,
+; R7, A8, A9.
+.macro xzero_r(src, COUNT) {
+        amov_e(4, src)
+        ldi s12, #(COUNT - 1) / 3
+        alu s12, src, s12, #OP_ADD
+        amov(A9, s12)
+        ldi s3, #0
+        ldi s12, #(COUNT - 1) / 3 - 2
+        x17.mve e11, s12        ; e11 = P - 1
+        alu s12, s0, s14, #OP_SUB
+        ptst p3, s0, #LT12, #PTST ; p3 = 1
+        x03.rep p3
+        pks(3, A9, 0, s0, s0, 0) ; (delay slot)
+        pks(3, A9, 0, s0, s0, 0) ; (delay slot)
+        pks(3, A9, 0, s0, s0, 0) ; the last word
+}
+
 ; X[B .. B + COUNT) = 0, COUNT = 3P + 1 with P >= 2: x03.rep's counted loop storing s3 at A8
 ; (x17 reference.md x03.rep, facts 263, 675) over the first P words, a pks at A9 in each of its
 ; two delay slots over the next 2P, and one more pks for the last word. Uses s3, s12, e11, p3,
