@@ -435,12 +435,20 @@ post:   im_post5()
 
 ; One run of the fold: samples to A9 on until A9 passes END (R4), A8 stepping by agu_xr FN with
 ; R5 (0: up; 2 with R5 = +1 or -1), each rshr(op(X[A8]), s12): a pk (load, shift by x02.vc code
-; 7, fact 730) and a pks (store, its third slot's op XOP: 0 +, 5 negate) per sample, four to a
-; pass. One load past the run's last is harmless.
+; 7, fact 730) and a pks (store, its third slot's op XOP: 0 +, 5 negate) per sample, eight to a
+; pass (a run is a multiple of 8). One load past the run's last is harmless.
 .macro im_frun(FN, OP, XOP) {
         pkf(s1, A8, s0, s0, s0, 0, s0, s0, 0, 0, FN, R5)
         alu s5, s0, s1, OP
 fq:     pkf(s1, A8, s0, s0, s0, 3, s12, s5, 0, 7, FN, R5)
+        pks(3, A9, 5, s0, s1, XOP)
+        pkf(s1, A8, s0, s0, s0, 3, s12, s5, 0, 7, FN, R5)
+        pks(3, A9, 5, s0, s1, XOP)
+        pkf(s1, A8, s0, s0, s0, 3, s12, s5, 0, 7, FN, R5)
+        pks(3, A9, 5, s0, s1, XOP)
+        pkf(s1, A8, s0, s0, s0, 3, s12, s5, 0, 7, FN, R5)
+        pks(3, A9, 5, s0, s1, XOP)
+        pkf(s1, A8, s0, s0, s0, 3, s12, s5, 0, 7, FN, R5)
         pks(3, A9, 5, s0, s1, XOP)
         pkf(s1, A8, s0, s0, s0, 3, s12, s5, 0, 7, FN, R5)
         pks(3, A9, 5, s0, s1, XOP)
