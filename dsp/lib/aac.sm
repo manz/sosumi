@@ -555,7 +555,7 @@ band:   yld(s4, AK_WSFB)
         jmp #3, #3, gdone
         nop()
         nop()
-        ldy s2, e7              ; the band's book
+bbody:  ldy s2, e7              ; the band's book
         alu s4, s2, s14, #OP_SUB
         ptst p3, s0, #LT4, #PTST ; ZERO_HCB
         jmp #3, #3, bnext
@@ -684,12 +684,14 @@ wdone:  yld(s1, DQ_MQ)
         yst(DQ_E)
 bnext:  x18.eagu e7, e7, #AGU_INC
         x18.eagu e8, e8, #AGU_INC
+        yld(s3, AK_WSFB)
         x18.eagu e9, e9, #AGU_INC
         x18.eagu e11, e11, #AGU_INC
-        yld(s3, AK_WSFB)
         alu s3, s3, s14, #OP_SUB
+        alu s4, s3, s0, #OP_ADD
         yst(AK_WSFB)
-        jmp #ALWAYS, #0, band
+        ptst p3, s0, #EQ4, #PTST ; bands left: the next band's body, past band's test
+        jmp #IF_NOT, #3, bbody
         nop()
         nop()
 gdone:  ldy s4, e10
