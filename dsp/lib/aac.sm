@@ -113,24 +113,14 @@
 .const XSAVE  = XSTT + 0x31
 .const IMS_IN  = 0x0100         ; the short IMDCT's 128 words in (Z and its 256 out at WORK)
 
-; Y[DST ..] = Y[SRC ..], N >= 1 words, six bundles a word: ldy loads (x17 reference.md ldy),
-; x18.eagu steps e8 (AGU_INC), x17.styi stores and steps e7 (658). Software-pipelined (x17
-; handbook §10): the next word's load and step ride in the back edge's delay slots (661), so the
-; last pass reads Y:[SRC + N] and drops it. No x19.ld: the first x19.ld after ak_walk hangs on
-; silicon and drags Y down by dst - src, where this form completes (specs/questions.md Q21,
-; diag6). Uses s3, s4, e7, e8, p3.
+; Y[DST ..] = Y[SRC ..], N a multiple of 4 words, through mem.sm's ycp_sub (yc_sub, dqsub.sm).
+; Uses s3, s4, e7, e8, p3.
 .macro ak_ycopy(DST, SRC, N) {
         lde e8, #SRC
         lde e7, #DST
-        ldi s4, #N
-        ldy s3, e8
-        x18.eagu e8, e8, #AGU_INC
-cp:     x17.styi e7, #3, #0, e7
-        alu s4, s4, s14, #OP_SUB
-        ptst p3, s0, #EQ4, #PTST
-        jmp #IF_NOT, #3, cp
-        ldy s3, e8              ; (delay slot) the next word
-        x18.eagu e8, e8, #AGU_INC ; (delay slot)
+        x00.ctl #(yc_sub - dsp_entry), #4
+        ldi s4, #N / 4          ; (delay slot)
+        nop()                   ; (delay slot)
 }
 
 ; X[DST ..] = X[s5 ..], N words, N a multiple of 8 (mem.sm xcp). Uses xcp's registers,

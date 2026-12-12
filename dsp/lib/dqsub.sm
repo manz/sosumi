@@ -1,2 +1,4 @@
-; dequant.sm's dq_mant as a subroutine (dq_call): included once, after the program's last halt.
+; Subroutines (x00.ctl #4 calls them): dequant.sm's dq_mant (dq_call) and mem.sm's Y copy (aac.sm's
+; ak_ycopy), included once, after the program's last halt.
 dq_sub: dq_mant_sub()
+yc_sub: ycp_sub()

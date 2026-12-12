@@ -206,3 +206,30 @@ cp:
         pks(3, A9, 0, s0, s0, 0) ; (delay slot)
         pks(3, A9, 0, s0, s0, 0) ; the last word
 }
+
+; ycp_sub(): Y[e7 ..] = Y[e8 ..], 4 s4 words, four to a pass (15 bundles), as a subroutine (x00.ctl
+; #4 calls, #5 returns): ldy loads (reference.md ldy), x18.eagu steps e8, x17.styi stores and steps
+; e7 (658); each store a bundle behind its load, the pass's last step and store in the back
+; edge's delay slots (661). No x19.ld: the first x19.ld after aac.sm's ak_walk hangs on silicon
+; and drags Y down by dst - src, where this form completes (specs/questions.md Q21, diag6). Uses
+; s3, s4, e7, e8, p3.
+.macro ycp_sub() {
+cp:     ldy s3, e8
+        x18.eagu e8, e8, #AGU_INC
+        x17.styi e7, #3, #0, e7
+        ldy s3, e8
+        x18.eagu e8, e8, #AGU_INC
+        x17.styi e7, #3, #0, e7
+        ldy s3, e8
+        x18.eagu e8, e8, #AGU_INC
+        x17.styi e7, #3, #0, e7
+        ldy s3, e8
+        alu s4, s4, s14, #OP_SUB
+        ptst p3, s0, #EQ4, #PTST
+        jmp #IF_NOT, #3, cp
+        x18.eagu e8, e8, #AGU_INC ; (delay slot)
+        x17.styi e7, #3, #0, e7 ; (delay slot)
+        x00.ctl #0, #5          ; ret
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+}
