@@ -538,9 +538,7 @@ band:   yld(s4, AK_WSFB)
         alu s6, s6, s5, #OP_SUB ; the band's width
         x17.styr R10, s6, #0, e6, #0
         yld(s3, AK_WFW)
-        alu s3, s3, s5, #OP_ADD
-        yld(s4, DQ_WIN)
-        alu s3, s3, s4, #OP_SUB ; the first window's run - window length
+        alu s3, s3, s5, #OP_ADD ; the first window's run (A values stay non-negative)
         amov(A4, s3)
         ldy s3, e10
         yst(AK_WW)              ; windows left
@@ -552,7 +550,7 @@ win:    yld(s4, AK_WW)
         alu s3, s4, s14, #OP_SUB ; (delay slot)
         nop()                   ; (delay slot)
         yst(AK_WW)
-        x02.aa A6, A4, R12, #2, A4, A0 ; A6 = A4 = the window's run
+        x02.aa A6, A4, R0, #2, A0, A0 ; A6 = A4 = the window's run
         x18.rag101 s0, R3, A6, R10, #2 ; R3 = its end
         jmp #3, #6, scan        ; the second walk: decoded already
         nop()
@@ -585,7 +583,8 @@ fpu:    ak_tuples_pu(scan)
         ; past the run, unused): s2 = smax(s2, |q|), |q| from the loads' third slot (s3)
 scan:   jmp #3, #4, win         ; the first of two walks: no scan
         x02.aa A2, A4, R11, #2, A0, A0 ; (delay slot) A2 = the run
-        x18.rag101 s0, R4, A4, R10, #2 ; (delay slot) R4 = its end
+        x02.aa A4, A4, R12, #2, A0, A0 ; (delay slot) A4 = the next window's run
+        x18.rag101 s0, R4, A2, R10, #2 ; R4 = the run's end
         yld(s2, DQ_MQ)
         ldi s7, #0
         pk(s1, A2, s0, s0, s0, 3, s0, s7, 7, 0) ; q; s3 = |the previous| (0 first)
@@ -609,8 +608,8 @@ mx:     x18.max s2, s2, s0
         jmp #ALWAYS, #0, win
         nop()
         nop()
-        ; a band with M > 0: its record (M, b, floor(t / 4) + 2, the first window's run - window
-        ; length, the last window's run, width) and e = em + 2 + floor(t / 4) into DQ_E's maximum
+        ; a band with M > 0: its record (M, b, floor(t / 4) + 2, the first window's run, the last
+        ; window's run + window length, width) and e = em + 2 + floor(t / 4) into DQ_E's maximum
 wdone:  yld(s1, DQ_MQ)
         alu s4, s1, s0, #OP_ADD
         ptst p3, s0, #EQ4, #PTST
@@ -625,16 +624,15 @@ wdone:  yld(s1, DQ_MQ)
         ldy s5, e9
         yld(s4, AK_WFW)
         alu s5, s5, s4, #OP_ADD
+        x17.styi e5, #5, #0, e5 ; the first window's run
         yld(s4, DQ_WIN)
-        alu s5, s5, s4, #OP_SUB
-        x17.styi e5, #5, #0, e5 ; the first window's run - window length
         alu s5, s5, s4, #OP_ADD
         ldy s4, e10
         alu s4, s4, s14, #OP_SUB
         ldi s2, #-7
         alu s4, s2, s4, #ASRRS  ; (group_len - 1) * 128: only short windows group
         alu s5, s5, s4, #OP_ADD
-        x17.styi e5, #5, #0, e5 ; the last window's run
+        x17.styi e5, #5, #0, e5 ; the last window's run + window length
         ldy s5, e9
         ldy s4, e11
         alu s5, s4, s5, #OP_SUB

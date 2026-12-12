@@ -44,7 +44,8 @@
 .const DQ_NONE = -32767         ; E before any band
 .const DQ_REC  = 0x25F4          ; pass 1's band records for pass 2, 6 words each, M = 0 last (the
                                 ; stage block, free while dequantising): M, b, the shift term, the
-                                ; first window's run - window length, the last window's run, width
+                                ; first window's run, the last window's run + window length, width (all
+                                ; non-negative: A registers never hold a negative address)
 .const DQ_LC   = 0x1B6E + 29    ; X: centre of pass 2's +-v table, |q| <= 29 (stage scratch ST_T)
 .const DQ_LMAX = 28              ; the table's builds run in pairs: up to entry 29
 
@@ -277,15 +278,13 @@ wdone:  yld(s1, DQ_MQ)
         ldy s2, e11
         alu s2, s2, s5, #OP_SUB ; width
         ldi s4, #DQ_SPEC
-        alu s5, s5, s4, #OP_ADD
-        yld(s4, DQ_WIN)
-        alu s5, s5, s4, #OP_SUB ; DQ_SPEC + the band's offset - window length
+        alu s5, s5, s4, #OP_ADD ; DQ_SPEC + the band's offset
         yld(s4, DQ_WB)
         alu s4, s4, s5, #OP_ADD
-        x17.styi e5, #4, #0, e5 ; the first window's run - window length
+        x17.styi e5, #4, #0, e5 ; the first window's run
         yld(s4, DQ_CW)          ; past the group's last window
         alu s4, s4, s5, #OP_ADD
-        x17.styi e5, #4, #0, e5 ; the last window's run
+        x17.styi e5, #4, #0, e5 ; the last window's run + window length
         x17.styi e5, #2, #0, e5 ; width
         alu s3, s3, s7, #OP_ADD ; e = em + 2 + floor(t / 4)
         yld(s5, DQ_E)
@@ -334,8 +333,8 @@ gw2:    yst(DQ_WB)
 ; Pass 2: every coefficient of every band pass 1 recorded, to DQ_OUT, shifted to E. A band whose
 ; largest |q| M is up to DQ_LMAX gets a table of its words for q = -M .. M around X DQ_LC, each
 ; made as the checked loop makes it, and every q of the band is looked up; larger ones take the
-; checked loop. A window's run: A6 = A2 its first q (A6 steps by the window length R9 up to the
-; last window's run R11), A3 = A2 + R8 its word, R4 = A2 + R10 its end (+ 4 for the table's).
+; checked loop. A window's run: A2 = A6 its first q (A6 then steps by the window length R9 up to the
+; last window's run + window length R11), A3 = A2 + R8 its word, R4 = A2 + R10 its end (+ 4 for the table's).
 .macro dq_pass2() {
         lde e5, #DQ_REC
         yld(s4, DQ_OB)
@@ -416,12 +415,12 @@ runs:   ldy s4, e5
         x18.eagu e5, e5, #AGU_INC
         alu s4, s4, s3, #OP_ADD
         x17.styr R10, s4, #0, e6, #0
-win:    x02.aa A2, A6, R9, #2, A6, A0 ; A2 = A6 = the next window's run
+win:    x02.aa A2, A6, R0, #2, A0, A0 ; A2 = A6 = the window's run
         x18.rag101 s0, R4, A2, R10, #2
         x02.aa A3, A2, R8, #2, A0, A0
         jmp #3, #7, fsx         ; the checked loop: its constants, then the first q at cnext
-        nop()
-        nop()
+        x02.aa A6, A6, R9, #2, A0, A0 ; (delay slot) A6 = the next window's run
+        nop()                   ; (delay slot)
         ; the table's run: q in pairs x, y; R6, R7 = q (x17.styr, a bundle before its use), A9,
         ; A11 = C + q (x02.vc's A slot, beside the load of the word at the old address), the words
         ; stored in order at A3; loads run four q ahead (past the run's end on the last pass: unused)
@@ -454,7 +453,7 @@ lt:     pks(6, A3, 0, s0, s0, 0)
         jmp #3, #3, lt
         x17.styr R7, s8, #0, e6, #0 ; (delay slot)
         x02.vc s6, A9, A9, A0, A10, s0, s0, s0, s0, #1, #0, #0, s0, s0, #0, #0, #0, #2, R6 ; (delay slot)
-cod:    pcond p3, R11, A6, #30  ; more windows: A6 != the last window's run
+cod:    pcond p3, R11, A6, #30  ; more windows: A6 != the last window's run + window length
         jmp #3, #3, win
         nop()
         nop()
