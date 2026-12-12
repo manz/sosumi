@@ -123,10 +123,9 @@
         nop()                   ; (delay slot)
 }
 
-; Y[DST ..] = Y[SRC ..] for a record's used parts: the header, the TNS block only when R_TNS is
-; set, and the books and scale factors up to R_NB (the books' -1 included), four words a pass.
-; Nothing reads a record past those. Uses s2, s3, s4, s5, e7, e8, p3.
-.macro ak_rcopy(DST, SRC) {
+; Y[DST ..] = Y[SRC ..] for a record's head (R_HEAD words, what the channel tail reads): its first
+; R_TREC words, then the TNS block only when R_TNS is set. Uses s3, s4, e7, e8, p3.
+.macro ak_hcopy(DST, SRC) {
         ak_ycopy(DST, SRC, R_TREC)
         yld(s4, SRC + R_TNS)
         ptst p3, s0, #EQ4, #PTST
@@ -134,7 +133,15 @@
         nop()
         nop()
         ak_ycopy(DST + R_TREC, SRC + R_TREC, 128)
-nt:     yld(s3, SRC + R_NB)
+nt:
+}
+
+; Y[DST ..] = Y[SRC ..] for a record's used parts: the header, the TNS block only when R_TNS is
+; set, and the books and scale factors up to R_NB (the books' -1 included), four words a pass.
+; Nothing reads a record past those. Uses s2, s3, s4, s5, e7, e8, p3.
+.macro ak_rcopy(DST, SRC) {
+        ak_hcopy(DST, SRC)
+        yld(s3, SRC + R_NB)
         ldi s4, #4
         alu s3, s3, s4, #OP_ADD
         ldi s2, #2
@@ -1332,7 +1339,7 @@ ak_nost:                        ; the right at PN_W = ST_R, the left at PN_L = S
 ak_pnr0:
         ak_pns(STR, 0, 1, ak_pnr, ak_pnc)
 ak_pr1: ak_pnsret(STR)
-ak_pnr: ak_ycopy(FIN, STR, R_HEAD)
+ak_pnr: ak_hcopy(FIN, STR)
         yld(s3, AK_SLOT)
         alu s3, s3, s14, #OP_ADD
         yst(AK_FSL)
@@ -1386,7 +1393,7 @@ ak_one: ak_rcopy(STL, CUR)
         ak_pns(STL, 0, 2, ak_pd2, ak_pnc)
 ak_pr2: ak_pnsret(STL)
 ak_pd2:
-        ak_ycopy(FIN, STL, R_HEAD)
+        ak_hcopy(FIN, STL)
         yld(s3, AK_SLOT)
         yst(AK_FSL)
         ldi s3, #0
@@ -1400,7 +1407,7 @@ ak_fin: ak_finish()
         nop()
         nop()
         ak_xcopyf(DQ_OUT, PN_L, 1024) ; the left's tail
-        ak_ycopy(FIN, STL, R_HEAD)
+        ak_hcopy(FIN, STL)
         yld(s3, AK_SLOT)
         yst(AK_FSL)
         ldi s3, #2
