@@ -88,19 +88,18 @@ take:   alu s11, s12, s0, #OP_ADD ; consume f bits
         x02.ainc #6, #6
 }
 
-; spec_sign(x): a non-zero x reads one sign bit; 1 negates it. Uses s4, s8.
-.macro spec_sign(x) {
+; spec_sign(x, XN): a non-zero x (s<XN>) reads one sign bit b; x = (x ^ -b) + b, branch-free:
+; -b is 0 or all ones, the xor in x02's third slot (code 31 m 0, fact 628). Uses s4, s8.
+.macro spec_sign(x, XN) {
         alu s4, x, s0, #OP_ADD
         ptst p3, s0, #EQ4, #PTST ; zero: no sign bit
         jmp #3, #3, done
-        nop()
-        nop()
-        getbits(s8, 1)
-        ptst p3, s0, #EQ8, #PTST
-        jmp #3, #3, done
-        nop()
-        nop()
-        alu x, s0, x, #OP_SUB
+        ldi s11, #1             ; (delay slot) getbits_s's k
+        nop()                   ; (delay slot)
+        getbits_s(s8)
+        alu s4, s0, s8, #OP_SUB ; -b
+        x02.vc s0, A0, A0, A0, A0, s0, s0, s0, s0, #1, #(XN >> 2), #(XN & 3), x, s4, #0, #0, #31, #0, R0 ; x ^ -b
+        alu x, x, s8, #OP_ADD   ; + b
 done:
 }
 
@@ -166,8 +165,8 @@ done:
 .macro spec_pair_u() {
         huff_decode(s1)
         field(s2, s3, s1, 5, 16)
-        spec_sign(s2)
-        spec_sign(s3)
+        spec_sign(s2, 2)
+        spec_sign(s3, 3)
         spec_put(s2)
         spec_put(s3)
 }
@@ -176,8 +175,8 @@ done:
 .macro spec_pair_esc(fail) {
         huff_decode(s1)
         field(s2, s3, s1, 5, 16)
-        spec_sign(s2)
-        spec_sign(s3)
+        spec_sign(s2, 2)
+        spec_sign(s3, 3)
         spec_esc(s2, fail)
         spec_esc(s3, fail)
         spec_put(s2)
@@ -208,10 +207,10 @@ done:
 ; Books 3, 4: four magnitudes, then sign bits.
 .macro spec_quad_u() {
         quad()
-        spec_sign(s2)
-        spec_sign(s3)
-        spec_sign(s5)
-        spec_sign(s7)
+        spec_sign(s2, 2)
+        spec_sign(s3, 3)
+        spec_sign(s5, 5)
+        spec_sign(s7, 7)
         spec_put(s2)
         spec_put(s3)
         spec_put(s5)

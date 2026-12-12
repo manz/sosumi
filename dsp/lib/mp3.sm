@@ -1010,7 +1010,7 @@ done:
         ldi s12, #b
         alu s2, s12, s1, #ASR
         x18.and s2, s2, s14
-        spec_sign(s2)
+        spec_sign(s2, 2)
         spec_put(s2)
 }
 
@@ -1131,9 +1131,9 @@ pair:   lde e7, #MP_TB
         huff_decode(s1)
         field(s2, s3, s1, 4, 0)
         mp3_lin(s2)
-        spec_sign(s2)
+        spec_sign(s2, 2)
         mp3_lin(s3)
-        spec_sign(s3)
+        spec_sign(s3, 3)
         spec_put(s2)
         spec_put(s3)
         lde e7, #MP_N
