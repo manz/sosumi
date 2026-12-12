@@ -42,6 +42,7 @@
 .const DQ_MQ   = DQ_Y + 18      ; the band's largest |q|
 .const DQ_OB   = DQ_Y + 19      ; the words' offset from DQ_OUT: 0, or ST_L - DQ_OUT for a pair's left
 .const DQ_NONE = -32767         ; E before any band
+.const DQ_BIG  = 0x2D91          ; negative when some |q| > 128 (pass 1; aac.sm's free AK + 29)
 
 ; dq_mant(): s1 = mag (1..16383) -> s2 = m, s3 = em, s5 = 4 rem: |q|^(4/3) = m * 2^em * 2^(rem/3).
 ; Uses s4, s6, s7, s8, s12, s13, A8 and amov's registers (amov clobbers s7: f is made after it).
@@ -202,6 +203,8 @@ done:
 .macro dq_pass1() {
         ldi s3, #DQ_NONE
         yst(DQ_E)
+        ldi s3, #0
+        yst(DQ_BIG)
         dq_walk_start()
 grp:    ldi s13, #DQ_OFF - 1
         x17.mve e9, s13
@@ -278,8 +281,11 @@ wdone:  yld(s1, DQ_MQ)
         alu s4, s1, s0, #OP_ADD
         ptst p3, s0, #EQ4, #PTST ; an all-zero band sets nothing
         jmp #3, #3, bnext
-        nop()
-        nop()
+        ldi s5, #128            ; (delay slot)
+        alu s5, s5, s1, #OP_SUB ; (delay slot) negative past 128
+        yld(s3, DQ_BIG)
+        x18.or s3, s3, s5
+        yst(DQ_BIG)
         dq_em()
         dq_sh()
         alu s3, s3, s7, #OP_ADD ; e = em + 2 + floor(t / 4)
@@ -428,9 +434,45 @@ big:    alu s11, s8, s0, #OP_ADD
         alu s6, s0, s6, #OP_SUB
 put:    stx A3, s6
 fsx:    dq_fset()
-        jmp #ALWAYS, #0, cnext
+        yld(s4, DQ_BIG)
+        ptst p3, s0, #LT4, #PTST ; some |q| > 128: the checked loop
+        jmp #3, #3, cnext
         pcond p5, R4, A2, #30   ; (delay slot) more: a run's first q, or one past a big q
         nop()                   ; (delay slot)
+        ; every |q| <= 128 (DQ_BIG): nz without the range test
+cnextf: jmp #3, #5, cof
+        pk(s8, A2, s0, s0, s0, 0, s0, s0, 0, 0) ; (delay slot) the next q
+        ptst p3, s0, #EQ8, #PTST ; (delay slot)
+        jmp #ALWAYS, #0, cod
+        nop()
+        nop()
+cof:    jmp #IF_NOT, #3, nzf
+        x02.aa A3, A2, R5, #2, A0, A0 ; (delay slot) A3 = q's DQ_OUT word
+        pcond p5, R4, A2, #30   ; (delay slot) more: A2 != the end
+        jmp #3, #5, cof         ; a zero q: as cnextf
+        pk(s8, A2, s0, s0, s0, 0, s0, s0, 0, 0) ; (delay slot) the next q
+        ptst p3, s0, #EQ8, #PTST ; (delay slot)
+        jmp #ALWAYS, #0, cod
+        nop()
+        nop()
+nzf:    pk(s0, A0, s0, s0, s0, 1, s0, s8, 7, 0) ; |q|
+        x17.styr R6, s1, #1, e6, #0 ; R6 = 2 |q|
+        pk(s0, A0, s0, s0, s0, 4, s11, s8, 0, 6) ; asr(q, 23)
+        x02.aa A9, A12, R6, #2, A0, A0 ; A9 = DQ_D + 2 |q|
+        pk(s2, A9, s0, s0, s0, 4, s12, s4, 5, 0) ; m; the sign factor
+        pk(s3, A9, s0, s0, s0, 0, s0, s0, 0, 0) ; em
+        pk(s0, A0, s6, s2, s13, 5, s7, s3, 5, 0) ; P; n - 23 = base - 23 - em
+        x18.min s5, s5, s0      ; min(n - 23, 0)
+        alu s5, s5, s11, #OP_ADD ; min(n, 23)
+        pk(s0, A0, s0, s0, s0, 6, s5, s6, 0, 7) ; v = rshr(P, n)
+        pk(s0, A0, s6, s6, s4, 0, s0, s0, 0, 0) ; the sign
+        pks(6, A3, 0, s0, s0, 0)
+        jmp #3, #5, cof
+        pk(s8, A2, s0, s0, s0, 0, s0, s0, 0, 0) ; (delay slot) the next q
+        ptst p3, s0, #EQ8, #PTST ; (delay slot)
+        jmp #ALWAYS, #0, cod
+        nop()
+        nop()
 cod:    yld(s3, DQ_CW)
         yld(s4, DQ_WIN)
         alu s3, s3, s4, #OP_ADD
