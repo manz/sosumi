@@ -275,15 +275,15 @@ done:   alu s4, s5, s0, #OP_ADD
 ; ics_info() into CUR. A reserved bit, prediction, or max_sfb past the rate's bands jumps
 ; to FAIL. Uses s1 .. s5 and getbits's registers.
 .macro ak_icsinfo(FAIL) {
-        getbits(s3, 1)
+        getbitc(s3, 1)
         alu s4, s3, s0, #OP_ADD
         ptst p3, s0, #EQ4, #PTST
         jmp #IF_NOT, #3, FAIL
         nop()
         nop()
-        getbits(s3, 2)
+        getbitc(s3, 2)
         yst(CUR + R_WS)
-        getbits(s3, 1)
+        getbitc(s3, 1)
         yst(CUR + R_SH)
         ldi s3, #1
         yst(CUR + R_GLEN)
@@ -291,7 +291,7 @@ done:   alu s4, s5, s0, #OP_ADD
         jmp #3, #3, short
         nop()
         nop()
-        getbits(s3, 6)
+        getbitc(s3, 6)
         yst(CUR + R_MAX)
         yld(s5, AK_NSWBL)
         alu s4, s3, s5, #OP_SUB
@@ -301,7 +301,7 @@ done:   alu s4, s5, s0, #OP_ADD
         nop()
         ldi s3, #1
         yst(CUR + R_GRP)
-        getbits(s3, 1)          ; predictor_data_present
+        getbitc(s3, 1)          ; predictor_data_present
         alu s4, s3, s0, #OP_ADD
         ptst p3, s0, #EQ4, #PTST
         jmp #IF_NOT, #3, FAIL
@@ -310,7 +310,7 @@ done:   alu s4, s5, s0, #OP_ADD
         jmp #ALWAYS, #0, done
         nop()
         nop()
-short:  getbits(s3, 4)
+short:  getbitc(s3, 4)
         yst(CUR + R_MAX)
         yld(s5, AK_NSWBS)
         alu s4, s3, s5, #OP_SUB
@@ -321,7 +321,7 @@ short:  getbits(s3, 4)
         ; scale_factor_grouping: a set bit joins window i + 1 to the current group
         ldi s1, #1              ; groups
         ldi s2, #7
-grp:    getbits(s5, 1)
+grp:    getbitc(s5, 1)
         alu s4, s5, s0, #OP_ADD
         ptst p3, s0, #EQ4, #PTST
         jmp #3, #3, newg
@@ -378,7 +378,7 @@ win:    yld(s11, AK_TNB)
         jmp #3, #3, wnext
         nop()
         nop()
-        getbits(s5, 1)          ; coef_res
+        getbitc(s5, 1)          ; coef_res
         alu s3, s5, s0, #OP_ADD
         x17.sty e8, #3, #0
         x18.eagu e8, e8, #AGU_INC
@@ -402,10 +402,10 @@ filt:   alu s4, s2, s0, #OP_ADD
         jmp #3, #3, filt
         nop()
         nop()
-        getbits(s3, 1)          ; direction
+        getbitc(s3, 1)          ; direction
         x17.sty e8, #3, #0
         x18.eagu e8, e8, #AGU_INC
-        getbits(s8, 1)          ; coef_compress
+        getbitc(s8, 1)          ; coef_compress
         ldi s4, #3
         alu s4, s4, s5, #OP_ADD
         alu s8, s4, s8, #OP_SUB ; coefficient bits
@@ -705,7 +705,7 @@ done:
 ; words at X DQ_OUT, the exponent at CUR + R_E. COMMON: AK_CW and AK_PH != 0 (a CPE's shared
 ; ics_info is already in CUR).
 .macro ak_ics(SYN, ESC) {
-        getbits(s3, 8)
+        getbitc(s3, 8)
         yst(CUR + R_GG)
         yld(s4, AK_PH)
         ptst p3, s0, #EQ4, #PTST
@@ -731,7 +731,7 @@ sect:   yld(s1, CUR + R_GRP)
 sshort: aac_sections(3, 7, SYN)
 sfac:   yld(s1, CUR + R_GG)
         aac_scalefactors(HUFF0, SYN)
-        getbits(s3, 1)          ; pulse_data_present
+        getbitc(s3, 1)          ; pulse_data_present
         yst(CUR + R_PUL)
         alu s4, s3, s0, #OP_ADD
         ptst p3, s0, #EQ4, #PTST
@@ -742,20 +742,20 @@ sfac:   yld(s1, CUR + R_GG)
         jmp #3, #3, SYN
         nop()
         nop()
-        getbits(s3, 2)
+        getbitc(s3, 2)
         alu s3, s3, s14, #OP_ADD
         yst(CUR + R_PCNT)
         alu s1, s3, s0, #OP_ADD
-        getbits(s3, 6)
+        getbitc(s3, 6)
         yst(CUR + R_PST)
         ldi s13, #CUR + R_POFF - 1
         x17.mve e8, s13
         ldi s13, #CUR + R_PAMP - 1
         x17.mve e7, s13
-pulse:  getbits(s3, 5)
+pulse:  getbitc(s3, 5)
         x17.sty e8, #3, #0
         x18.eagu e8, e8, #AGU_INC
-        getbits(s3, 4)
+        getbitc(s3, 4)
         x17.sty e7, #3, #0
         x18.eagu e7, e7, #AGU_INC
         alu s1, s1, s14, #OP_SUB
@@ -764,7 +764,7 @@ pulse:  getbits(s3, 5)
         jmp #IF_NOT, #3, pulse
         nop()
         nop()
-tns:    getbits(s3, 1)          ; tns_data_present
+tns:    getbitc(s3, 1)          ; tns_data_present
         yst(CUR + R_TNS)
         alu s4, s3, s0, #OP_ADD
         ptst p3, s0, #EQ4, #PTST
@@ -788,7 +788,7 @@ twid:   yst(AK_TNB)
         alu s3, s6, s0, #OP_ADD
         yst(AK_TNB + 2)
         ak_tnsparse()
-gain:   getbits(s3, 1)          ; gain_control_data_present
+gain:   getbitc(s3, 1)          ; gain_control_data_present
         alu s4, s3, s0, #OP_ADD
         ptst p3, s0, #EQ4, #PTST
         jmp #IF_NOT, #3, SYN
@@ -1100,7 +1100,7 @@ stereo: ldi s7, #RING_SLOT      ; length: 1024 frames x 2 channels
         yst(AK_SLOT)
 
 ak_elem:
-        getbits(s3, 3)          ; id_syn_ele
+        getbitc(s3, 3)          ; id_syn_ele
         ldi s4, #7
         alu s4, s3, s4, #OP_SUB
         ptst p3, s0, #EQ4, #PTST
@@ -1111,7 +1111,7 @@ ak_elem:
         jmp #3, #3, ak_fil
         nop()
         nop()
-        getbits(s5, 4)          ; element_instance_tag
+        getbitc(s5, 4)          ; element_instance_tag
         alu s4, s3, s0, #OP_ADD
         ptst p3, s0, #EQ4, #PTST
         jmp #3, #3, ak_sce
@@ -1134,7 +1134,7 @@ ak_elem:
         nop()
         nop()
 
-ak_fil: getbits(s1, 4)          ; count
+ak_fil: getbitc(s1, 4)          ; count
         ldi s4, #15
         alu s4, s1, s4, #OP_SUB
         ptst p3, s0, #EQ4, #PTST
@@ -1156,8 +1156,8 @@ ak_skip:
         nop()
         nop()
 
-ak_dse: getbits(s2, 1)          ; data_byte_align_flag
-        getbits(s1, 8)
+ak_dse: getbitc(s2, 1)          ; data_byte_align_flag
+        getbitc(s1, 8)
         ldi s4, #255
         alu s4, s1, s4, #OP_SUB
         ptst p3, s0, #EQ4, #PTST
@@ -1202,7 +1202,7 @@ ak_cpe: yld(s3, AK_SLOT)
         nop()
         ldi s3, #1
         yst(AK_PH)
-        getbits(s3, 1)          ; common_window
+        getbitc(s3, 1)          ; common_window
         yst(AK_CW)
         ldi s3, #0
         yst(AK_MSP)
@@ -1212,7 +1212,7 @@ ak_cpe: yld(s3, AK_SLOT)
         nop()
         nop()
         ak_icsinfo(ak_syn)
-        getbits(s3, 2)          ; ms_mask_present
+        getbitc(s3, 2)          ; ms_mask_present
         yst(AK_MSP)
         ldi s4, #3
         alu s4, s3, s4, #OP_SUB

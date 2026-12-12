@@ -71,3 +71,29 @@ need:   alu s12, s10, s11, #OP_SUB ; sh = avail - k
 have:   alu s9, s9, s6, #OP_SUB ; the cache keeps the low sh bits
         alu s10, s12, s0, #OP_ADD ; avail = sh
 }
+
+; getbits_s as a subroutine (mem.sm call, ret): s11 = k in, s13 = the bits out; the return's
+; delay slots consume them. Uses getbits_s's registers. winsubs.sm places it once as gb_sub.
+.macro getbits_sub() {
+need:   alu s12, s10, s11, #OP_SUB ; sh = avail - k
+        ptst p3, s0, #LT12, #PTST ; p3 = avail < k
+        jmp #IF_NOT, #3, have
+        alu s13, s12, s9, #ASR  ; (delay slot) floor(c / 2^sh), redone after a refill
+        x02.vc s0, A0, A0, A0, A0, s0, s0, s0, s0, #1, #1, #2, s12, s13, #0, #8, #7, #0, R0 ; (delay slot) s6 = s13 << sh (as getbits_s)
+        refill()
+        jmp #ALWAYS, #0, need
+        nop()
+        nop()
+have:   x00.ctl #0, #5          ; ret
+        alu s9, s9, s6, #OP_SUB ; (delay slot) the cache keeps the low sh bits
+        alu s10, s12, s0, #OP_ADD ; (delay slot) avail = sh
+}
+
+; getbits by the shared subroutine gb_sub (winsubs.sm): smaller, four bundles slower. Not inside
+; a subroutine, x03.rep or a jump's delay window.
+.macro getbitc(dst, k) {
+        x00.ctl #(gb_sub - dsp_entry), #4
+        ldi s11, #k             ; (delay slot)
+        nop()                   ; (delay slot)
+        alu dst, s13, s0, #OP_ADD
+}
