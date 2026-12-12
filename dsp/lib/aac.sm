@@ -183,11 +183,34 @@ xc:     x19.xrd s1, #4
         nop()
 }
 
-; X[DST ..] = X[SRC ..], N >= 2 words, on the counted loop.
+; X[DST ..] = X[SRC ..], N words, N a multiple of 8: loads two words ahead of the stores
+; (pk at A4, pks at A8, s1, s3, s5, s7 in turn), eight a pass, 2.25 bundles a word; the last
+; pass reads two words past SRC + N, unused. Uses s1, s3, s5, s7, A4, A8, R4, p3.
 .macro ak_xcopyf(DST, SRC, N) {
-        ldi s5, #SRC
-        ldi s6, #N
-        ak_xcopyd(DST)
+        aimm_e(2, SRC)
+        aimm_e(4, DST)
+        rimm R4, #SRC + N + 2   ; A4 after the last pass
+        pk(s1, A4, s0, s0, s0, 0, s0, s0, 0, 0) ; word 0
+        pk(s3, A4, s0, s0, s0, 0, s0, s0, 0, 0) ; word 1
+cp:
+        pk(s5, A4, s0, s0, s0, 0, s0, s0, 0, 0) ; word 2 of the pass's (+ 8j)
+        pks(1, A8, 0, s0, s0, 0) ; word 0
+        pk(s7, A4, s0, s0, s0, 0, s0, s0, 0, 0) ; word 3 of the pass's (+ 8j)
+        pks(3, A8, 0, s0, s0, 0) ; word 1
+        pk(s1, A4, s0, s0, s0, 0, s0, s0, 0, 0) ; word 4 of the pass's (+ 8j)
+        pks(5, A8, 0, s0, s0, 0) ; word 2
+        pk(s3, A4, s0, s0, s0, 0, s0, s0, 0, 0) ; word 5 of the pass's (+ 8j)
+        pks(7, A8, 0, s0, s0, 0) ; word 3
+        pk(s5, A4, s0, s0, s0, 0, s0, s0, 0, 0) ; word 6 of the pass's (+ 8j)
+        pks(1, A8, 0, s0, s0, 0) ; word 4
+        pk(s7, A4, s0, s0, s0, 0, s0, s0, 0, 0) ; word 7 of the pass's (+ 8j)
+        pks(3, A8, 0, s0, s0, 0) ; word 5
+        pk(s1, A4, s0, s0, s0, 0, s0, s0, 0, 0) ; word 8 of the pass's (+ 8j)
+        pk(s3, A4, s0, s0, s0, 0, s0, s0, 0, 0) ; word 9 of the pass's (+ 8j)
+        pcond p3, R4, A4, #30   ; more: A4 != SRC + N + 2
+        jmp #3, #3, cp
+        pks(5, A8, 0, s0, s0, 0) ; (delay slot) word 6
+        pks(7, A8, 0, s0, s0, 0) ; (delay slot) word 7
 }
 
 ; p3 = the record's window_sequence is eight_short. Uses s3, s4, s13, e6.
