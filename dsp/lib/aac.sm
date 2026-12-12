@@ -1176,7 +1176,7 @@ ak_dsea:
         jmp #3, #3, ak_skip
         nop()
         nop()
-        field(s5, s11, s10, 3, 4) ; the unit starts word-aligned: avail mod 8 bits to the byte
+        field(s5, s11, s10, 3, 5, 11) ; the unit starts word-aligned: avail mod 8 bits to the byte
         getbits_s(s3)
         jmp #ALWAYS, #0, ak_skip
         nop()

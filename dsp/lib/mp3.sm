@@ -1129,7 +1129,7 @@ pair:   lde e7, #MP_TB
         lde e7, #MP_TR
         ldy s11, e7
         huff_decode(s1)
-        field(s2, s3, s1, 4, 0)
+        field(s2, s3, s1, 4, 2, 3)
         mp3_lin(s2)
         spec_sign(s2, 2)
         mp3_lin(s3)

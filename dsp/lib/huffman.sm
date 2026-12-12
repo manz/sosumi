@@ -56,15 +56,15 @@ ptr:    alu s1, s3, s13, #OP_ADD ; pointer: next table
         alu s11, s2, s15, #OP_SUB ; (delay slot) pointer: its width, f - 16
         alu s9, s9, s12, #OP_SUB ; (delay slot) the cache keeps the low sh bits
 leaf:   jmp #IF_NOT, #3, take ; f within the cached bits (else the zero padding chose it)
-        alu s12, s2, s0, #OP_ADD ; (delay slot) f, for take
-        alu s2, s13, s0, #OP_ADD ; (delay slot) the value, kept past getbits_s; a refill's step reloads s2
+        alu s6, s12, s9, #ASR   ; (delay slot) the codeword, floor(c / 2^(avail - f))
+        x02.vc s0, A0, A0, A0, A0, s0, s0, s0, s0, #1, #1, #2, s12, s6, #0, #8, #7, #0, R0 ; (delay slot) << (avail - f): code 7 by its negation (w5[5], 627, 628)
         refill()
         jmp #ALWAYS, #0, step
         nop()
         nop()
-take:   alu s11, s12, s0, #OP_ADD ; consume f bits
-        getbits_s(s13)
-        alu dst, s2, s0, #OP_ADD
+take:   alu s9, s9, s6, #OP_SUB ; consume f bits: the cache keeps the low avail - f
+        alu s10, s12, s0, #OP_ADD ; avail - f
+        alu dst, s13, s0, #OP_ADD ; the value
 }
 
 ; Spectral codewords (ref/dsp/aac/huffman.zig `decodeSpectral`): one macro per book
@@ -73,13 +73,13 @@ take:   alu s11, s12, s0, #OP_ADD ; consume f bits
 ; in order to X:[A6], A6 advancing. The leaf holds the values plus offset, the last lowest:
 ; 2-bit fields for 4-tuples, 5-bit for pairs. floor(v / 2^f) = rshr(v - 2^(f-1), f), v >= 0.
 
-; field(hi, lo, v, f, m): hi = floor(v / 2^f), lo = v - hi * 2^f (m unused). Uses s4, s13.
-.macro field(hi, lo, v, f, m) {
-        ldi s4, #f
-        alu hi, s4, v, #ASR     ; floor(v / 2^f) (fact 774)
-        ldi s4, #-f
-        alu s13, s4, hi, #ASR   ; hi << f
-        alu lo, v, s13, #OP_SUB
+; field(hi, lo, v, f, HN, LN): hi = floor(v / 2^f), lo = v - hi * 2^f, v >= 0; HN, LN the
+; registers' numbers. The shifts are x02's third-slot adder by #f (code 3 floor right, code 0
+; left: x17 emulator x02X3Value, facts 182, 549). Uses s4.
+.macro field(hi, lo, v, f, HN, LN) {
+        x02.vc s0, A0, A0, A0, A0, s0, s0, s0, s0, #1, #(HN >> 2), #(HN & 3), v, s0, #0, #f, #3, #0, R0 ; hi = v >> f
+        x02.vc s0, A0, A0, A0, A0, s0, s0, s0, s0, #1, #1, #0, hi, s0, #0, #f, #0, #0, R0 ; s4 = hi << f
+        alu lo, v, s4, #OP_SUB
 }
 
 ; spec_put(x): X:[A6] <- x, A6 + 1.
@@ -153,7 +153,7 @@ done:
 ; Books 5, 6: two signed values, offset 4.
 .macro spec_pair_s() {
         huff_decode(s1)
-        field(s2, s3, s1, 5, 16)
+        field(s2, s3, s1, 5, 2, 3)
         ldi s4, #4
         alu s2, s2, s4, #OP_SUB
         alu s3, s3, s4, #OP_SUB
@@ -164,7 +164,7 @@ done:
 ; Books 7..10: two magnitudes, then a sign bit for each non-zero one.
 .macro spec_pair_u() {
         huff_decode(s1)
-        field(s2, s3, s1, 5, 16)
+        field(s2, s3, s1, 5, 2, 3)
         spec_sign(s2, 2)
         spec_sign(s3, 3)
         spec_put(s2)
@@ -174,7 +174,7 @@ done:
 ; Book 11: as 7..10, then escapes for 16s.
 .macro spec_pair_esc(fail) {
         huff_decode(s1)
-        field(s2, s3, s1, 5, 16)
+        field(s2, s3, s1, 5, 2, 3)
         spec_sign(s2, 2)
         spec_sign(s3, 3)
         spec_esc(s2, fail)
@@ -186,9 +186,9 @@ done:
 ; quad: s2, s3, s5, s7 <- the four 2-bit fields of s1, first value first. Uses s8.
 .macro quad() {
         huff_decode(s1)
-        field(s8, s7, s1, 2, 2)
-        field(s1, s5, s8, 2, 2)
-        field(s2, s3, s1, 2, 2)
+        field(s8, s7, s1, 2, 8, 7)
+        field(s1, s5, s8, 2, 1, 5)
+        field(s2, s3, s1, 2, 2, 3)
 }
 
 ; Books 1, 2: four signed values, offset 1.
