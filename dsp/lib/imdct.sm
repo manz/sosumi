@@ -167,7 +167,13 @@ scale:  yld(s3, ESLOT)
         im_pre5(N2, IN)
         ; |re| (s8) and |im| (s11) in the stores' third slots (code 0 m 7, fact 238); s8 joins
         ; s15 in the next point's first load (code 31 m 2: or, 628), s11 in the jump's slot
-pre:    im_pre5(N2, IN)
+pre:    im_pre5(N2, IN)         ; two points a pass
+        x03.acp A10, A0, e7, #1
+        pks(6, A10, 8, s0, s6, 7) ; re; s8 = |re|
+        pks(10, A10, 11, s0, s10, 7) ; im; s11 = |im|
+        x18.or s15, s15, s11
+        x18.eagu e7, e7, #AGU_INC
+        im_pre5(N2, IN)
         x03.acp A10, A0, e7, #1
         pks(6, A10, 8, s0, s6, 7) ; re; s8 = |re|
         pks(10, A10, 11, s0, s10, 7) ; im; s11 = |im|
@@ -426,7 +432,10 @@ bf:     pk(s1, A8, s0, s0, s0, 15, s15, s7, 2, 31)
         rimm R2, #2
         rimm R4, #Z + N2 + 2
         im_post5()
-post:   im_post5()
+post:   im_post5()              ; two points a pass
+        pksf(6, A10, 10, s0, s10, 5, 2, R2) ; u[2k] = re; s10 = -im
+        pksf(10, A12, 0, s0, s0, 0, 3, R2)
+        im_post5()
         pcond p3, R4, A4, #30   ; more: A4 != Z + N2 + 2
         jmp #3, #3, post
         pksf(6, A10, 10, s0, s10, 5, 2, R2) ; (delay slot) u[2k] = re; s10 = -im
