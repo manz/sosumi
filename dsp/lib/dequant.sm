@@ -358,10 +358,10 @@ rec:    ldy s8, e5              ; M
         x18.eagu e5, e5, #AGU_INC ; (delay slot)
         ldy s7, e5              ; floor(t / 4) + 2
         x18.eagu e5, e5, #AGU_INC
-        x17.styr R6, s6, #0, e6, #0
         yld(s10, DQ_E)
-        x02.aa A9, A5, R6, #2, A0, A0 ; DQ_G + b
+        x17.styr R6, s6, #0, e6, #0
         alu s10, s10, s7, #OP_SUB ; base = E - 2 - floor(t / 4)
+        x02.aa A9, A5, R6, #2, A0, A0 ; DQ_G + b
         x19.xrd s13, #9         ; G
         ldi s4, #DQ_LMAX
         alu s4, s4, s8, #OP_SUB ; negative past DQ_LMAX
@@ -405,16 +405,18 @@ chk:    ldi s3, #DQ_G
         alu s3, s3, s6, #OP_ADD
         yst(DQ_GB)
         ldi s3, #0
+        nop()                   ; runs' loads three bundles after the store
+        nop()
 runs:   ldy s4, e5
         x18.eagu e5, e5, #AGU_INC
-        amov(A6, s4)
-        ldy s4, e5
+        ldy s2, e5
         x18.eagu e5, e5, #AGU_INC
-        x17.styr R11, s4, #0, e6, #0
-        ldy s4, e5
+        ldy s5, e5
         x18.eagu e5, e5, #AGU_INC
-        alu s4, s4, s3, #OP_ADD
-        x17.styr R10, s4, #0, e6, #0
+        amov(A6, s4)            ; loads first: no Y load just after a store (x17.styr)
+        alu s5, s5, s3, #OP_ADD
+        x17.styr R11, s2, #0, e6, #0
+        x17.styr R10, s5, #0, e6, #0
 win:    x02.aa A2, A6, R0, #2, A0, A0 ; A2 = A6 = the window's run
         x18.rag101 s0, R4, A2, R10, #2
         x02.aa A3, A2, R8, #2, A0, A0

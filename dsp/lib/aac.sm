@@ -484,18 +484,12 @@ more:   ldi s11, #HUFF_ROOT
         ptst p4, s0, #EQ4, #PTST ; p4: pulses, so the first walk only decodes
         alu s4, s14, s0, #OP_ADD
         ptst p6, s0, #EQ4, #PTST ; p6 clear: decode
-walk:   ldi s3, #DQ_NONE
+walk:   ldi s3, #DQ_NONE        ; (no Y load within three bundles of a store, here and below)
         yst(DQ_E)
         lde e5, #DQ_REC
         lde e7, #AAC_BOOK
         lde e8, #AAC_SF
         lde e10, #CUR + R_GLEN
-        ldi s3, #0
-        x17.styr R11, s3, #0, e6, #0
-        ldi s3, #DQ_SPEC
-        yst(AK_WFW)             ; the group's first window's base
-        yld(s3, CUR + R_GRP)
-        yst(AK_WGI)             ; groups left
         ak_isshort(CUR)
         ldi s3, #1024
         jmp #IF_NOT, #3, wlen
@@ -503,16 +497,24 @@ walk:   ldi s3, #DQ_NONE
         nop()                   ; (delay slot)
         ldi s3, #128
         ldi s5, #SWB_S
-wlen:   yst(DQ_WIN)
+wlen:   yld(s4, CUR + R_GRP)
+        yst(DQ_WIN)
         x17.styr R12, s3, #0, e6, #0
         alu s3, s5, s0, #OP_ADD
         yst(AK_WOFF)
+        ldi s3, #DQ_SPEC
+        yst(AK_WFW)             ; the group's first window's base
+        alu s3, s4, s0, #OP_ADD
+        yst(AK_WGI)             ; groups left
+        ldi s3, #0
+        x17.styr R11, s3, #0, e6, #0
+        nop()
 grp:    yld(s13, AK_WOFF)
+        yld(s3, CUR + R_MAX)
+        yst(AK_WSFB)            ; bands left
         alu s13, s13, s14, #OP_SUB
         x17.mve e9, s13         ; swb_offset[0] (x17.mve adds one)
         x18.eagu e11, e9, #AGU_INC
-        yld(s3, CUR + R_MAX)
-        yst(AK_WSFB)            ; bands left
 band:   yld(s4, AK_WSFB)
         ptst p3, s0, #EQ4, #PTST
         jmp #3, #3, gdone
@@ -528,22 +530,23 @@ band:   yld(s4, AK_WSFB)
         jmp #3, #3, bnext
         ldi s13, #AK_BOOKS - 1  ; (delay slot)
         alu s13, s13, s2, #OP_ADD ; (delay slot)
-        x17.mve e6, s13
+        x17.mve e6, s13         ; loads before stores: no Y load within three bundles of a store
         ldy s3, e6
+        ldy s5, e9              ; swb_offset[sfb]
+        ldy s6, e11             ; swb_offset[sfb + 1]
+        ldy s12, e10            ; windows
+        yld(s4, AK_WFW)
         yst(AK_WTAB)
         alu s3, s2, s0, #OP_ADD
         yst(AK_WBK)
-        ldy s5, e9              ; swb_offset[sfb]
-        ldy s6, e11             ; swb_offset[sfb + 1]
-        alu s6, s6, s5, #OP_SUB ; the band's width
-        x17.styr R10, s6, #0, e6, #0
-        yld(s3, AK_WFW)
-        alu s3, s3, s5, #OP_ADD ; the first window's run (A values stay non-negative)
-        amov(A4, s3)
-        ldy s3, e10
+        alu s3, s12, s0, #OP_ADD
         yst(AK_WW)              ; windows left
         ldi s3, #0
         yst(DQ_MQ)
+        alu s6, s6, s5, #OP_SUB ; the band's width
+        x17.styr R10, s6, #0, e6, #0
+        alu s3, s4, s5, #OP_ADD ; the first window's run (A values stay non-negative)
+        amov(A4, s3)
 win:    yld(s4, AK_WW)
         ptst p3, s0, #EQ4, #PTST
         jmp #3, #3, wdone
@@ -616,34 +619,33 @@ wdone:  yld(s1, DQ_MQ)
         jmp #3, #3, bnext
         nop()
         nop()
-        x17.styi e5, #1, #0, e5 ; M
+        ; every load before the record's stores: on silicon a Y load within three bundles of a
+        ; store costs far more than x17 counts
         dq_call()               ; em (s3)
-        dq_sh()                 ; from Y:[e8]
-        x17.styi e5, #6, #0, e5 ; b
-        x17.styi e5, #7, #0, e5 ; floor(t / 4) + 2
-        ldy s5, e9
+        dq_sh()                 ; from Y:[e8]: b (s6), floor(t / 4) + 2 (s7)
+        ldy s5, e9              ; swb_offset[sfb]
+        ldy s13, e11
+        alu s13, s13, s5, #OP_SUB ; width
         yld(s4, AK_WFW)
-        alu s5, s5, s4, #OP_ADD
-        x17.styi e5, #5, #0, e5 ; the first window's run
+        alu s5, s5, s4, #OP_ADD ; the first window's run
         yld(s4, DQ_WIN)
-        alu s5, s5, s4, #OP_ADD
+        alu s2, s5, s4, #OP_ADD
         ldy s4, e10
         alu s4, s4, s14, #OP_SUB
-        ldi s2, #-7
-        alu s4, s2, s4, #ASRRS  ; (group_len - 1) * 128: only short windows group
-        alu s5, s5, s4, #OP_ADD
-        x17.styi e5, #5, #0, e5 ; the last window's run + window length
-        ldy s5, e9
-        ldy s4, e11
-        alu s5, s4, s5, #OP_SUB
-        x17.styi e5, #5, #0, e5 ; width
+        ldi s12, #-7
+        alu s4, s12, s4, #ASRRS ; (group_len - 1) * 128: only short windows group
+        alu s2, s2, s4, #OP_ADD ; the last window's run + window length
         alu s3, s3, s7, #OP_ADD ; e
-        yld(s5, DQ_E)
-        alu s4, s5, s3, #OP_SUB
+        yld(s12, DQ_E)
+        alu s4, s12, s3, #OP_SUB
         ptst p3, s0, #LT4, #PTST
+        x17.styi e5, #1, #0, e5 ; M
+        x17.styi e5, #6, #0, e5 ; b
+        x17.styi e5, #7, #0, e5 ; floor(t / 4) + 2
+        x17.styi e5, #5, #0, e5 ; the first window's run
         jmp #IF_NOT, #3, bnext
-        nop()
-        nop()
+        x17.styi e5, #2, #0, e5 ; (delay slot) the last window's run + window length
+        x17.styi e5, #5, #1, e5 ; (delay slot) width (s13)
         yst(DQ_E)
 bnext:  x18.eagu e7, e7, #AGU_INC
         x18.eagu e8, e8, #AGU_INC
@@ -656,14 +658,14 @@ bnext:  x18.eagu e7, e7, #AGU_INC
         nop()
         nop()
 gdone:  ldy s4, e10
+        yld(s5, AK_WGI)
         ldi s2, #-7
         alu s4, s2, s4, #ASRRS  ; group_len * 128
         yld(s3, AK_WFW)
         alu s3, s3, s4, #OP_ADD
         yst(AK_WFW)
         x18.eagu e10, e10, #AGU_INC
-        yld(s3, AK_WGI)
-        alu s3, s3, s14, #OP_SUB
+        alu s3, s5, s14, #OP_SUB
         yst(AK_WGI)
         alu s4, s3, s0, #OP_ADD
         ptst p3, s0, #EQ4, #PTST
