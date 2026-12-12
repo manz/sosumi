@@ -42,7 +42,10 @@
 .const DQ_MQ   = DQ_Y + 18      ; the band's largest |q|
 .const DQ_OB   = DQ_Y + 19      ; the words' offset from DQ_OUT: 0, or ST_L - DQ_OUT for a pair's left
 .const DQ_NONE = -32767         ; E before any band
-.const DQ_BIG  = 0x2D91          ; negative when some |q| > 128 (pass 1; aac.sm's free AK + 29)
+.const DQ_ML   = 0x2874          ; each coded band's largest |q|, in walk order (pass 1; the stage
+                                ; block's PNS run exponents, PN_PE, free while dequantising)
+.const DQ_LC   = 0x1B6E + 29    ; X: centre of pass 2's +-v table, |q| <= 29 (stage scratch ST_T)
+.const DQ_LMAX = 29
 
 ; dq_mant(): s1 = mag (1..16383) -> s2 = m, s3 = em, s5 = 4 rem: |q|^(4/3) = m * 2^em * 2^(rem/3).
 ; Uses s4, s6, s7, s8, s12, s13, A8 and amov's registers (amov clobbers s7: f is made after it).
@@ -109,37 +112,18 @@ found:  alu s8, s14, s6, #OP_SUB
 done:
 }
 
-; dq_mant's em alone, for pass 1: s1 = mag (1..16383) -> s3 = em. Uses s4, s6, s7, s12, s13,
-; A8 and amov's registers.
-.macro dq_em() {
-        ldi s12, #128
-        alu s12, s12, s1, #OP_SUB
-        ptst p3, s0, #LT12, #PTST ; mag > 128
-        jmp #3, #3, big
-        ldi s4, #DQ_D + 1       ; (delay slot)
-        nop()
-        alu s4, s4, s1, #OP_ADD
-        alu s4, s4, s1, #OP_ADD ; DQ_D + 2 mag + 1
-        amov_e(4, s4)
-        jmp #ALWAYS, #0, done
-        x19.xrd s3, #8          ; (delay slot) em
-        nop()
-big:    ldi s6, #1              ; s
-        ldi s7, #256            ; 2^(7 + s)
-more:   alu s12, s1, s7, #OP_SUB
-        ptst p3, s0, #LT12, #PTST
-        jmp #3, #3, found
-        nop()
-        nop()
-        alu s6, s6, s14, #OP_ADD
-        jmp #ALWAYS, #0, more
-        alu s7, s7, s7, #OP_ADD ; (delay slot)
-        nop()
-found:  ldi s13, #DQ_IE - 1
-        alu s13, s13, s6, #OP_ADD
-        x17.mve e6, s13
-        ldy s3, e6              ; em
-done:
+; dq_mant as a subroutine (dq_sub, winsubs.sm), for pass 1's em and pass 2's large |q|.
+.macro dq_call() {
+        x00.ctl #(dq_sub - dsp_entry), #4
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+}
+
+.macro dq_mant_sub() {
+        dq_mant()
+        x00.ctl #0, #5          ; ret
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
 }
 
 ; s7 = floor((sf - 100) / 4) + 2 and s6 = (sf - 100) mod 4, sf at Y:[e8]. Uses s4, s12.
@@ -203,8 +187,8 @@ done:
 .macro dq_pass1() {
         ldi s3, #DQ_NONE
         yst(DQ_E)
-        ldi s3, #0
-        yst(DQ_BIG)
+        ldi s13, #DQ_ML
+        x17.mve e12, s13
         dq_walk_start()
 grp:    ldi s13, #DQ_OFF - 1
         x17.mve e9, s13
@@ -281,12 +265,9 @@ wdone:  yld(s1, DQ_MQ)
         alu s4, s1, s0, #OP_ADD
         ptst p3, s0, #EQ4, #PTST ; an all-zero band sets nothing
         jmp #3, #3, bnext
-        ldi s5, #128            ; (delay slot)
-        alu s5, s5, s1, #OP_SUB ; (delay slot) negative past 128
-        yld(s3, DQ_BIG)
-        x18.or s3, s3, s5
-        yst(DQ_BIG)
-        dq_em()
+        x17.sty e12, #1, #0     ; (delay slot) DQ_ML: the band's largest |q|
+        x18.eagu e12, e12, #AGU_INC ; (delay slot)
+        dq_call()               ; em (s3)
         dq_sh()
         alu s3, s3, s7, #OP_ADD ; e = em + 2 + floor(t / 4)
         yld(s5, DQ_E)
@@ -330,8 +311,13 @@ gw2:    yst(DQ_WB)
         nop()
 }
 
-; Pass 2: every coefficient of every spectral band to DQ_OUT, shifted to E.
+; Pass 2: every coefficient of every spectral band to DQ_OUT, shifted to E. A band whose largest
+; |q| (DQ_ML) is 0 is skipped (DQ_OUT is cleared); one up to DQ_LMAX gets a table of the words
+; for q = -M .. M around X DQ_LC, each made as the checked loop makes it, and every q of the band
+; is then looked up (dq_lut); larger ones take the checked loop.
 .macro dq_pass2() {
+        ldi s13, #DQ_ML
+        x17.mve e12, s13
         dq_walk_start()
 grp:    ldi s13, #DQ_OFF - 1
         x17.mve e9, s13
@@ -354,6 +340,12 @@ band:   yld(s4, DQ_SL)
         jmp #3, #3, bnext
         nop()
         nop()
+        ldy s4, e12             ; M, pass 1's
+        x18.eagu e12, e12, #AGU_INC
+        ptst p3, s0, #EQ4, #PTST ; an all-zero band: DQ_OUT is clear
+        jmp #3, #3, bnext
+        alu s8, s4, s0, #OP_ADD ; (delay slot) M, the table's count
+        nop()                   ; (delay slot)
         dq_sh()
         ldi s3, #DQ_G
         alu s3, s3, s6, #OP_ADD
@@ -364,6 +356,14 @@ band:   yld(s4, DQ_SL)
         yst(DQ_WL)
         yld(s3, DQ_WB)
         yst(DQ_CW)
+        ldi s12, #DQ_LMAX
+        alu s12, s12, s8, #OP_SUB ; negative past DQ_LMAX
+        ptst p3, s0, #LT12, #PTST
+        jmp #IF_NOT, #3, lut
+        ldi s3, #0              ; (delay slot) DQ_MQ, pass 2's: 0 the checked loop, 4 the table's
+        nop()                   ; (delay slot)
+kset:   yst(DQ_MQ)
+        ; each window's run: A2 its first q, A3 that q's word, R4 the run's end (+ 4 for the table's)
 win:    yld(s4, DQ_WL)
         ptst p3, s0, #EQ4, #PTST
         jmp #3, #3, bnext
@@ -371,15 +371,59 @@ win:    yld(s4, DQ_WL)
         nop()
         ldy s5, e9
         ldy s6, e11
-        alu s9, s6, s5, #OP_SUB
+        alu s9, s6, s5, #OP_SUB ; coefficients in the band
         yld(s7, DQ_CW)
-        alu s8, s7, s5, #OP_ADD
+        alu s7, s7, s5, #OP_ADD
         ldi s4, #DQ_SPEC
-        alu s4, s8, s4, #OP_ADD
-        amov_e(1, s4)
-        alu s8, s4, s9, #OP_ADD
-        dq_rset(s8, R4)         ; the run's end
-        jmp #ALWAYS, #0, fsx    ; the constants, then the first q at cnext
+        alu s4, s7, s4, #OP_ADD ; the run's first q
+        yld(s3, DQ_OB)
+        ldi s5, #DQ_OUT - DQ_SPEC
+        alu s3, s3, s5, #OP_ADD
+        alu s3, s3, s4, #OP_ADD ; its word
+        amov(A3, s3)
+        amov_e(1, s4)           ; A2
+        yld(s5, DQ_MQ)
+        alu s4, s4, s5, #OP_ADD
+        alu s4, s4, s9, #OP_ADD
+        dq_rset(s4, R4)
+        alu s4, s5, s0, #OP_ADD
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, fsx         ; the checked loop: its constants, then the first q at cnext
+        nop()
+        nop()
+        ; the table's run: q in pairs x, y; R6, R7 = q (x17.styr, a bundle before its use), A9,
+        ; A11 = C + q (x02.vc's A slot, beside the load of the word at the old address), the words
+        ; stored in order at A3; loads run four q ahead (past the run's end on the last pass: unused)
+        pk(s8, A2, s0, s0, s0, 0, s0, s0, 0, 0) ; q0
+        x17.styr R6, s8, #0, e6, #0
+        pk(s8, A2, s0, s0, s0, 0, s0, s0, 0, 0) ; q1
+        x17.styr R7, s8, #0, e6, #0
+        x02.aa A9, A10, R6, #2, A0, A0
+        x02.aa A11, A10, R7, #2, A0, A0
+        pk(s8, A2, s0, s0, s0, 0, s0, s0, 0, 0) ; q2
+        x17.styr R6, s8, #0, e6, #0
+        pk(s8, A2, s0, s0, s0, 0, s0, s0, 0, 0) ; q3
+        x17.styr R7, s8, #0, e6, #0
+        x02.vc s6, A9, A9, A0, A10, s0, s0, s0, s0, #1, #0, #0, s0, s0, #0, #0, #0, #2, R6 ; the first x's word; A9 = the next x's entry
+lt:     pks(6, A3, 0, s0, s0, 0)
+        x02.vc s5, A11, A11, A0, A10, s0, s0, s0, s0, #1, #0, #0, s0, s0, #0, #0, #0, #2, R7
+        pks(5, A3, 0, s0, s0, 0)
+        pk(s8, A2, s0, s0, s0, 0, s0, s0, 0, 0)
+        x17.styr R6, s8, #0, e6, #0
+        pk(s8, A2, s0, s0, s0, 0, s0, s0, 0, 0)
+        x17.styr R7, s8, #0, e6, #0
+        x02.vc s6, A9, A9, A0, A10, s0, s0, s0, s0, #1, #0, #0, s0, s0, #0, #0, #0, #2, R6
+        pks(6, A3, 0, s0, s0, 0)
+        x02.vc s5, A11, A11, A0, A10, s0, s0, s0, s0, #1, #0, #0, s0, s0, #0, #0, #0, #2, R7
+        pks(5, A3, 0, s0, s0, 0)
+        pk(s8, A2, s0, s0, s0, 0, s0, s0, 0, 0)
+        x17.styr R6, s8, #0, e6, #0
+        pk(s8, A2, s0, s0, s0, 0, s0, s0, 0, 0)
+        pcond p3, R4, A2, #30   ; more: A2 != R4
+        jmp #3, #3, lt
+        x17.styr R7, s8, #0, e6, #0 ; (delay slot)
+        x02.vc s6, A9, A9, A0, A10, s0, s0, s0, s0, #1, #0, #0, s0, s0, #0, #0, #0, #2, R6 ; (delay slot)
+        jmp #ALWAYS, #0, cod
         nop()
         nop()
         ; per q: p3 = (q == 0), set beside its load; p5 = another q follows (the run end in R4)
@@ -392,33 +436,11 @@ cnext:  jmp #3, #5, co
         jmp #ALWAYS, #0, cod
         nop()
         nop()
-        ; |q| <= 128: m, em from DQ_D at 2 |q| (x17.styr, x02.aa), P = rnd(m G) (G = s13, rem 0),
-        ; v = rshr(P, min(base - em, 23)) by x02.vc code 7, and the sign as an exact product:
-        ; rnd(v * (2^23 - 1) / 2^23) = v for v < 2^22, rnd(v * -2^23 / 2^23) = -v, the factor
-        ; 2^23 - 1 - asr(q, 23) (code 6, fact 730).
+        ; a q of a band past DQ_LMAX: dq_mant, P = rnd(m G[rem]), v = rshr(P, E - e), the sign
 nz:     pk(s0, A0, s0, s0, s0, 1, s0, s8, 7, 0) ; |q|
-        pk(s0, A0, s0, s0, s0, 4, s1, s9, 5, 0) ; |q| - 129
-        x17.styr R6, s1, #1, e6, #0 ; R6 = 2 |q|
-        ptst p3, s0, #LT4, #PTST
-        jmp #IF_NOT, #3, big
-        x02.aa A9, A12, R6, #2, A0, A0 ; (delay slot) A9 = DQ_D + 2 |q|
-        pk(s0, A0, s0, s0, s0, 4, s11, s8, 0, 6) ; (delay slot) asr(q, 23)
-        pk(s2, A9, s0, s0, s0, 4, s12, s4, 5, 0) ; m; the sign factor
-        pk(s3, A9, s0, s0, s0, 0, s0, s0, 0, 0) ; em
-        pk(s0, A0, s6, s2, s13, 5, s7, s3, 5, 0) ; P; n - 23 = base - 23 - em
-        x18.min s5, s5, s0      ; min(n - 23, 0): x18.min keeps a < 0, else b (fact 951)
-        alu s5, s5, s11, #OP_ADD ; min(n, 23)
-        pk(s0, A0, s0, s0, s0, 6, s5, s6, 0, 7) ; v = rshr(P, n)
-        pk(s0, A0, s6, s6, s4, 0, s0, s0, 0, 0) ; the sign
-        pks(6, A3, 0, s0, s0, 0)
-        jmp #3, #5, co          ; cnext's step (p5 from co's slot)
-        pk(s8, A2, s0, s0, s0, 0, s0, s0, 0, 0) ; (delay slot) the next q
-        ptst p3, s0, #EQ8, #PTST ; (delay slot)
-        jmp #ALWAYS, #0, cod
-        nop()
-        nop()
-big:    alu s11, s8, s0, #OP_ADD
-        dq_mant()
+big:    x00.ctl #(dq_sub - dsp_entry), #4 ; dq_mant
+        alu s11, s8, s0, #OP_ADD ; (delay slot)
+        nop()                   ; (delay slot)
         yld(s4, DQ_GB)
         alu s4, s4, s5, #OP_ADD
         amov(A9, s4)
@@ -434,45 +456,32 @@ big:    alu s11, s8, s0, #OP_ADD
         alu s6, s0, s6, #OP_SUB
 put:    stx A3, s6
 fsx:    dq_fset()
-        yld(s4, DQ_BIG)
-        ptst p3, s0, #LT4, #PTST ; some |q| > 128: the checked loop
-        jmp #3, #3, cnext
+        jmp #ALWAYS, #0, cnext
         pcond p5, R4, A2, #30   ; (delay slot) more: a run's first q, or one past a big q
         nop()                   ; (delay slot)
-        ; every |q| <= 128 (DQ_BIG): nz without the range test
-cnextf: jmp #3, #5, cof
-        pk(s8, A2, s0, s0, s0, 0, s0, s0, 0, 0) ; (delay slot) the next q
-        ptst p3, s0, #EQ8, #PTST ; (delay slot)
-        jmp #ALWAYS, #0, cod
-        nop()
-        nop()
-cof:    jmp #IF_NOT, #3, nzf
-        x02.aa A3, A2, R5, #2, A0, A0 ; (delay slot) A3 = q's DQ_OUT word
-        pcond p5, R4, A2, #30   ; (delay slot) more: A2 != the end
-        jmp #3, #5, cof         ; a zero q: as cnextf
-        pk(s8, A2, s0, s0, s0, 0, s0, s0, 0, 0) ; (delay slot) the next q
-        ptst p3, s0, #EQ8, #PTST ; (delay slot)
-        jmp #ALWAYS, #0, cod
-        nop()
-        nop()
-nzf:    pk(s0, A0, s0, s0, s0, 1, s0, s8, 7, 0) ; |q|
-        x17.styr R6, s1, #1, e6, #0 ; R6 = 2 |q|
-        pk(s0, A0, s0, s0, s0, 4, s11, s8, 0, 6) ; asr(q, 23)
-        x02.aa A9, A12, R6, #2, A0, A0 ; A9 = DQ_D + 2 |q|
-        pk(s2, A9, s0, s0, s0, 4, s12, s4, 5, 0) ; m; the sign factor
-        pk(s3, A9, s0, s0, s0, 0, s0, s0, 0, 0) ; em
+        ; the table: k = 1 .. M up from DQ_D + 2 (m, em pairs), +v at C + k and -v at C - k, v made
+        ; as nz makes it (the sign factor's product is exact: -v for q < 0, rnd(v (2^23 - 1) / 2^23)
+        ; for q > 0); C itself 0
+lut:    dq_fset()
+        aimm_e(6, DQ_D + 2)
+        aimm_e(2, DQ_LC - 1)    ; A4: C - k, down
+        aimm_e(4, DQ_LC)        ; A8: C, then C + k, up
+        aimm_e(5, DQ_LC)        ; A10: C
+        pks(0, A8, 0, s0, s0, 0) ; X[C] = 0
+lb:     pk(s2, A12, s0, s0, s0, 8, s8, s14, 5, 0) ; m; the count less one
+        pk(s3, A12, s0, s0, s0, 0, s0, s0, 0, 0) ; em
         pk(s0, A0, s6, s2, s13, 5, s7, s3, 5, 0) ; P; n - 23 = base - 23 - em
         x18.min s5, s5, s0      ; min(n - 23, 0)
         alu s5, s5, s11, #OP_ADD ; min(n, 23)
         pk(s0, A0, s0, s0, s0, 6, s5, s6, 0, 7) ; v = rshr(P, n)
-        pk(s0, A0, s6, s6, s4, 0, s0, s0, 0, 0) ; the sign
-        pks(6, A3, 0, s0, s0, 0)
-        jmp #3, #5, cof
-        pk(s8, A2, s0, s0, s0, 0, s0, s0, 0, 0) ; (delay slot) the next q
-        ptst p3, s0, #EQ8, #PTST ; (delay slot)
-        jmp #ALWAYS, #0, cod
-        nop()
-        nop()
+        pk(s0, A0, s2, s6, s12, 4, s0, s6, 5, 0) ; +v (factor 2^23 - 1); s4 = -v
+        ptst p3, s0, #EQ8, #PTST
+        jmp #IF_NOT, #3, lb
+        pks(2, A8, 0, s0, s0, 0) ; (delay slot) X[C + k]
+        pksf(4, A4, 0, s0, s0, 0, 1, R0) ; (delay slot) X[C - k]
+        jmp #ALWAYS, #0, kset
+        ldi s3, #4              ; (delay slot)
+        nop()                   ; (delay slot)
 cod:    yld(s3, DQ_CW)
         yld(s4, DQ_WIN)
         alu s3, s3, s4, #OP_ADD

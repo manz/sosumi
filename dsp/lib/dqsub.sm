@@ -1,0 +1,2 @@
+; dequant.sm's dq_mant as a subroutine (dq_call): included once, after the program's last halt.
+dq_sub: dq_mant_sub()
