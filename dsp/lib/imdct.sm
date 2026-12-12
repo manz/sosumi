@@ -44,14 +44,15 @@
 
 ; s10 = the OR of |X[BASE ..]| over COUNT words, a multiple of 4: pk loads with the third slot's
 ; |b| (x02.vc code 0 op 7, fact 730) and x18.or (952). It has max |x|'s top bit, all im_norm's
-; tests read (zero, >= 2^22, doublings to 2^21). Uses s1, s3, s4, s5, s7, A8, R4, p3.
+; tests read (zero, >= 2^22, doublings to 2^21). Reads X:[BASE + COUNT]. Uses s1, s3, s4, s5, s7, A8,
+; R4, p3.
 .macro im_scan(BASE, COUNT) {
         aimm_e(4, BASE)
         rimm R4, #BASE + COUNT
         ldi s10, #0
         ldi s7, #0
-mm:     pk(s1, A8, s0, s0, s0, 3, s0, s7, 7, 0)
-        x18.or s10, s10, s3
+        pk(s1, A8, s0, s0, s0, 3, s0, s7, 7, 0) ; (the first pass's: |0|)
+mm:     x18.or s10, s10, s3
         pk(s4, A8, s0, s0, s0, 3, s0, s1, 7, 0)
         x18.or s10, s10, s3
         pk(s5, A8, s0, s0, s0, 3, s0, s4, 7, 0)
@@ -60,8 +61,7 @@ mm:     pk(s1, A8, s0, s0, s0, 3, s0, s7, 7, 0)
         pcond p3, R4, A8, #30   ; more: A8 != BASE + COUNT
         jmp #3, #3, mm
         x18.or s10, s10, s3     ; (delay slot)
-        nop()
-        pk(s0, A0, s0, s0, s0, 3, s0, s7, 7, 0)
+        pk(s1, A8, s0, s0, s0, 3, s0, s7, 7, 0) ; (delay slot) the next pass's first; after the last, X:[BASE + COUNT] unused
         x18.or s10, s10, s3
 }
 
@@ -241,13 +241,13 @@ r2:     pk(s1, A4, s0, s0, s0, 0, s0, s0, 0, 0) ; ar
         rimm R3, #(M) * (D)
         rimm R5, #5
         rimm R4, #TW + 6 * ((J1) - 1) + 2 * (M - 1) + 1
-tw:     pkf(s1, A4, s0, s0, s0, 0, s0, s0, 0, 0, RFN, R3)
-        pkf(s3, A6, s0, s0, s0, RX, s0, s1, 5, 0, IFN, R3)
+        pkf(s1, A4, s0, s0, s0, 0, s0, s0, 0, 0, RFN, R3)
+tw:     pkf(s3, A6, s0, s0, s0, RX, s0, s1, 5, 0, IFN, R3)
         pks(1, A8, IX, s0, s3, 5)
         pcond p3, R4, A8, #30   ; more: A8 != the last re + 1
         jmp #3, #3, tw
         pksf(3, A8, 0, s0, s0, 0, 2, R5) ; (delay slot) im, then the next triple
-        nop()
+        pkf(s1, A4, s0, s0, s0, 0, s0, s0, 0, 0, RFN, R3) ; (delay slot) the next re (one past the run, unused)
 }
 
 .macro im_twgen(TW, F, L) {
