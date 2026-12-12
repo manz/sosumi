@@ -88,9 +88,10 @@ take:   alu s9, s9, s6, #OP_SUB ; consume f bits: the cache keeps the low avail 
         x02.ainc #6, #6
 }
 
-; spec_putn(N): X:[A6] <- s<N>, A6 + 1, in one bundle (mem.sm's pks: x02.vs's store and A step).
+; spec_putn(N): X:[A6] <- s<N>, A6 + 1, in one bundle (mem.sm's pks written out: x02.vs's store
+; and A step, the third slot idle).
 .macro spec_putn(N) {
-        pks(N, A6, 0, s0, s0, 0)
+        x02.vs s0, A6, A6, A0, A6, s0, s0, s0, s0, #1, #0, #0, s0, s0, #0, #0, #(N & 7), #(N >> 3), #0, R0
 }
 
 ; spec_sign(x, XN): a non-zero x (s<XN>) reads one sign bit b; x = (x ^ -b) + b, branch-free:
