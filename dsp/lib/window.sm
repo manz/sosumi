@@ -228,12 +228,76 @@ wo:     pk(s6, A8, s0, s0, s0, 0, s0, s0, 0, 0)
 }
 
 
-; only_long: both halves long.
+; only_long: both halves long. Both sine: one fused pass (win_lsine); otherwise in place, then
+; win_out.
 .macro win_long(T) {
-        win_call(T, wm_lr)
+        yld(s4, WIN_R)
+        yld(s5, WIN_F)
+        x18.or s4, s4, s5
+        ptst p3, s0, #EQ4, #PTST
+        jmp #IF_NOT, #3, kbd
+        nop()
+        nop()
+        win_lsine(T)
+        jmp #ALWAYS, #0, done
+        nop()
+        nop()
+kbd:    win_call(T, wm_lr)
         win_call(T + 1024, wm_lf)
         win_out(T)
+done:
 }
+
+; only_long with both shapes sine, one pass over k < 1024 (the same products and sums as
+; win_mulr's two halves, win_out and win_xrep): PCM[k] = clamp(rshr(OVL[k] + rnd(T[k] r), 5)),
+; OVL[k] = rnd(T[1024 + k] f), r = rshr(SINE[k], 2), f = rshr(SINE[1023 - k], 2).
+; Sample k's five loads (F: t, its window word, the second half's word and its window word,
+; the overlap) carry sample k - 1's sum, clamp and second product in their third and product
+; slots; its two stores (B: the new overlap at A9, the PCM word at e7) follow. F(0) goes first,
+; then F(k) B(k - 1) four at a time; F(1024) reads one word past each run, unused.
+; Uses s1 .. s13, e6, e7, R4, R7, A4, A6, A8 .. A10, A12, p3.
+.macro win_lsine(T) {
+        aimm_e(2, T)
+        aimm_e(5, T + 1024)
+        aimm_e(3, SINE)
+        aimm_e(6, SINE + 1023)
+        win_a8ovl()
+        x02.aa A8, A8, R0, #2, A9, A0 ; A9 stores where A8 loaded
+        win_pcm()
+        ldi s9, #-8
+        ldi s10, #8
+        ldi s12, #2
+        rimm R7, #1
+        rimm R4, #T + 1025      ; A4 after F(1024)
+        win_lsf()
+lsl:    win_lsf()
+        win_lsb()
+        win_lsf()
+        win_lsb()
+        win_lsf()
+        win_lsb()
+        win_lsf()
+        pcond p3, R4, A4, #30   ; more: A4 != T + 1025
+        jmp #3, #3, lsl
+        win_lsb()               ; (delay slots)
+}
+
+; F(k): sample k's loads, beside sample k - 1's v = rshr(o + p1, 5) (code 4), p2 = rnd(t2 f),
+; v << 8 saturated (code 7 by s9 = -8), >> 8 (code 6 by s10 = 8: the clamp, fact 774).
+.macro win_lsf() {
+        pkn(s1, A4, s8, s11, s2, 7, s5, s6, 0, 4, 5) ; t; p2 (k - 1); v = rshr(p1 + o, 5)
+        pkf(s3, A6, s0, s0, s0, 7, s9, s7, 0, 7, 2, R7) ; r'; v << 8, saturated
+        pk(s11, A10, s0, s0, s0, 4, s12, s3, 0, 7) ; t2; r = rshr(r', 2)
+        pkf(s13, A12, s5, s1, s4, 7, s10, s7, 0, 6, 3, R7) ; f'; p1 = rnd(t r); v >> 8
+        pk(s6, A8, s0, s0, s0, 2, s12, s13, 0, 7) ; o; f = rshr(f', 2)
+}
+
+; B(k - 1): the new overlap word, then the PCM word.
+.macro win_lsb() {
+        pks(8, A9, 0, s0, s0, 0)
+        x17.stys e7, #7, #0, e7, R6
+}
+
 
 ; long_start: the previous long shape rising, the current short one falling.
 .macro win_start(T) {
