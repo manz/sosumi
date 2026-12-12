@@ -46,7 +46,7 @@
                                 ; stage block, free while dequantising): M, b, the shift term, the
                                 ; first window's run - window length, the last window's run, width
 .const DQ_LC   = 0x1B6E + 29    ; X: centre of pass 2's +-v table, |q| <= 29 (stage scratch ST_T)
-.const DQ_LMAX = 29
+.const DQ_LMAX = 28              ; the table's builds run in pairs: up to entry 29
 
 ; dq_mant(): s1 = mag (1..16383) -> s2 = m, s3 = em, s5 = 4 rem: |q|^(4/3) = m * 2^em * 2^(rem/3).
 ; Uses s4, s6, s7, s8, s12, s13, A8 and amov's registers (amov clobbers s7: f is made after it).
@@ -337,32 +337,75 @@ gw2:    yst(DQ_WB)
 ; checked loop. A window's run: A6 = A2 its first q (A6 steps by the window length R9 up to the
 ; last window's run R11), A3 = A2 + R8 its word, R4 = A2 + R10 its end (+ 4 for the table's).
 .macro dq_pass2() {
-        ldi s13, #DQ_REC - 1
-        x17.mve e5, s13
+        lde e5, #DQ_REC
         yld(s4, DQ_OB)
         rset_k(R8, s4, DQ_OUT - DQ_SPEC)
         yld(s4, DQ_WIN)
         x17.styr R9, s4, #0, e6, #0
+        aimm_e(5, DQ_LC)        ; A10: C
+        aimm_o(2, DQ_G)         ; A5: DQ_G
+        aimm_e(4, DQ_LC)
+        pks(0, A8, 0, s0, s0, 0) ; X[C] = 0
+        ldi s11, #-22
+        alu s12, s11, s14, #ASRRS ; 2^22
+        alu s3, s12, s14, #OP_SUB
+        alu s12, s12, s3, #OP_ADD ; 2^23 - 1 (s11, s12 kept: the checked loop's dq_fset restores them)
+        ldi s11, #23
 rec:    ldy s8, e5              ; M
         x18.eagu e5, e5, #AGU_INC
-        alu s4, s8, s0, #OP_ADD
-        ptst p3, s0, #EQ4, #PTST
+        ptst p3, s0, #EQ8, #PTST
         jmp #3, #3, end
         ldy s6, e5              ; (delay slot) b
         x18.eagu e5, e5, #AGU_INC ; (delay slot)
         ldy s7, e5              ; floor(t / 4) + 2
         x18.eagu e5, e5, #AGU_INC
-        ldi s3, #DQ_G
+        x17.styr R6, s6, #0, e6, #0
+        yld(s10, DQ_E)
+        x02.aa A9, A5, R6, #2, A0, A0 ; DQ_G + b
+        alu s10, s10, s7, #OP_SUB ; base = E - 2 - floor(t / 4)
+        x19.xrd s13, #9         ; G
+        ldi s4, #DQ_LMAX
+        alu s4, s4, s8, #OP_SUB ; negative past DQ_LMAX
+        ptst p7, s0, #LT4, #PTST ; p7: the checked loop
+        jmp #3, #7, chk
+        alu s7, s10, s11, #OP_SUB ; (delay slot) base - 23
+        nop()                   ; (delay slot)
+        ; the table: k = 1 .. M (M + 1 when M is odd) up from DQ_D + 2 (m, em pairs), +v at C + k
+        ; and -v at C - k, v made as the checked loop makes it (the sign factor's product is
+        ; exact: -v for q < 0, rnd(v (2^23 - 1) / 2^23) for q > 0); two entries a pass, a and b
+        aimm_e(6, DQ_D + 2)
+        aimm_e(2, DQ_LC - 1)    ; A4: C - k, down
+        aimm_e(4, DQ_LC + 1)    ; A8: C + k, up
+        alu s4, s8, s14, #OP_ADD
+        alu s4, s14, s4, #ASR   ; ceil(M / 2) passes
+        ldi s3, #-2
+        alu s4, s3, s4, #ASRRS  ; four words of DQ_D each
+        x17.styr R13, s4, #0, e6, #0
+        nop()
+        x18.rag101 s0, R13, A12, R13, #2 ; A12 after the last pass
+lb:     pk(s2, A12, s0, s0, s0, 0, s0, s0, 0, 0) ; m (a)
+        pk(s3, A12, s6, s2, s13, 0, s0, s0, 0, 0) ; em (a); P (a)
+        pk(s1, A12, s0, s0, s0, 5, s7, s3, 5, 0) ; m (b); n - 23 (a)
+        x18.min s5, s5, s0      ; min(n - 23, 0) (a)
+        pk(s9, A12, s10, s1, s13, 5, s5, s11, 0, 0) ; em (b); P (b); min(n, 23) (a)
+        pk(s0, A0, s0, s0, s0, 6, s5, s6, 0, 7) ; v = rshr(P, n) (a)
+        alu s4, s7, s9, #OP_SUB ; n - 23 (b)
+        x18.min s4, s4, s0
+        pk(s0, A0, s2, s6, s12, 4, s4, s11, 0, 0) ; +v (a); min(n, 23) (b)
+        pk(s0, A0, s0, s0, s0, 10, s4, s10, 0, 7) ; v (b)
+        x02.vs s0, A8, A8, A0, A8, s1, s10, s12, s0, #1, #(3 >> 2), #(3 & 3), s0, s6, #5, #0, #(2 & 7), #(2 >> 3), #0, R0 ; X[C + k] = +v (a); +v (b); -v (a)
+        x02.vs s0, A4, A4, A0, A4, s0, s0, s0, s0, #1, #(9 >> 2), #(9 & 3), s0, s10, #5, #0, #(3 & 7), #(3 >> 3), #1, R0 ; X[C - k] = -v (a); -v (b)
+        pcond p3, R13, A12, #30 ; more: A12 != the end
+        jmp #3, #3, lb
+        pks(1, A8, 0, s0, s0, 0) ; (delay slot) X[C + k + 1] (b)
+        pksf(9, A4, 0, s0, s0, 0, 1, R0) ; (delay slot) X[C - k - 1] (b)
+        jmp #ALWAYS, #0, runs
+        ldi s3, #4              ; (delay slot) the table's runs end 4 past their last q
+        nop()                   ; (delay slot)
+chk:    ldi s3, #DQ_G
         alu s3, s3, s6, #OP_ADD
         yst(DQ_GB)
-        yld(s10, DQ_E)
-        alu s10, s10, s7, #OP_SUB ; base = E - 2 - floor(t / 4)
-        ldi s12, #DQ_LMAX
-        alu s12, s12, s8, #OP_SUB ; negative past DQ_LMAX
-        ptst p7, s0, #LT12, #PTST ; p7: the checked loop
-        jmp #IF_NOT, #7, lut
-        ldi s3, #0              ; (delay slot) the run's end past its last q
-        nop()                   ; (delay slot)
+        ldi s3, #0
 runs:   ldy s4, e5
         x18.eagu e5, e5, #AGU_INC
         amov(A6, s4)
@@ -450,29 +493,6 @@ put:    stx A3, s6
 fsx:    dq_fset()
         jmp #ALWAYS, #0, cnext
         pcond p5, R4, A2, #30   ; (delay slot) more: a run's first q, or one past a big q
-        nop()                   ; (delay slot)
-        ; the table: k = 1 .. M up from DQ_D + 2 (m, em pairs), +v at C + k and -v at C - k, v made
-        ; as nz makes it (the sign factor's product is exact: -v for q < 0, rnd(v (2^23 - 1) / 2^23)
-        ; for q > 0); C itself 0
-lut:    dq_fset()
-        aimm_e(6, DQ_D + 2)
-        aimm_e(2, DQ_LC - 1)    ; A4: C - k, down
-        aimm_e(4, DQ_LC)        ; A8: C, then C + k, up
-        aimm_e(5, DQ_LC)        ; A10: C
-        pks(0, A8, 0, s0, s0, 0) ; X[C] = 0
-lb:     pk(s2, A12, s0, s0, s0, 8, s8, s14, 5, 0) ; m; the count less one
-        pk(s3, A12, s0, s0, s0, 0, s0, s0, 0, 0) ; em
-        pk(s0, A0, s6, s2, s13, 5, s7, s3, 5, 0) ; P; n - 23 = base - 23 - em
-        x18.min s5, s5, s0      ; min(n - 23, 0)
-        alu s5, s5, s11, #OP_ADD ; min(n, 23)
-        pk(s0, A0, s0, s0, s0, 6, s5, s6, 0, 7) ; v = rshr(P, n)
-        pk(s0, A0, s2, s6, s12, 4, s0, s6, 5, 0) ; +v (factor 2^23 - 1); s4 = -v
-        ptst p3, s0, #EQ8, #PTST
-        jmp #IF_NOT, #3, lb
-        pks(2, A8, 0, s0, s0, 0) ; (delay slot) X[C + k]
-        pksf(4, A4, 0, s0, s0, 0, 1, R0) ; (delay slot) X[C - k]
-        jmp #ALWAYS, #0, runs
-        ldi s3, #4              ; (delay slot)
         nop()                   ; (delay slot)
 end:
 }
