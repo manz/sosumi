@@ -61,9 +61,8 @@
 .const AK_WTAB  = AK + 22
 .const AK_WBK   = AK + 23
 .const AK_WO    = AK + 24       ; swb_offset[sfb]
-.const AK_WNT   = AK + 25       ; tuples per window
+.const AK_WNT   = AK + 25       ; the band's width
 .const AK_WW    = AK + 26
-.const AK_WN    = AK + 27
 .const AK_IMI   = AK + 28       ; short IMDCT: the next window's words
 .const AK_IMO   = AK + 29       ; (free)
 .const AK_IMW   = AK + 30       ; windows left
@@ -439,78 +438,69 @@ wnext:  alu s1, s1, s14, #OP_SUB
         nop()
 }
 
-; One family's tuples for the current window: AK_WN codewords from the code at AK_WTAB.
+; One family's tuples for the current window from the code at AK_WTAB, until the stores' A6
+; reaches R3 (the band's end in this window; a band holds at least one tuple).
 .macro ak_tuples_qs(NEXT) {
-more:   yld(s4, AK_WN)
-        ptst p3, s0, #EQ4, #PTST
-        jmp #3, #3, NEXT
-        alu s3, s4, s14, #OP_SUB ; (delay slot)
-        nop()
-        yst(AK_WN)
         yld(s1, AK_WTAB)
-        ldi s11, #HUFF_ROOT
+more:   ldi s11, #HUFF_ROOT
         spec_quad_s()
-        jmp #ALWAYS, #0, more
+        pcond p3, R3, A6, #30   ; more: A6 != the window's band end
+        jmp #3, #3, more
+        lde e6, #AK_WTAB        ; (delay slot)
+        ldy s1, e6              ; (delay slot)
+        jmp #ALWAYS, #0, NEXT
         nop()
         nop()
 }
 
 .macro ak_tuples_qu(NEXT) {
-more:   yld(s4, AK_WN)
-        ptst p3, s0, #EQ4, #PTST
-        jmp #3, #3, NEXT
-        alu s3, s4, s14, #OP_SUB ; (delay slot)
-        nop()
-        yst(AK_WN)
         yld(s1, AK_WTAB)
-        ldi s11, #HUFF_ROOT
+more:   ldi s11, #HUFF_ROOT
         spec_quad_u()
-        jmp #ALWAYS, #0, more
+        pcond p3, R3, A6, #30   ; more: A6 != the window's band end
+        jmp #3, #3, more
+        lde e6, #AK_WTAB        ; (delay slot)
+        ldy s1, e6              ; (delay slot)
+        jmp #ALWAYS, #0, NEXT
         nop()
         nop()
 }
 
 .macro ak_tuples_ps(NEXT) {
-more:   yld(s4, AK_WN)
-        ptst p3, s0, #EQ4, #PTST
-        jmp #3, #3, NEXT
-        alu s3, s4, s14, #OP_SUB ; (delay slot)
-        nop()
-        yst(AK_WN)
         yld(s1, AK_WTAB)
-        ldi s11, #HUFF_ROOT
+more:   ldi s11, #HUFF_ROOT
         spec_pair_s()
-        jmp #ALWAYS, #0, more
+        pcond p3, R3, A6, #30   ; more: A6 != the window's band end
+        jmp #3, #3, more
+        lde e6, #AK_WTAB        ; (delay slot)
+        ldy s1, e6              ; (delay slot)
+        jmp #ALWAYS, #0, NEXT
         nop()
         nop()
 }
 
 .macro ak_tuples_pu(NEXT) {
-more:   yld(s4, AK_WN)
-        ptst p3, s0, #EQ4, #PTST
-        jmp #3, #3, NEXT
-        alu s3, s4, s14, #OP_SUB ; (delay slot)
-        nop()
-        yst(AK_WN)
         yld(s1, AK_WTAB)
-        ldi s11, #HUFF_ROOT
+more:   ldi s11, #HUFF_ROOT
         spec_pair_u()
-        jmp #ALWAYS, #0, more
+        pcond p3, R3, A6, #30   ; more: A6 != the window's band end
+        jmp #3, #3, more
+        lde e6, #AK_WTAB        ; (delay slot)
+        ldy s1, e6              ; (delay slot)
+        jmp #ALWAYS, #0, NEXT
         nop()
         nop()
 }
 
 .macro ak_tuples_esc(NEXT, FAIL) {
-more:   yld(s4, AK_WN)
-        ptst p3, s0, #EQ4, #PTST
-        jmp #3, #3, NEXT
-        alu s3, s4, s14, #OP_SUB ; (delay slot)
-        nop()
-        yst(AK_WN)
         yld(s1, AK_WTAB)
-        ldi s11, #HUFF_ROOT
+more:   ldi s11, #HUFF_ROOT
         spec_pair_esc(FAIL)
-        jmp #ALWAYS, #0, more
+        pcond p3, R3, A6, #30   ; more: A6 != the window's band end
+        jmp #3, #3, more
+        lde e6, #AK_WTAB        ; (delay slot)
+        ldy s1, e6              ; (delay slot)
+        jmp #ALWAYS, #0, NEXT
         nop()
         nop()
 }
@@ -586,15 +576,6 @@ band:   yld(s3, AK_WSFB)
         alu s3, s6, s0, #OP_ADD
         yst(AK_WO)
         alu s3, s7, s6, #OP_SUB ; the band's width
-        ldi s5, #1              ; pairs
-        ldi s4, #5
-        alu s4, s2, s4, #OP_SUB
-        ptst p3, s0, #LT4, #PTST
-        jmp #IF_NOT, #3, pairs
-        nop()
-        nop()
-        ldi s5, #2              ; quads
-pairs:  alu s3, s5, s3, #ASRRS ; tuples (the width is a multiple of 4)
         yst(AK_WNT)
         yld(s3, AK_WFW)
         yst(AK_WW)
@@ -608,8 +589,9 @@ win:    yld(s3, AK_WW)
         yld(s5, AK_WO)
         alu s3, s3, s5, #OP_ADD
         amov_e(3, s3)
-        yld(s3, AK_WNT)
-        yst(AK_WN)
+        yld(s5, AK_WNT)
+        alu s5, s3, s5, #OP_ADD
+        rset_k(R3, s5, 0)       ; R3 = A6's end
         yld(s2, AK_WBK)
         ldi s4, #3
         alu s4, s2, s4, #OP_SUB
