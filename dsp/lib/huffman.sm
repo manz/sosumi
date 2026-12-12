@@ -22,20 +22,18 @@
         alu s1, s1, s14, #OP_SUB ; s1, s3 sit one below the table: x17.mve adds 1
         ldi s4, #5
         alu s3, s1, s0, #OP_ADD ; start of the code - 1
-        ldi s8, #-5
+        ldi s8, #31             ; the length field's mask
 ; The peek takes w bits from the cache, zeros past its avail, so the reader never asks the
 ; stream for bits past the code (a byte beyond the access unit would wait for the next packet,
 ; fact 784). The entry holds only when the bits it rests on were cached: a leaf's f <= avail,
 ; a pointer's w <= avail; otherwise a byte is refilled and the peek taken again.
 step:   alu s7, s10, s11, #OP_SUB ; sh = avail - w, negative when fewer are cached
         alu s5, s7, s9, #ASR    ; t = floor(c / 2^sh), or c << -sh zero-padded (fact 774)
-        alu s6, s0, s7, #OP_SUB ; -sh
         alu s13, s1, s5, #OP_ADD ; entry address - 1
         x17.mve e6, s13         ; e6 = entry address
         ldy s2, e6              ; e
         alu s13, s4, s2, #ASR   ; hi = floor(e / 32)
-        alu s12, s8, s13, #ASR  ; hi << 5
-        alu s2, s2, s12, #OP_SUB ; f
+        x18.and s2, s2, s8      ; f = e & 31 (reference.md x18.and)
         alu s12, s2, s15, #OP_SUB ; f - 16
         ptst p3, s0, #LT12, #PTST ; p3 = leaf
         jmp #3, #3, leaf
@@ -44,8 +42,8 @@ step:   alu s7, s10, s11, #OP_SUB ; sh = avail - w, negative when fewer are cach
         alu s12, s7, s0, #OP_ADD
         ptst p3, s0, #LT12, #PTST ; pointer with sh < 0: w bits not all cached
         jmp #IF_NOT, #3, ptr
+        alu s6, s0, s7, #OP_SUB ; (delay slot) -sh
         alu s12, s6, s5, #ASR   ; (delay slot) pointer: consume w bits, t << sh
-        nop()                   ; (delay slot)
         refill()
         jmp #ALWAYS, #0, step
         nop()
