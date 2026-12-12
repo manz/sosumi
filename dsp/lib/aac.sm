@@ -581,6 +581,7 @@ bbody:  ldy s2, e7              ; the band's book
         ldy s6, e11             ; swb_offset[sfb + 1]
         ldy s12, e10            ; windows
         yld(s4, AK_WFW)
+        alu s3, s3, s14, #OP_SUB ; the code's address - 1, as huffman.sm's spectral macros take it
         yst(AK_WTAB)
         alu s3, s2, s0, #OP_ADD
         yst(AK_WBK)

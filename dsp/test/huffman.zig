@@ -15,11 +15,11 @@ const count = 8;
 /// The macro that decodes one codeword of `book` (ISO/IEC 14496-3 4.6.3.1, table 4.152).
 fn macro(book: u4) []const u8 {
     return switch (book) {
-        1, 2 => "spec_quad_s()",
-        3, 4 => "spec_quad_u()",
-        5, 6 => "spec_pair_s()",
-        7, 8, 9, 10 => "spec_pair_u()",
-        11 => "spec_pair_esc(fail)",
+        1, 2 => "alu s1, s1, s14, #OP_SUB\n        " ++ "spec_quad_s()",
+        3, 4 => "alu s1, s1, s14, #OP_SUB\n        " ++ "spec_quad_u()",
+        5, 6 => "alu s1, s1, s14, #OP_SUB\n        " ++ "spec_pair_s()",
+        7, 8, 9, 10 => "alu s1, s1, s14, #OP_SUB\n        " ++ "spec_pair_u()",
+        11 => "alu s1, s1, s14, #OP_SUB\n        " ++ "spec_pair_esc(fail)",
         else => unreachable,
     };
 }

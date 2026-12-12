@@ -26,6 +26,11 @@
 ; huff_value(): huff_decode leaving the value in s13 (its last copy saved).
 .macro huff_value() {
         alu s1, s1, s14, #OP_SUB ; s1, s3 sit one below the table: x17.mve adds 1
+        huff_value1()
+}
+
+; huff_value1(): huff_value with s1 = the code's Y address - 1 already.
+.macro huff_value1() {
         ldi s4, #5
         alu s3, s1, s0, #OP_ADD ; start of the code - 1
         ldi s8, #31             ; the length field's mask
@@ -72,7 +77,7 @@ take:   alu s9, s9, s6, #OP_SUB ; consume f bits: the cache keeps the low avail 
 
 ; Spectral codewords (ref/dsp/aac/huffman.zig `decodeSpectral`): one macro per book
 ; family, since the field width, offset, sign bits and escapes are fixed per book. Each takes
-; s1 = the book's Y address and s11 = its root width, decodes one codeword and stores its values
+; s1 = the book's Y address - 1 and s11 = its root width, decodes one codeword and stores its values
 ; in order to X:[A6], A6 advancing. The leaf holds the values plus offset, the last lowest:
 ; 2-bit fields for 4-tuples, 5-bit for pairs. floor(v / 2^f) = rshr(v - 2^(f-1), f), v >= 0.
 
@@ -167,7 +172,7 @@ done:
 
 ; Books 5, 6: two signed values, offset 4.
 .macro spec_pair_s() {
-        huff_value()
+        huff_value1()
         shr(2, s13, 5)
         x18.and s3, s13, s8     ; the low field (s8 = 31 from huff_value)
         ldi s4, #4
@@ -178,7 +183,7 @@ done:
 
 ; Books 7..10: two magnitudes, then a sign bit for each non-zero one.
 .macro spec_pair_u() {
-        huff_value()
+        huff_value1()
         shr(2, s13, 5)
         x18.and s3, s13, s8     ; the low field (s8 = 31 from huff_value)
         spec_sign(s2, 2)
@@ -189,7 +194,7 @@ done:
 
 ; Book 11: as 7..10, then escapes for 16s.
 .macro spec_pair_esc(fail) {
-        huff_value()
+        huff_value1()
         shr(2, s13, 5)
         x18.and s3, s13, s8     ; the low field (s8 = 31 from huff_value)
         spec_sign(s2, 2)
@@ -204,7 +209,7 @@ done:
 ; quad: s2, s3, s5, s7 <- the four 2-bit fields of the value, first value first: shifts and
 ; x18.and masks (reference.md x18.and). Uses s1, s4.
 .macro quad() {
-        huff_value()
+        huff_value1()
         ldi s4, #3
         x18.and s7, s13, s4
         shr(1, s13, 2)
