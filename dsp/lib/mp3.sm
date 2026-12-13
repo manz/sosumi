@@ -1503,6 +1503,45 @@ done:
         alu dst, hi, s13, #OP_SUB
 }
 
+; M/S on all 576 line pairs, X:MP_XS (m -> l) and MP_XS + 576 (s -> r), two pairs a pass: per pair
+; four taps, 2 c m then 2 c s into s2:s3 and 2 m c then -2 s c into s10:s11 (the sums
+; mp3_ms_lines takes), each reloading its own operand: m from A12, s from A13, and c from A10,
+; which steps by R5 = 0. rshr's asr and subtractions in four x02 bundles, two of them storing
+; the pair before (l at A8, r at A9). The loop ends on A12 = R4. Uses s1..s13, A8..A13, R4, R5,
+; R7.
+.macro mp3_ms_all() {
+        aimm_e(5, MP_XST + 18)
+        x19.xrd s4, #10         ; c = 1/sqrt 2, Q23 (A10)
+        alu s5, s0, s4, #OP_SUB
+        aimm_e(6, MP_XS)        ; A12: m
+        aimm_o(6, MP_XS + 576)  ; A13: s
+        rimm R5, #0
+        rimm R4, #MP_XS + 577   ; A12 after the last pair's load
+        ldi s13, #23
+        pk(s6, A12, s0, s0, s0, 0, s0, s0, 0, 0) ; m
+        pk(s7, A13, s0, s0, s0, 0, s0, s0, 0, 0) ; s
+        x03.tap0a s4, #10, s6, s2, s3, #2, R5 ; 2 c m; c again
+ms:     x03.tap0 s6, #12, s4, s10, s11 ; 2 m c; the next m
+        x03.tapa s4, #10, s7, s2, s3, #2, R5 ; + 2 c s; c again
+        x03.tap s7, #13, s5, s10, s11 ; - 2 s c; the next s
+        pk(s0, A0, s0, s0, s0, 3, s13, s3, 0, 6) ; -1 when lo < 0 (mp3_rd24)
+        pk(s0, A0, s0, s0, s0, 1, s2, s3, 5, 0) ; l
+        pk(s0, A0, s0, s0, s0, 11, s13, s11, 0, 6)
+        pks(1, A8, 8, s10, s11, 5) ; l; r
+        x03.tap0a s4, #10, s6, s2, s3, #2, R5 ; the second pair: 2 c m
+        x03.tap0 s6, #12, s4, s10, s11 ; 2 m c; the next m
+        x03.tapa s4, #10, s7, s2, s3, #2, R5 ; + 2 c s
+        x03.tap s7, #13, s5, s10, s11 ; - 2 s c; the next s
+        pk(s0, A0, s0, s0, s0, 3, s13, s3, 0, 6)
+        pks(8, A9, 1, s2, s3, 5) ; the first pair's r; l
+        pk(s0, A0, s0, s0, s0, 11, s13, s11, 0, 6)
+        pks(1, A8, 8, s10, s11, 5) ; l; r
+        pcond p3, R4, A12, #30  ; more: A12 != R4
+        jmp #3, #3, ms
+        pks(8, A9, 0, s0, s0, 0) ; (delay slot) r
+        x03.tap0a s4, #10, s6, s2, s3, #2, R5 ; (delay slot) the next pass's 2 c m
+}
+
 ; M/S on s9 line pairs at A8 (m -> l), A9 (s -> r). Uses s1..s13, A10, R7.
 .macro mp3_ms_lines() {
         aimm_e(5, MP_XST + 18)
@@ -1595,8 +1634,7 @@ il:     x19.xrd s1, #8          ; x
         jmp #3, #3, done
         nop()
         nop()
-        ldi s9, #576
-        mp3_ms_lines()
+        mp3_ms_all()
         jmp #ALWAYS, #0, done
         nop()
         nop()
