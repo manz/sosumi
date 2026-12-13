@@ -151,7 +151,7 @@ done:
 }
 
 ; Pass 2's run constants: s11 = 23, s12 = 2^23 - 1, s13 = G = X[Y:[DQ_GB]] (rem 0),
-; s7 = base - 23 (s10 = base), A12 = DQ_D, R5 = DQ_OUT + DQ_OB - DQ_SPEC - 1. Uses s3, s4 and amov's
+; A12 = DQ_D, R5 = DQ_OUT + DQ_OB - DQ_SPEC - 1. Uses s3, s4 and amov's
 ; registers.
 .macro dq_fset() {
         ldi s11, #-22
@@ -165,7 +165,6 @@ done:
         rset_k(R5, s4, DQ_OUT - DQ_SPEC - 1)
         x19.xrd s13, #9         ; G
         aimm_e(6, DQ_D)
-        alu s7, s10, s11, #OP_SUB ; base - 23, after amov (it clobbers s7)
 }
 
 ; The group and band walk both passes share: e7 books, e8 scale factors, e9/e11 the band's
@@ -235,7 +234,7 @@ win:    yld(s4, DQ_WL)
         ldi s7, #0
         pk(s1, A2, s0, s0, s0, 3, s0, s7, 7, 0) ; q; s3 = |the previous| (0 first)
         alu s10, s10, s3, #OP_SUB ; smax(s10, s3) begins
-mx:     x18.max s10, s10, s0    ; smax's rest (mem.sm; fact 951)
+mx:     relu(s10)               ; smax's rest (mem.sm)
         alu s10, s10, s3, #OP_ADD
         pk(s4, A2, s0, s0, s0, 3, s0, s1, 7, 0)
         smax(s10, s3)
@@ -247,7 +246,7 @@ mx:     x18.max s10, s10, s0    ; smax's rest (mem.sm; fact 951)
         jmp #3, #3, mx
         pk(s1, A2, s0, s0, s0, 3, s0, s7, 7, 0) ; (delay slot) the next q (past the end after the last: unused); s3 = |s7|
         alu s10, s10, s3, #OP_SUB ; (delay slot)
-        x18.max s10, s10, s0
+        relu(s10)
         alu s10, s10, s3, #OP_ADD
         alu s3, s10, s0, #OP_ADD
         yst(DQ_MQ)
@@ -473,10 +472,9 @@ cnext:  jmp #3, #5, co
         nop()
         nop()
         ; a q of a band past DQ_LMAX: dq_mant, P = rnd(m G[rem]), v = rshr(P, E - e), the sign
-nz:     pk(s0, A0, s0, s0, s0, 1, s0, s8, 7, 0) ; |q|
-big:    x00.ctl #(dq_sub - dsp_entry), #4 ; dq_mant
+nz:     x00.ctl #(dq_sub - dsp_entry), #4 ; dq_mant
         alu s11, s8, s0, #OP_ADD ; (delay slot)
-        nop()                   ; (delay slot)
+        pk(s0, A0, s0, s0, s0, 1, s0, s8, 7, 0) ; (delay slot) |q| (s1, read from dq_mant's second bundle)
         yld(s4, DQ_GB)
         alu s4, s4, s5, #OP_ADD
         amov(A9, s4)
@@ -494,7 +492,7 @@ put:    stx A3, s6
 fsx:    dq_fset()
         jmp #ALWAYS, #0, cnext
         pcond p5, R4, A2, #30   ; (delay slot) more: a run's first q, or one past a big q
-        nop()                   ; (delay slot)
+        alu s7, s10, s11, #OP_SUB ; (delay slot) s7 = base - 23, after dq_fset's amov (it clobbers s7)
 end:
 }
 
