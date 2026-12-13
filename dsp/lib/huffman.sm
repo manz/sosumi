@@ -46,12 +46,9 @@ step:   alu s7, s10, s11, #OP_SUB ; sh = avail - w, negative when fewer are cach
         ptst p3, s0, #LT12, #PTST ; (delay slot) leaf: f past the cached bits (redone below if not)
         alu s12, s7, s0, #OP_ADD
         ptst p3, s0, #LT12, #PTST ; pointer with sh < 0: w bits not all cached
-        jmp #IF_NOT, #3, ptr
+        jmp #3, #3, fill        ; (the leaf's refill)
         alu s6, s0, s7, #OP_SUB ; (delay slot) -sh
         alu s12, s6, s5, #ASR   ; (delay slot) pointer: consume w bits, t << sh
-        refill_body()
-        jmp #ALWAYS, #0, step
-        refill_end()            ; (delay slots)
 ptr:    alu s1, s3, s13, #OP_ADD ; pointer: next table
         alu s10, s7, s0, #OP_ADD ; avail = sh
         jmp #ALWAYS, #0, step
@@ -60,7 +57,7 @@ ptr:    alu s1, s3, s13, #OP_ADD ; pointer: next table
 leaf:   jmp #IF_NOT, #3, take ; f within the cached bits (else the zero padding chose it)
         alu s6, s12, s9, #ASR   ; (delay slot) the codeword, floor(c / 2^(avail - f))
         x02.vc s0, A0, A0, A0, A0, s0, s0, s0, s0, #1, #1, #2, s12, s6, #0, #8, #7, #0, R0 ; (delay slot) << (avail - f): code 7 by its negation (w5[5], 627, 628)
-        refill_body()
+fill:   refill_body()           ; (the leaf's and the pointer's)
         jmp #ALWAYS, #0, step
         refill_end()            ; (delay slots)
 take:   alu s9, s9, s6, #OP_SUB ; consume f bits: the cache keeps the low avail - f
@@ -92,17 +89,14 @@ step:   alu s7, s10, s11, #OP_SUB ; sh = avail - w, negative when fewer are cach
         jmp #IF_NOT, #3, take   ; f within the cached bits (else the zero padding chose it)
         alu s6, s12, s9, #ASR   ; (delay slot) the codeword, floor(c / 2^(avail - f))
         x02.vc s0, A0, A0, A0, A0, s0, s0, s0, s0, #1, #1, #2, s12, s6, #0, #8, #7, #0, R0 ; (delay slot) << (avail - f): code 7 by its negation (w5[5], 627, 628)
-        refill_body()
+fill:   refill_body()           ; (the leaf's and the pointer's)
         jmp #ALWAYS, #0, step
         refill_end()            ; (delay slots)
 ptr:    alu s12, s7, s0, #OP_ADD
         ptst p3, s0, #LT12, #PTST ; pointer with sh < 0: w bits not all cached
-        jmp #IF_NOT, #3, pgo
+        jmp #3, #3, fill
         alu s6, s0, s7, #OP_SUB ; (delay slot) -sh
         alu s12, s6, s5, #ASR   ; (delay slot) pointer: consume w bits, t << sh
-        refill_body()
-        jmp #ALWAYS, #0, step
-        refill_end()            ; (delay slots)
 pgo:    ldy s3, e12             ; pointer: the code's start - 1
         alu s1, s3, s13, #OP_ADD ; the next table
         alu s10, s7, s0, #OP_ADD ; avail = sh
