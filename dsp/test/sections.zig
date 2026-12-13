@@ -112,6 +112,7 @@ test "aac_sections and aac_scalefactors decode as the twin does" {
             \\        ldi s1, #{d}
             \\        ldi s2, #{d}
             \\        aac_sections({d}, {d}, fail1)
+            \\        huff_m(s3)
             \\        ldi s1, #{d}
             \\        aac_scalefactors(0x1000, fail)
             \\        getbits(s8, 8)

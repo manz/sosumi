@@ -535,12 +535,8 @@ more:
 ; scan (p6 skips the decoding, p4 the scanning). Walk state: e7 books, e8 scale factors, e9 and
 ; e11 the band's swb_offset bounds, e10 the group's length, e5 the records; A4 the window's run,
 ; R3 its end (A6 the tuples' stores), R10 the band's width, R12 the window length, R11 = 0.
-; s15 holds huff_value1's M = 2^19 + 15 for the walk (16 again past it, and on FAIL's way out).
+; s15 holds M = 2^19 + 15 (huffman.sm huff_m, set before the scale factors), 16 again past the walk and on FAIL's way out.
 .macro ak_walk(FAIL) {
-        ldi s3, #-15
-        alu s15, s3, s15, #ASR  ; 16 << 15 = 2^19 (fact 774)
-        ldi s3, #15
-        alu s15, s15, s3, #OP_ADD ; M
         yld(s4, CUR + R_PUL)
         alu s4, s4, s14, #OP_SUB
         ptst p4, s0, #EQ4, #PTST ; p4: pulses, so the first walk only decodes
@@ -823,7 +819,8 @@ sect:   yld(s1, CUR + R_GRP)
         nop()
         nop()
 sshort: aac_sections(3, 7, SYN)
-sfac:   yld(s1, CUR + R_GG)
+sfac:   huff_m(s3)              ; s15 = M for the scale factors and ak_walk (16 again past the walk)
+        yld(s1, CUR + R_GG)
         aac_scalefactors(HUFF0, SYN)
         getbitc(s3, 1)          ; pulse_data_present
         yst(CUR + R_PUL)

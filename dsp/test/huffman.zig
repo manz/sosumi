@@ -73,7 +73,7 @@ test "huff_decode decodes the scale factor book as the twin does" {
         };
         var state = h.emu.State{};
         defer state.deinit(gpa);
-        try run(gpa, &state, H.scalefactor, &data, "        huff_decode(s1)\n        stx A6, s1\n        x02.ainc #6, #6");
+        try run(gpa, &state, H.scalefactor, &data, "        ldi s15, #16\n        huff_m(s3)\n        huff_decode(s1)\n        stx A6, s1\n        x02.ainc #6, #6");
 
         var r = ref.dsp.bits.Reader.init(&data);
         for (0..count) |i| {

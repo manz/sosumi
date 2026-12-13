@@ -22,6 +22,7 @@
         ldi s10, #0
         ldi s14, #1
         ldi s15, #16
+        huff_m(s12)             ; s15 = M, huff_value's (bitcore.sm): no MP3 code reads s15 = 16
         ldi s12, #0
         ptst p2, s0, #LT12, #PTST ; p2 = 0: the always-false predicate
 }
