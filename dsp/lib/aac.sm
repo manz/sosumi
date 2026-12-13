@@ -438,18 +438,21 @@ wnext:  alu s1, s1, s14, #OP_SUB
 }
 
 ; One family's tuples for the current window from the code at AK_WTAB, until the stores' A6
-; reaches R3 (the band's end in this window; a band holds at least one tuple).
+; reaches R3 (the band's end in this window; a band holds at least one tuple). The root step's
+; peek for each next codeword rides the codeword's last store and the loop's delay slot
+; (huffman.sm huff_peek, spec_last).
 .macro ak_tuples_qs(NEXT) {
         lde e12, #AK_WTAB       ; e12: the table's word, reread past each codeword
         ldy s1, e12
-        ldi s11, #HUFF_ROOT
+        ldi s4, #HUFF_ROOT      ; s4: the root width, kept across codewords
         ldi s8, #31             ; the fields' mask, kept across codewords
+        huff_peek()
 more:
         spec_quad_s()
         pcond p3, R3, A6, #30   ; more: A6 != the window's band end
         jmp #3, #3, more
         ldy s1, e12             ; (delay slot)
-        ldi s11, #HUFF_ROOT     ; (delay slot)
+        alu s5, s7, s9, #ASR    ; (delay slot) the next root peek (its sh beside the last store)
         jmp #ALWAYS, #0, NEXT
         nop()
         nop()
@@ -458,14 +461,15 @@ more:
 .macro ak_tuples_qu(NEXT) {
         lde e12, #AK_WTAB       ; e12: the table's word, reread past each codeword
         ldy s1, e12
-        ldi s11, #HUFF_ROOT
+        ldi s4, #HUFF_ROOT      ; s4: the root width, kept across codewords
         ldi s8, #31             ; the fields' mask, kept across codewords
+        huff_peek()
 more:
         spec_quad_u()
         pcond p3, R3, A6, #30   ; more: A6 != the window's band end
         jmp #3, #3, more
         ldy s1, e12             ; (delay slot)
-        ldi s11, #HUFF_ROOT     ; (delay slot)
+        alu s5, s7, s9, #ASR    ; (delay slot) the next root peek (its sh beside the last store)
         jmp #ALWAYS, #0, NEXT
         nop()
         nop()
@@ -474,14 +478,15 @@ more:
 .macro ak_tuples_ps(NEXT) {
         lde e12, #AK_WTAB       ; e12: the table's word, reread past each codeword
         ldy s1, e12
-        ldi s11, #HUFF_ROOT
+        ldi s4, #HUFF_ROOT      ; s4: the root width, kept across codewords
         ldi s8, #31             ; the fields' mask, kept across codewords
+        huff_peek()
 more:
         spec_pair_s()
         pcond p3, R3, A6, #30   ; more: A6 != the window's band end
         jmp #3, #3, more
         ldy s1, e12             ; (delay slot)
-        ldi s11, #HUFF_ROOT     ; (delay slot)
+        alu s5, s7, s9, #ASR    ; (delay slot) the next root peek (its sh beside the last store)
         jmp #ALWAYS, #0, NEXT
         nop()
         nop()
@@ -490,14 +495,15 @@ more:
 .macro ak_tuples_pu(NEXT) {
         lde e12, #AK_WTAB       ; e12: the table's word, reread past each codeword
         ldy s1, e12
-        ldi s11, #HUFF_ROOT
+        ldi s4, #HUFF_ROOT      ; s4: the root width, kept across codewords
         ldi s8, #31             ; the fields' mask, kept across codewords
+        huff_peek()
 more:
         spec_pair_u()
         pcond p3, R3, A6, #30   ; more: A6 != the window's band end
         jmp #3, #3, more
         ldy s1, e12             ; (delay slot)
-        ldi s11, #HUFF_ROOT     ; (delay slot)
+        alu s5, s7, s9, #ASR    ; (delay slot) the next root peek (its sh beside the last store)
         jmp #ALWAYS, #0, NEXT
         nop()
         nop()
@@ -506,14 +512,15 @@ more:
 .macro ak_tuples_esc(NEXT, FAIL) {
         lde e12, #AK_WTAB       ; e12: the table's word, reread past each codeword
         ldy s1, e12
-        ldi s11, #HUFF_ROOT
+        ldi s4, #HUFF_ROOT      ; (spec_esc takes s4: reloaded each codeword)
         ldi s8, #31             ; the fields' mask, kept across codewords
 more:
+        huff_peek()
         spec_pair_esc(FAIL)
         pcond p3, R3, A6, #30   ; more: A6 != the window's band end
         jmp #3, #3, more
         ldy s1, e12             ; (delay slot)
-        ldi s11, #HUFF_ROOT     ; (delay slot)
+        ldi s4, #HUFF_ROOT      ; (delay slot)
         jmp #ALWAYS, #0, NEXT
         nop()
         nop()
