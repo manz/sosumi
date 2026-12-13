@@ -603,25 +603,33 @@ isrun:  ldy s9, e7              ; start
         nop()
         ldi s6, #0              ; n >= 24: every word is 0
         ldi s12, #0
-isw:    x19.xrd s1, #4
-        x02.ainc #4, #4
-        x02.mpy s5, s1, s6
-        alu s5, s12, s5, #ASRRS
+        ; the run, four words a pass in ten bundles: each word's load, its product
+        ; P = rnd(l T[b] / 2^23) in the next load's multiply slot, v = rshr(P, n) in the load after
+        ; that (code 7), the sign as an exact product in the store bundles (rnd(v (2^23 - 1) / 2^23)
+        ; = v for |v| < 2^22, rnd(v (-2^23) / 2^23) = -v: F = 2^23 + kind - 3), stored two bundles
+        ; on. Runs are whole bands (multiples of 4); loads run three words past the run, unused.
+isw:    alu s4, s9, s10, #OP_ADD ; start + len
+        rset_k(R4, s4, ST_L + 2) ; A4 at the last pass's test
+        ldi s4, #-22
+        alu s13, s4, s14, #ASRRS ; 2^22
         ldi s4, #3
-        alu s4, s8, s4, #OP_SUB
-        ptst p3, s0, #EQ4, #PTST ; kind 3: negated
-        jmp #IF_NOT, #3, isput
-        nop()
-        nop()
-        alu s5, s0, s5, #OP_SUB
-isput:  stx A6, s5
-        x02.ainc #6, #6
-        alu s10, s10, s14, #OP_SUB
-        alu s4, s10, s0, #OP_ADD
-        ptst p3, s0, #EQ4, #PTST
-        jmp #IF_NOT, #3, isw
-        nop()
-        nop()
+        alu s4, s8, s4, #OP_SUB ; kind - 3
+        alu s9, s13, s4, #OP_ADD
+        alu s9, s9, s13, #OP_ADD ; F
+        pk(s1, A4, s0, s0, s0, 0, s0, s0, 0, 0) ; l0
+        pk(s2, A4, s3, s1, s6, 0, s0, s0, 0, 0) ; l1; P0
+        pk(s1, A4, s5, s2, s6, 7, s12, s3, 0, 7) ; l2; P1; v0
+        pk(s0, A0, s11, s7, s9, 0, s0, s0, 0, 0) ; w0
+isl:    pk(s2, A4, s3, s1, s6, 7, s12, s5, 0, 7) ; l(i + 1); P(i); v(i - 1), i even
+        x02.vs s0, A6, A6, A0, A6, s13, s7, s9, s0, #1, #0, #0, s0, s0, #0, #0, #(11 & 7), #(11 >> 3), #0, R0 ; w(i - 2); w(i - 1)
+        pk(s1, A4, s5, s2, s6, 7, s12, s3, 0, 7) ; i odd
+        x02.vs s0, A6, A6, A0, A6, s11, s7, s9, s0, #1, #0, #0, s0, s0, #0, #0, #(13 & 7), #(13 >> 3), #0, R0
+        pk(s2, A4, s3, s1, s6, 7, s12, s5, 0, 7)
+        x02.vs s0, A6, A6, A0, A6, s13, s7, s9, s0, #1, #0, #0, s0, s0, #0, #0, #(11 & 7), #(11 >> 3), #0, R0
+        pcond p3, R4, A4, #30   ; more: A4 != the run's end + 2
+        jmp #3, #3, isl
+        pk(s1, A4, s5, s2, s6, 7, s12, s3, 0, 7) ; (delay slot)
+        x02.vs s0, A6, A6, A0, A6, s11, s7, s9, s0, #1, #0, #0, s0, s0, #0, #0, #(13 & 7), #(13 >> 3), #0, R0 ; (delay slot)
         jmp #ALWAYS, #0, isrun
         nop()
         nop()
