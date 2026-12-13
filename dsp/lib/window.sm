@@ -184,34 +184,40 @@ done:
 .const WIN_T = 0x0000
 
 .macro win_out(B) {
-        aimm_e(2, B)
-        win_a8ovl()
+        aimm_e(2, B)            ; A4: b = B[k]
+        aimm_o(2, B + 1024)     ; A5: t = B[1024 + k], the new overlap
+        win_a8ovl()             ; A8: o = OVL[k]
+        x02.aa A8, A8, R0, #2, A9, A0 ; A9 stores where A8 loads
         win_pcm()
         ldi s9, #-8             ; the clamp's counts
         ldi s10, #8
         yld(s12, WIN_OVL)
-        ldi s13, #1024
+        ldi s13, #1025
         alu s12, s12, s13, #OP_ADD
-        win_rset(s12, R4)       ; R4 = OVL + 1024
-        ; two samples a pass (1024 is even): the first's saturating shift rides in the second's
-        ; overlap load (pk code 7 with s9 = -8, as alu ASRRS: fact 730)
-        pk(s5, A4, s0, s0, s0, 0, s0, s0, 0, 0)
-wo:     pk(s6, A8, s0, s0, s0, 0, s0, s0, 0, 0)
-        pkn(s5, A4, s0, s0, s0, 7, s5, s6, 0, 4, 5) ; the next b; v = rshr(b + overlap, 5)
-        pk(s6, A8, s0, s0, s0, 7, s9, s7, 0, 7) ; the next overlap; v << 8, saturated at 24 bits
-        pkn(s5, A4, s0, s0, s0, 4, s5, s6, 0, 4, 5) ; the next b; v' = rshr(b + overlap, 5)
-        alu s7, s10, s7, #ASR   ; >> 8: clamp(v)
-        x17.stys e7, #7, #0, e7, R6
-        alu s4, s9, s4, #ASRRS  ; v' << 8, saturated
+        win_rset(s12, R4)       ; R4 = OVL + 1025: A8 at the last pass's pcond
+        ; a pass per sample pair k, k + 1 (A, B), modulo scheduled over two: a pass loads pair
+        ; j + 1 and clamps it (v = rshr(b + o, 5), w = v << 8 saturated at 24 bits, y = w >> 8,
+        ; fact 774), and stores pair j: PCM y, OVL t. No bundle's third slot reads its load's
+        ; target. The prologue is pair 0's loads; the last pass's (pair 512) read past the ends,
+        ; unused.
+        pk(s1, A8, s0, s0, s0, 0, s0, s0, 0, 0)
+        pk(s2, A4, s0, s0, s0, 0, s0, s0, 0, 0)
+        pkn(s7, A4, s0, s0, s0, 3, s1, s2, 0, 4, 5) ; bB; vA
+        pk(s6, A8, s0, s0, s0, 4, s9, s3, 0, 7) ; oB; wA
+        pkn(s12, A5, s0, s0, s0, 3, s6, s7, 0, 4, 5) ; tA; vB
+        pk(s13, A5, s0, s0, s0, 5, s10, s4, 0, 6) ; tB; yA
+wo:     pk(s1, A8, s0, s0, s0, 8, s9, s3, 0, 7) ; oA; wB
+        x17.stys e7, #5, #0, e7, R6 ; PCM yA
+        pks(12, A9, 0, s0, s0, 0) ; OVL tA
+        pks(13, A9, 0, s0, s0, 0) ; OVL tB
+        pk(s2, A4, s0, s0, s0, 4, s10, s8, 0, 6) ; bA; yB (s4: wA is dead)
+        x17.stys e7, #4, #0, e7, R6 ; PCM yB
         pcond p3, R4, A8, #30
+        pkn(s7, A4, s0, s0, s0, 3, s1, s2, 0, 4, 5) ; bB; vA
+        pk(s6, A8, s0, s0, s0, 4, s9, s3, 0, 7) ; oB; wA
         jmp #3, #3, wo
-        alu s4, s10, s4, #ASR   ; (delay slot) clamp(v')
-        x17.stys e7, #4, #0, e7, R6 ; (delay slot)
-        yld(s12, WIN_OVL)       ; the second half to the overlap
-        amov_e(4, s12)
-        aimm_e(2, B + 1024)
-        rimm R4, #B + 2048 + 2
-        xcp()
+        pkn(s12, A5, s0, s0, s0, 3, s6, s7, 0, 4, 5) ; (delay slot) tA; vB
+        pk(s13, A5, s0, s0, s0, 5, s10, s4, 0, 6) ; (delay slot) tB; yA
 }
 
 
