@@ -72,13 +72,19 @@ take:   alu s9, s9, s6, #OP_SUB ; consume f bits: the cache keeps the low avail 
 ; s15 = M on entry (huff_m), the step's multiply as huff_value's. The caller has the root step's peek done: s7 = sh =
 ; avail - HUFF_ROOT, s5 = t = floor(c / 2^sh) (the spectral loops, beside the last store and in
 ; the loop's delay slot); a pointer step's sh is the last sh - w'. s11 is unused.
-.macro huff_value1() {
+.macro huff_value1(C) {
 ; The peek takes w bits from the cache, zeros past its avail, so the reader never asks the
 ; stream for bits past the code (a byte beyond the access unit would wait for the next packet,
 ; fact 784). The entry holds only when the bits it rests on were cached: a leaf's f <= avail,
 ; a pointer's w <= avail; otherwise a byte is refilled and the peek taken again.
-step:   alu s13, s1, s5, #OP_ADD ; entry address - 1
-        x17.mve e6, s13         ; e6 = entry address
+; A codeword with avail <= 3 takes its byte first: the caller's s12 tests that (ptst C). The
+; byte is there: the codeword has a bit, and the raw_data_block's ID_END (3 bits, ISO/IEC
+; 14496-3 4.4.2.1) follows the last channel's spectral data, so at least one bit is past the
+; cache, in a byte the access unit holds (fact 784).
+        ptst p3, s0, #C, #PTST
+        jmp #3, #3, fill        ; avail <= 3: a byte first
+step:   alu s13, s1, s5, #OP_ADD ; (delay slot) entry address - 1
+        x17.mve e6, s13         ; (delay slot) e6 = entry address
         ldy s2, e6              ; e
         x02.vc s0, A0, A0, A0, A0, s13, s2, s15, s12, #4, #0, #2, s2, s15, #3, #0, #31, #0, R0 ; hi = e >> 5; s12 < 0 for a pointer; f = e & 15
         ptst p3, s0, #LT12, #PTST ; p3 = pointer
@@ -266,7 +272,8 @@ done:
 
 ; Books 5, 6: two signed values, offset 4 (s11 = 4, the loop's: huff_value1 leaves s11 alone).
 .macro spec_pair_s() {
-        huff_value1()
+        alu s12, s10, s11, #OP_SUB ; avail - 4
+        huff_value1(LT12)
         take1()
         pair()
         alu s2, s2, s11, #OP_SUB
@@ -276,7 +283,8 @@ done:
 
 ; Books 7..10: two magnitudes, then a sign bit for each non-zero one.
 .macro spec_pair_u() {
-        huff_value1()
+        shr(12, s10, 2)         ; 0 iff avail <= 3
+        huff_value1(EQ12)
         pair()
         spec_sign_t(s2, 2, s1)
         spec_sign(s3, 3, s1)
@@ -286,7 +294,8 @@ done:
 
 ; Book 11: as 7..10, then escapes for 16s.
 .macro spec_pair_esc(fail) {
-        huff_value1()
+        shr(12, s10, 2)         ; 0 iff avail <= 3
+        huff_value1(EQ12)
         pair()
         spec_sign_t(s2, 2, s1)
         spec_sign(s3, 3, s1)
@@ -310,7 +319,8 @@ done:
 
 ; Books 1, 2: four signed values, offset 1. s11 = 3 (the loop's: these books read no sign bits).
 .macro spec_quad_s() {
-        huff_value1()
+        alu s12, s10, s11, #OP_SUB ; avail - 3 (s11 = 3)
+        huff_value1(LE12)
         take1()
         quad(s11)
         alu s2, s2, s14, #OP_SUB
@@ -322,7 +332,8 @@ done:
 
 ; Books 3, 4: four magnitudes, then sign bits.
 .macro spec_quad_u() {
-        huff_value1()
+        shr(12, s10, 2)         ; 0 iff avail <= 3
+        huff_value1(EQ12)
         ldi s12, #3
         quad(s12)
         spec_sign_t(s2, 2, s1)
