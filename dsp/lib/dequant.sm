@@ -36,7 +36,7 @@
 .const DQ_GL   = DQ_Y + 12      ; groups left
 .const DQ_SL   = DQ_Y + 13      ; bands left in the group
 .const DQ_WB   = DQ_Y + 14      ; the group's first window * window length
-.const DQ_WL   = DQ_Y + 15      ; windows left in the band (pass 1); DQ_LMAX - M (pass 2)
+.const DQ_WL   = DQ_Y + 15      ; windows left in the band (pass 1)
 .const DQ_CW   = DQ_Y + 16      ; this window's base
 .const DQ_GB   = DQ_Y + 17      ; DQ_G + b
 .const DQ_MQ   = DQ_Y + 18      ; the band's largest |q|
@@ -148,11 +148,10 @@ done:
         x19.a3 s0, RD, e6, #25, #2, #0
 }
 
-; Pass 2's run constants: s9 = 129, s11 = 23, s12 = 2^23 - 1, s13 = G = X[Y:[DQ_GB]] (rem 0),
+; Pass 2's run constants: s11 = 23, s12 = 2^23 - 1, s13 = G = X[Y:[DQ_GB]] (rem 0),
 ; s7 = base - 23 (s10 = base), A12 = DQ_D, R5 = DQ_OUT + DQ_OB - DQ_SPEC - 1. Uses s3, s4 and amov's
 ; registers.
 .macro dq_fset() {
-        ldi s9, #129
         ldi s11, #-22
         alu s12, s11, s14, #ASRRS ; 2^22
         alu s3, s12, s14, #OP_SUB
@@ -362,9 +361,6 @@ rec2:   x18.eagu e5, e5, #AGU_INC
         x19.xrd s13, #9         ; G
         ldi s4, #DQ_LMAX
         alu s4, s4, s8, #OP_SUB ; negative past DQ_LMAX: the checked loop
-        yat(DQ_WL)
-        x17.sty e6, #4, #0      ; tested again at each window: p7 held across the runs never took
-                                ; the table on silicon (dirty-side verdict, 2026-12-13)
         ptst p3, s0, #LT4, #PTST
         jmp #3, #3, chk
         alu s7, s10, s11, #OP_SUB ; (delay slot) base - 23
@@ -406,12 +402,14 @@ runs:   ldy s4, e5
         x18.eagu e5, e5, #AGU_INC
         amov(A6, s4)            ; loads first: no Y load just after a store (x17.styr)
         alu s5, s5, s8, #OP_ADD
+        alu s9, s8, s14, #OP_SUB ; 3 table, -1 checked: tested again at each window (p7 held
+                                ; across the runs never took the table on silicon, dirty-side
+                                ; verdict, 2026-12-13)
         x17.styr R11, s2, #0, e6, #0
         x17.styr R10, s5, #0, e6, #0
-win:    x02.aa A2, A6, R0, #2, A0, A0 ; A2 = A6 = the window's run
+win:    x02.vc s0, A0, A2, A0, A6, s0, s0, s0, s0, #1, #(4 >> 2), #(4 & 3), s9, s0, #0, #0, #0, #2, R0 ; A2 = A6 = the window's run; s4 = s9
         x18.rag101 s0, R4, A2, R10, #2
         x02.aa A3, A2, R8, #2, A0, A0
-        yld(s4, DQ_WL)
         ptst p3, s0, #LT4, #PTST
         jmp #3, #3, fsx         ; the checked loop: its constants, then the first q at cnext
         x02.aa A6, A6, R9, #2, A0, A0 ; (delay slot) A6 = the next window's run
