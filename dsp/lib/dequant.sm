@@ -129,16 +129,15 @@ done:
 ; s7 = floor((sf - 100) / 4) + 2 and s6 = (sf - 100) mod 4, sf at Y:[e8]. Uses s4, s12.
 .macro dq_sh() {
         ldy s6, e8
-        ldi s4, #100
-        alu s6, s6, s4, #OP_SUB ; t
-        ldi s4, #2
-        alu s7, s6, s4, #OP_SUB
+        ldi s4, #94
+        alu s7, s6, s4, #OP_SUB ; sf - 94 = t - 2 + 8
         ldi s12, #2
-        alu s7, s12, s7, #ASRRS ; floor(t / 4)
+        alu s7, s12, s7, #ASRRS ; rshr(t + 6, 2) = floor(t / 4) + 2
         ldi s12, #-2
-        alu s12, s12, s7, #ASRRS
+        alu s12, s12, s7, #ASRRS ; 4 (floor(t / 4) + 2)
+        ldi s4, #92
+        alu s6, s6, s4, #OP_SUB ; t + 8
         alu s6, s6, s12, #OP_SUB ; b
-        alu s7, s7, s4, #OP_ADD ; + 2
 }
 
 ; RD = s<src> (mem.sm's amov R path). Uses s13, e6.
@@ -350,31 +349,30 @@ gw2:    yst(DQ_WB)
         alu s12, s12, s3, #OP_ADD ; 2^23 - 1 (s11, s12 kept: the checked loop's dq_fset restores them)
         ldi s11, #23
 rec:    ldy s8, e5              ; M
-        x18.eagu e5, e5, #AGU_INC
+rec2:   x18.eagu e5, e5, #AGU_INC
         ptst p3, s0, #EQ8, #PTST
         jmp #3, #3, end
         ldy s6, e5              ; (delay slot) b
         x18.eagu e5, e5, #AGU_INC ; (delay slot)
         ldy s7, e5              ; floor(t / 4) + 2
         x18.eagu e5, e5, #AGU_INC
-        yld(s10, DQ_E)
         x17.styr R6, s6, #0, e6, #0
-        alu s10, s10, s7, #OP_SUB ; base = E - 2 - floor(t / 4)
-        x02.aa A9, A5, R6, #2, A0, A0 ; DQ_G + b
+        yld(s10, DQ_E)
+        x02.vc s0, A0, A9, A0, A5, s0, s0, s0, s0, #1, #(10 >> 2), #(10 & 3), s10, s7, #5, #0, #0, #2, R6 ; A9 = DQ_G + b; base = E - 2 - floor(t / 4)
         x19.xrd s13, #9         ; G
         ldi s4, #DQ_LMAX
         alu s4, s4, s8, #OP_SUB ; negative past DQ_LMAX: the checked loop
-        alu s3, s4, s0, #OP_ADD
-        yst(DQ_WL)              ; tested again at each window: p7 held across the runs never took
+        yat(DQ_WL)
+        x17.sty e6, #4, #0      ; tested again at each window: p7 held across the runs never took
                                 ; the table on silicon (dirty-side verdict, 2026-12-13)
         ptst p3, s0, #LT4, #PTST
         jmp #3, #3, chk
         alu s7, s10, s11, #OP_SUB ; (delay slot) base - 23
-        nop()                   ; (delay slot)
+        rimm R7, #DQ_D + 2      ; (delay slot) aimm_e(6, DQ_D + 2) begins
         ; the table: k = 1 .. M (M + 1 when M is odd) up from DQ_D + 2 (m, em pairs), +v at C + k
         ; and -v at C - k, v made as the checked loop makes it (the sign factor's product is
         ; exact: -v for q < 0, rnd(v (2^23 - 1) / 2^23) for q > 0); two entries a pass, a and b
-        aimm_e(6, DQ_D + 2)
+        x12.aset #6, R7         ; A12
         aimm_e(2, DQ_LC - 1)    ; A4: C - k, down
         aimm_e(4, DQ_LC + 1)    ; A8: C + k, up
         alu s4, s8, s14, #OP_ADD
@@ -382,7 +380,7 @@ rec:    ldy s8, e5              ; M
         ldi s3, #-2
         alu s4, s3, s4, #ASRRS  ; four words of DQ_D each
         x17.styr R13, s4, #0, e6, #0
-        nop()
+        ldi s8, #4              ; the table's runs end 4 past their last q (a bundle before R13's use)
         x18.rag101 s0, R13, A12, R13, #2 ; A12 after the last pass
 lb:     pk(s2, A12, s0, s0, s0, 0, s0, s0, 0, 0) ; m (a)
         pk(s3, A12, s6, s2, s13, 0, s0, s0, 0, 0) ; em (a); P (a)
@@ -400,15 +398,6 @@ lb:     pk(s2, A12, s0, s0, s0, 0, s0, s0, 0, 0) ; m (a)
         jmp #3, #3, lb
         pks(1, A8, 0, s0, s0, 0) ; (delay slot) X[C + k + 1] (b)
         pksf(9, A4, 0, s0, s0, 0, 1, R0) ; (delay slot) X[C - k - 1] (b)
-        jmp #ALWAYS, #0, runs
-        ldi s3, #4              ; (delay slot) the table's runs end 4 past their last q
-        nop()                   ; (delay slot)
-chk:    ldi s3, #DQ_G
-        alu s3, s3, s6, #OP_ADD
-        yst(DQ_GB)
-        ldi s3, #0
-        nop()                   ; runs' loads three bundles after the store
-        nop()
 runs:   ldy s4, e5
         x18.eagu e5, e5, #AGU_INC
         ldy s2, e5
@@ -416,7 +405,7 @@ runs:   ldy s4, e5
         ldy s5, e5
         x18.eagu e5, e5, #AGU_INC
         amov(A6, s4)            ; loads first: no Y load just after a store (x17.styr)
-        alu s5, s5, s3, #OP_ADD
+        alu s5, s5, s8, #OP_ADD
         x17.styr R11, s2, #0, e6, #0
         x17.styr R10, s5, #0, e6, #0
 win:    x02.aa A2, A6, R0, #2, A0, A0 ; A2 = A6 = the window's run
@@ -463,9 +452,15 @@ cod:    pcond p3, R11, A6, #30  ; more windows: A6 != the last window's run + wi
         jmp #3, #3, win
         nop()
         nop()
-        jmp #ALWAYS, #0, rec
-        nop()
-        nop()
+        jmp #ALWAYS, #0, rec2
+        ldy s8, e5              ; (delay slot) rec's first bundle
+        nop()                   ; (delay slot)
+chk:    ldi s3, #DQ_G
+        alu s3, s3, s6, #OP_ADD
+        yst(DQ_GB)
+        jmp #ALWAYS, #0, runs
+        ldi s8, #0              ; (delay slot) runs' loads three bundles after the store
+        nop()                   ; (delay slot)
         ; per q: p3 = (q == 0), set beside its load; p5 = another q follows (the run end in R4)
 co:     jmp #IF_NOT, #3, nz
         x02.aa A3, A2, R5, #2, A0, A0 ; (delay slot) A3 = q's DQ_OUT word
