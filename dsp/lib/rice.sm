@@ -36,7 +36,7 @@
 
 ; hot_b: v, k bits; v >= 2 gives base + v - 1 here, v < 2 goes to S with v << avail in s6.
 .macro rice_hot_b(S) {
-        getbits_s(s13)          ; v, k bits
+        rgetbits()              ; v, k bits
         alu s12, s13, s14, #OP_SUB
         alu s12, s12, s14, #OP_SUB
         ptst p3, s0, #LT12, #PTST ; v < 2: hi == 0
@@ -44,6 +44,36 @@
         alu s8, s4, s13, #OP_ADD ; (delay slot) base + v
         x19.alu s6, s13, s10, #SHIFT ; (delay slot) v << avail
         alu s8, s8, s14, #OP_SUB ; base + v - 1
+}
+
+; getbits_s(s13) for hot_b's k <= 15 bits, so at most two bytes short: the byte's refill
+; (rbyte) is written out twice instead of looping, each in six bundles, with s8 = -8 (X:[A14],
+; loaded beside the first shift) for the cache's shift and sh's step. Uses s8 and getbits_s's.
+.macro rbyte() {
+        x16.getb #7, #7         ; A15 <- the next 8 stream bits (783)
+        alu s9, s8, s9, #ASR    ; cache << 8 (fact 774)
+        x02.asrc s13, A15       ; the byte + 1, two bundles after the read
+        xv(s0, A0, A0, A0, 0, R0, s0, s0, s0, s0, 1, 12, s12, s8, 5, 0) ; sh + 8
+        xv(s0, A0, A0, A0, 0, R0, s0, s0, s0, s0, 1, 9, s9, s13, 0, 0) ; + the byte + 1
+        xv(s0, A0, A0, A0, 0, R0, s0, s0, s0, s0, 1, 9, s9, s14, 5, 0) ; - 1
+}
+
+.macro rgetbits() {
+        alu s12, s10, s11, #OP_SUB ; sh = avail - k
+        ptst p3, s0, #LT12, #PTST ; p3 = avail < k
+        jmp #IF_NOT, #3, have
+        alu s13, s12, s9, #ASR  ; (delay slot) floor(c / 2^sh)
+        x02.vc s8, A14, A0, A0, A0, s0, s0, s0, s0, #1, #1, #2, s12, s13, #0, #8, #7, #0, R0 ; (delay slot) s6 = s13 << sh (as getbits_s); -8
+        rbyte()
+        ptst p3, s0, #LT12, #PTST ; still short
+        jmp #IF_NOT, #3, have
+        alu s13, s12, s9, #ASR  ; (delay slot)
+        x02.vc s0, A0, A0, A0, A0, s0, s0, s0, s0, #1, #1, #2, s12, s13, #0, #8, #7, #0, R0 ; (delay slot)
+        rbyte()
+        alu s13, s12, s9, #ASR
+        x02.vc s0, A0, A0, A0, A0, s0, s0, s0, s0, #1, #1, #2, s12, s13, #0, #8, #7, #0, R0
+have:   alu s9, s9, s6, #OP_SUB ; the cache keeps the low sh bits
+        alu s10, s12, s0, #OP_ADD ; avail = sh
 }
 
 ; v < 2 (hi == 0): base, v's bit handed back to the cache.
@@ -231,6 +261,9 @@ cc:     rice_cold(s11, e9, cv, cd)
         aimm_e(6, KX + 4)
         ldi s12, #3
         stx A12, s12
+        aimm_e(7, KX + 5)
+        ldi s12, #-8
+        stx A14, s12
         ldy s2, e12             ; mb
         ldi s12, #9
         alu s1, s12, s2, #ASR   ; q
