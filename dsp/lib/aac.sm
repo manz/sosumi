@@ -69,6 +69,8 @@
 .const AK_PNR   = AK + 31       ; the shared PNS core's way back (ak_pnc)
 .const AK_TNB   = AK + 32       ; tns_data's n_filt, length and order widths, 3 words
 .const AK_OSL   = AK + 35       ; the output slot, 0 or 1
+.const AK_WSK   = AK + 36       ; walk: 0 skips the scan (pulses, first walk)
+.const AK_WDK   = AK + 37       ; walk: 0 skips the decoding (the scan-only second walk)
 .const AK_BOOKS = AK + 0x40     ; 12 words
 .const SWB_L    = 0x2DC0
 .const SWB_S    = 0x2E00
@@ -518,11 +520,13 @@ more:
 ; R3 its end (A6 the tuples' stores), R10 the band's width, R12 the window length, R11 = 0.
 ; s15 holds M = 2^19 + 15 (huffman.sm huff_m, set before the scale factors), 16 again past the walk and on FAIL's way out.
 .macro ak_walk(FAIL) {
+        ; the walk's two modes live in Y and are retested into p3 at each jump (Q35: a predicate
+        ; other than p3 / p5 held across loops does not take on silicon)
         yld(s4, CUR + R_PUL)
-        alu s4, s4, s14, #OP_SUB
-        ptst p4, s0, #EQ4, #PTST ; p4: pulses, so the first walk only decodes
-        alu s4, s14, s0, #OP_ADD
-        ptst p6, s0, #EQ4, #PTST ; p6 clear: decode
+        alu s3, s4, s14, #OP_SUB
+        yst(AK_WSK)             ; 0: pulses, so the first walk only decodes
+        alu s3, s14, s0, #OP_ADD
+        yst(AK_WDK)             ; 1: decode
 walk:   ldi s3, #DQ_NONE        ; (no Y load within three bundles of a store, here and below)
         yst(DQ_E)
         lde e5, #DQ_REC
@@ -593,7 +597,9 @@ win:    yld(s4, AK_WW)
         alu s3, s4, s14, #OP_SUB ; (delay slot)
         nop()                   ; (delay slot)
         yst(AK_WW)
-        jmp #3, #6, scan        ; the second walk: decoded already
+        yld(s4, AK_WDK)
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, scan        ; the second walk: decoded already
         x02.aa A6, A4, R0, #2, A0, A0 ; (delay slot) A6 = A4 = the window's run
         x18.rag101 s0, R3, A6, R10, #2 ; (delay slot) R3 = its end
         yld(s2, AK_WBK)         ; the family by two tests, books 7..11 (the commonest) first
@@ -628,7 +634,9 @@ fqu:    ak_tuples_qu(scan)
 fpu:    ak_tuples_pu(scan)
         ; the run's largest |q| into DQ_MQ (bands are multiples of 4; the last pass loads one q
         ; past the run, unused): s2 = smax(s2, |q|), |q| from the loads' third slot (s3)
-scan:   jmp #3, #4, win         ; the first of two walks: no scan
+scan:   yld(s4, AK_WSK)
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, win         ; the first of two walks: no scan
         x02.aa A2, A4, R11, #2, A0, A0 ; (delay slot) A2 = the run
         x02.aa A4, A4, R12, #2, A0, A0 ; (delay slot) A4 = the next window's run
         x18.rag101 s0, R4, A2, R10, #2 ; R4 = the run's end
@@ -720,14 +728,16 @@ gdone:  ldy s4, e10
         nop()
         ldi s3, #0
         x17.sty e5, #3, #0      ; M = 0: the last record
-        jmp #IF_NOT, #4, done
+        yld(s4, AK_WSK)
+        ptst p3, s0, #EQ4, #PTST
+        jmp #IF_NOT, #3, done
         ldi s15, #16            ; (delay slot) the constant back (the scan-only second walk decodes nothing)
         nop()
         ak_pulse()
-        alu s4, s14, s0, #OP_ADD
-        ptst p4, s0, #EQ4, #PTST ; p4 clear: scan
-        alu s4, s0, s0, #OP_ADD
-        ptst p6, s0, #EQ4, #PTST ; p6: skip the decoding
+        alu s3, s14, s0, #OP_ADD
+        yst(AK_WSK)             ; scan
+        ldi s3, #0
+        yst(AK_WDK)             ; skip the decoding
         jmp #ALWAYS, #0, walk
         nop()
         nop()
