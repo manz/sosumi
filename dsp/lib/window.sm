@@ -62,39 +62,37 @@
         x19.a3 s0, RD, e6, #25, #2, #0
 }
 
-; X[T .. T + COUNT) = rnd(X[..] * w / 2^23) in place, w the half's w / 4 in Q23: the shape in
-; Y:[SLOT] (0 sine, 1 KBD), LONG 1 for 1024 words (else 128), FALL 1 for the falling side (the
-; table read backwards). The start address is s9. Uses s1, s3 .. s7, s9, s12, s13, e6, R4, R7,
-; A4, A6, A8, p3 (amov_e and win_rset take s13).
+; X[T .. T + COUNT) = rnd(X[..] * w / 2^23) in place, w the half's w / 4 in Q23: FALL 1 for the
+; falling side (the table read backwards). The shape's parameters come in registers from its
+; entry in winsubs.sm (win_set, win_go): s9 = T, s8 = COUNT, e9 = the shape's Y slot (0 sine, 1
+; KBD), A6 the sine table's first word and R5 its step, e10 the KBD table's first word. Uses s1,
+; s3 .. s7, s9, s12, s13, e6, e10, R4, R7, A4, A6, A8, p3 (amov_e and win_rset take s13).
 
-.macro win_mulr(COUNT, SLOT, LONG, FALL) {
+.macro win_mulr(FALL) {
         amov_e(2, s9)
         amov_e(4, s9)
-        ldi s12, #COUNT
-        alu s12, s9, s12, #OP_ADD
+        alu s12, s9, s8, #OP_ADD
         win_rset(s12, R4)       ; R4 = T + COUNT, A4's end
-        yld(s4, SLOT)
+        ldy s4, e9
         ptst p3, s0, #EQ4, #PTST
         jmp #IF_NOT, #3, kbd
         nop()
         nop()
-        ; sine: A6 steps R7 through SINE (long) or SINE4 + 2 by 4 (short); pk's third slot
+        ; sine: A6 steps R5 through SINE (long) or SINE4 + 2 by 4 (short); pk's third slot
         ; rounds w down by 2 (asrrs, fact 730)
-        aimm_e(3, SINE + LONG * (FALL * 1023) + (1 - LONG) * (SINE4 - SINE + 2 + FALL * 508))
-        rimm R7, #(1 - 2 * FALL) * (LONG + 4 * (1 - LONG))
         ldi s12, #2
-        pkf(s3, A6, s0, s0, s0, 0, s0, s0, 0, 0, 2, R7) ; w
+        pkf(s3, A6, s0, s0, s0, 0, s0, s0, 0, 0, 2, R5) ; w
         pk(s1, A4, s0, s0, s0, 4, s12, s3, 0, 7) ; t; s4 = rshr(w, 2)
-sl:     pkf(s3, A6, s5, s1, s4, 0, s0, s0, 0, 0, 2, R7) ; the next w; t w
+sl:     pkf(s3, A6, s5, s1, s4, 0, s0, s0, 0, 0, 2, R5) ; the next w; t w
         pk(s1, A4, s0, s0, s0, 4, s12, s3, 0, 7)
         pks(5, A8, 0, s0, s0, 0)
-        pkf(s3, A6, s5, s1, s4, 0, s0, s0, 0, 0, 2, R7)
+        pkf(s3, A6, s5, s1, s4, 0, s0, s0, 0, 0, 2, R5)
         pk(s1, A4, s0, s0, s0, 4, s12, s3, 0, 7)
         pks(5, A8, 0, s0, s0, 0)
-        pkf(s3, A6, s5, s1, s4, 0, s0, s0, 0, 0, 2, R7)
+        pkf(s3, A6, s5, s1, s4, 0, s0, s0, 0, 0, 2, R5)
         pk(s1, A4, s0, s0, s0, 4, s12, s3, 0, 7)
         pks(5, A8, 0, s0, s0, 0)
-        pkf(s3, A6, s5, s1, s4, 0, s0, s0, 0, 0, 2, R7)
+        pkf(s3, A6, s5, s1, s4, 0, s0, s0, 0, 0, 2, R5)
         pcond p3, R4, A4, #30   ; more: A4 != T + COUNT (four words a pass)
         jmp #3, #3, sl
         pks(5, A8, 0, s0, s0, 0) ; (delay slot)
@@ -102,30 +100,28 @@ sl:     pkf(s3, A6, s5, s1, s4, 0, s0, s0, 0, 0, 2, R7) ; the next w; t w
         jmp #ALWAYS, #0, done
         nop()
         nop()
-        ; KBD: Y from e6, w << 6 in the same third slot (a negative count shifts left)
+        ; KBD: Y from e10, w << 6 in the same third slot (a negative count shifts left)
 ; Pipelined: each pk loads a t and shifts its w while multiplying the word before, t and w
 ; alternating between s1, s4 and s7, s6 (no bundle loads a register its product reads), so the
 ; first word goes ahead of the loop (pairs) and the last after it.
-kbd:    ldi s12, #COUNT - 1
-        alu s12, s9, s12, #OP_ADD
+kbd:    alu s12, s12, s14, #OP_SUB ; s12 is still T + COUNT
         win_rset(s12, R4)       ; R4 = T + COUNT - 1
-        lde e6, #LONG * KBD_L + (1 - LONG) * KBD_S + FALL * (COUNT - 1)
         ldi s12, #-6
-        ldy s3, e6
-        x18.eagu e6, e6, #AGU_INC + FALL * (AGU_DEC - AGU_INC)
+        ldy s3, e10
+        x18.eagu e10, e10, #AGU_INC + FALL * (AGU_DEC - AGU_INC)
         pk(s1, A4, s0, s0, s0, 4, s12, s3, 0, 7) ; t; s4 = w << 6
-kl:     ldy s3, e6
-        x18.eagu e6, e6, #AGU_INC + FALL * (AGU_DEC - AGU_INC)
+kl:     ldy s3, e10
+        x18.eagu e10, e10, #AGU_INC + FALL * (AGU_DEC - AGU_INC)
         pk(s7, A4, s5, s1, s4, 6, s12, s3, 0, 7) ; the next t and w; t w
         pks(5, A8, 0, s0, s0, 0)
-        ldy s3, e6
-        x18.eagu e6, e6, #AGU_INC + FALL * (AGU_DEC - AGU_INC)
+        ldy s3, e10
+        x18.eagu e10, e10, #AGU_INC + FALL * (AGU_DEC - AGU_INC)
         pk(s1, A4, s5, s7, s6, 4, s12, s3, 0, 7)
         pcond p3, R4, A4, #30   ; more: A4 != T + COUNT - 1 (two words a pass)
         jmp #3, #3, kl
         pks(5, A8, 0, s0, s0, 0) ; (delay slot)
         nop()                   ; (delay slot)
-        ldy s3, e6
+        ldy s3, e10
         nop()
         pk(s7, A4, s5, s1, s4, 6, s12, s3, 0, 7)
         pks(5, A8, 0, s0, s0, 0)
@@ -142,9 +138,28 @@ done:
 
 ; win_mulr's five shapes as subroutines: winsubs.sm, which the program includes once after its
 ; last halt (labels a macro defines stay local to its expansion), its entry marked dsp_entry.
-.macro win_sub(COUNT, SLOT, LONG, FALL) {
-        win_mulr(COUNT, SLOT, LONG, FALL)
+.macro win_sub(FALL) {
+        win_mulr(FALL)
         ret()
+}
+
+; A shape's entry: win_mulr's parameters for COUNT words of the shape in Y:[SLOT], LONG 1 for
+; 1024 words (else 128); win_go then joins its side's body B, win_set falls into it.
+.macro win_set(COUNT, SLOT, LONG, FALL) {
+        ldi s8, #COUNT
+        lde e9, #SLOT
+        aimm_e(3, SINE + LONG * (FALL * 1023) + (1 - LONG) * (SINE4 - SINE + 2 + FALL * 508))
+        rimm R5, #(1 - 2 * FALL) * (LONG + 4 * (1 - LONG))
+        lde e10, #LONG * KBD_L + (1 - LONG) * KBD_S + FALL * (COUNT - 1)
+}
+
+.macro win_go(COUNT, SLOT, LONG, FALL, B) {
+        ldi s8, #COUNT
+        lde e9, #SLOT
+        aimm_e(3, SINE + LONG * (FALL * 1023) + (1 - LONG) * (SINE4 - SINE + 2 + FALL * 508))
+        jmp #ALWAYS, #0, B
+        rimm R5, #(1 - 2 * FALL) * (LONG + 4 * (1 - LONG)) ; (delay slot)
+        lde e10, #LONG * KBD_L + (1 - LONG) * KBD_S + FALL * (COUNT - 1) ; (delay slot)
 }
 
 ; B.. = rshr(T.., 2) over COUNT >= 2 words: the stretches where the window is 1, on x03's
