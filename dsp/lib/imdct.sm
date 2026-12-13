@@ -30,7 +30,7 @@
 ; imdct takes an odd STAGES (a radix-2 stage first, the long block), imdct_even an even one.
 ; Needs lib/bits.sm (s0 = 0, s14 = 1) and lib/mem.sm. x02.ainc's template also writes
 ; s2 (its w2 multiply slot) and x02.mpy steps A1, so nothing lives in s2 or A1 here. Uses every s register but s0
-; and s14 (s15 is left 16 for bits.sm), e6..e8, R1..R7, R13, A2..A6, A8..A10, A12, A14 and Y
+; and s14 (s15 is left 16 for bits.sm), e6..e8, R1..R8, R13, A2..A6, A8..A10, A12, A14 and Y
 ; IM_Y .. IM_Y + 7.
 
 .const IM_Y    = 0x2348
@@ -40,7 +40,6 @@
 .const IM_GRPS = IM_Y + 3       ; the stage's groups, n4 / (4 l)
 .const IM_PJ   = IM_Y + 4       ; the stage's twiddles in TW
 .const IM_STG  = IM_Y + 5       ; stages left
-.const IM_J    = IM_Y + 6       ; groups left in the stage
 
 ; s10 = the OR of |X[BASE ..]| over COUNT words, a multiple of 8: pk loads with the third slot's
 ; |b| (x02.vc code 0 op 7, fact 730) and x18.or (952). It has max |x|'s top bit, all im_norm's
@@ -278,7 +277,7 @@ tw:     pkf(s3, A6, s0, s0, s0, RX, s0, s1, 5, 0, IFN, R3)
 ; (im_twgen's triples, the stage of size l reading every (N4 / 4 l)th: the last load of a triple
 ; steps by R7). Loads step A4, A6, A8, A10 (Z + 8 l g + {0, 2, 4, 6} l + 2 j)
 ; and stores step A5, A7, A9, A11 over the same words, so no pointer goes back; twiddles at A12;
-; R6 = 2 l, R5 = 6 l, R4 the group's end for A10, R2 the stage's twiddles. s12 = K = 2^(23 - sh)
+; R6 = 2 l, R5 = 6 l, R8 the stage's end for A10, R4 the group's end for A10, R2 the stage's twiddles. s12 = K = 2^(23 - sh)
 ; for the stage's right shift sh, 2^23 - 1 at sh = 0: rnd(x K) (x02's multiply, rounding half
 ; up, fact 657) is x's rounded right shift by sh, which asrrs gives (handbook 7), and x itself
 ; at sh = 0 for |x| < 2^22. The shifts so run in the multiply slot, the ALU slot being the bound.
@@ -316,6 +315,9 @@ stage:  im_dec(20)
         alu s3, s1, s1, #OP_ADD
         alu s1, s1, s3, #OP_ADD ; 6 l
         im_rset(s1, R5)
+        ldi s3, #Z + 2 * N4
+        alu s3, s3, s1, #OP_ADD
+        im_rset(s3, R8)         ; A10 past the stage's last group: Z + 2 N4 + 6 l
         rimm R2, #TW
         aimm_e(2, Z)
         yld(s1, IM_PJ)
@@ -332,10 +334,6 @@ stage:  im_dec(20)
         x02.aa A6, A6, R0, #2, A7, A0
         x02.aa A8, A8, R0, #2, A9, A0
         x02.aa A10, A10, R0, #2, A11, A0
-        yld(s3, IM_GRPS)
-        yst(IM_J)
-        ldi s13, #IM_J - 1
-        x17.mve e8, s13
         ldi s1, #0
         ldi s13, #0
         ldi s14, #0
@@ -385,12 +383,8 @@ bf:     pk(s1, A8, s0, s0, s0, 15, s15, s1, 2, 31) ; F1 re; s15 |= |X2 im| (the 
         x02.aa A6, A6, R5, #2, A7, A0
         x02.aa A8, A8, R5, #2, A9, A0
         x02.aa A10, A10, R5, #2, A11, A0
-        ldy s4, e8
-        ldi s5, #1
-        alu s4, s4, s5, #OP_SUB
-        x17.sty e8, #4, #0
-        ptst p3, s0, #EQ4, #PTST
-        jmp #IF_NOT, #3, bf
+        pcond p3, R8, A10, #30  ; more groups: A10 != R8
+        jmp #3, #3, bf
         x18.rag101 s0, R4, A10, R6, #2 ; (delay slot)
         x12.aset #6, R2         ; (delay slot)
         x18.or s15, s15, s1     ; the stage's last butterfly's deferred magnitudes
