@@ -443,7 +443,7 @@ wnext:  alu s1, s1, s14, #OP_SUB
         lde e12, #AK_WTAB       ; e12: the table's word, reread past each codeword
         ldy s1, e12
         ldi s11, #HUFF_ROOT
-        ldi s8, #31             ; huff_value1's mask, kept across codewords
+        ldi s8, #31             ; the fields' mask, kept across codewords
 more:
         spec_quad_s()
         pcond p3, R3, A6, #30   ; more: A6 != the window's band end
@@ -459,7 +459,7 @@ more:
         lde e12, #AK_WTAB       ; e12: the table's word, reread past each codeword
         ldy s1, e12
         ldi s11, #HUFF_ROOT
-        ldi s8, #31             ; huff_value1's mask, kept across codewords
+        ldi s8, #31             ; the fields' mask, kept across codewords
 more:
         spec_quad_u()
         pcond p3, R3, A6, #30   ; more: A6 != the window's band end
@@ -475,7 +475,7 @@ more:
         lde e12, #AK_WTAB       ; e12: the table's word, reread past each codeword
         ldy s1, e12
         ldi s11, #HUFF_ROOT
-        ldi s8, #31             ; huff_value1's mask, kept across codewords
+        ldi s8, #31             ; the fields' mask, kept across codewords
 more:
         spec_pair_s()
         pcond p3, R3, A6, #30   ; more: A6 != the window's band end
@@ -491,7 +491,7 @@ more:
         lde e12, #AK_WTAB       ; e12: the table's word, reread past each codeword
         ldy s1, e12
         ldi s11, #HUFF_ROOT
-        ldi s8, #31             ; huff_value1's mask, kept across codewords
+        ldi s8, #31             ; the fields' mask, kept across codewords
 more:
         spec_pair_u()
         pcond p3, R3, A6, #30   ; more: A6 != the window's band end
@@ -507,7 +507,7 @@ more:
         lde e12, #AK_WTAB       ; e12: the table's word, reread past each codeword
         ldy s1, e12
         ldi s11, #HUFF_ROOT
-        ldi s8, #31             ; huff_value1's mask, kept across codewords
+        ldi s8, #31             ; the fields' mask, kept across codewords
 more:
         spec_pair_esc(FAIL)
         pcond p3, R3, A6, #30   ; more: A6 != the window's band end
@@ -528,7 +528,12 @@ more:
 ; scan (p6 skips the decoding, p4 the scanning). Walk state: e7 books, e8 scale factors, e9 and
 ; e11 the band's swb_offset bounds, e10 the group's length, e5 the records; A4 the window's run,
 ; R3 its end (A6 the tuples' stores), R10 the band's width, R12 the window length, R11 = 0.
+; s15 holds huff_value1's M = 2^19 + 15 for the walk (16 again past it, and on FAIL's way out).
 .macro ak_walk(FAIL) {
+        ldi s3, #-15
+        alu s15, s3, s15, #ASR  ; 16 << 15 = 2^19 (fact 774)
+        ldi s3, #15
+        alu s15, s15, s3, #OP_ADD ; M
         yld(s4, CUR + R_PUL)
         alu s4, s4, s14, #OP_SUB
         ptst p4, s0, #EQ4, #PTST ; p4: pulses, so the first walk only decodes
@@ -726,7 +731,7 @@ gdone:  ldy s4, e10
         ldi s3, #0
         x17.sty e5, #3, #0      ; M = 0: the last record
         jmp #IF_NOT, #4, done
-        nop()
+        ldi s15, #16            ; (delay slot) the constant back (the scan-only second walk decodes nothing)
         nop()
         ak_pulse()
         alu s4, s14, s0, #OP_ADD
@@ -1394,7 +1399,7 @@ ak_many:
         nop()
 ak_esc: ldi s3, #3
         jmp #ALWAYS, #0, ak_fail
-        nop()
+        ldi s15, #16            ; (delay slot) out of ak_walk: the constant back
         nop()
 ak_syn: ldi s3, #2
 ak_fail:

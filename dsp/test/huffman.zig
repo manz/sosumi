@@ -14,12 +14,15 @@ const count = 8;
 
 /// The macro that decodes one codeword of `book` (ISO/IEC 14496-3 4.6.3.1, table 4.152).
 fn macro(book: u4) []const u8 {
+    // s1 - 1 at Y:[e12], s8 = 31, s15 = huff_value1's M = 2^19 + 15 (as aac.sm's ak_walk sets them)
+    const pre = "alu s1, s1, s14, #OP_SUB\n        lde e12, #0x0F00\n        alu s3, s1, s0, #OP_ADD\n        x17.sty e12, #3, #0\n        ldi s8, #31\n" ++
+        "        ldi s15, #16\n        ldi s4, #-15\n        alu s15, s4, s15, #ASR\n        ldi s4, #15\n        alu s15, s15, s4, #OP_ADD\n        ";
     return switch (book) {
-        1, 2 => "alu s1, s1, s14, #OP_SUB\n        lde e12, #0x0F00\n        alu s3, s1, s0, #OP_ADD\n        x17.sty e12, #3, #0\n        ldi s8, #31\n        " ++ "spec_quad_s()",
-        3, 4 => "alu s1, s1, s14, #OP_SUB\n        lde e12, #0x0F00\n        alu s3, s1, s0, #OP_ADD\n        x17.sty e12, #3, #0\n        ldi s8, #31\n        " ++ "spec_quad_u()",
-        5, 6 => "alu s1, s1, s14, #OP_SUB\n        lde e12, #0x0F00\n        alu s3, s1, s0, #OP_ADD\n        x17.sty e12, #3, #0\n        ldi s8, #31\n        " ++ "spec_pair_s()",
-        7, 8, 9, 10 => "alu s1, s1, s14, #OP_SUB\n        lde e12, #0x0F00\n        alu s3, s1, s0, #OP_ADD\n        x17.sty e12, #3, #0\n        ldi s8, #31\n        " ++ "spec_pair_u()",
-        11 => "alu s1, s1, s14, #OP_SUB\n        lde e12, #0x0F00\n        alu s3, s1, s0, #OP_ADD\n        x17.sty e12, #3, #0\n        ldi s8, #31\n        " ++ "spec_pair_esc(fail)",
+        1, 2 => pre ++ "spec_quad_s()",
+        3, 4 => pre ++ "spec_quad_u()",
+        5, 6 => pre ++ "spec_pair_s()",
+        7, 8, 9, 10 => pre ++ "spec_pair_u()",
+        11 => pre ++ "spec_pair_esc(fail)",
         else => unreachable,
     };
 }

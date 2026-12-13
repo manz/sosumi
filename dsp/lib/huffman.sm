@@ -69,7 +69,11 @@ take:   alu s9, s9, s6, #OP_SUB ; consume f bits: the cache keeps the low avail 
 
 ; huff_value1(): huff_value with s1 = the code's Y address - 1 already, and that word at Y:[e12]:
 ; a pointer step rereads it there instead of keeping it in s3 (the spectral loops, aac.sm).
-; s8 = 31 on entry, the length field's mask, kept by the spectral macros.
+; s15 = M = 2^19 + 15 on entry (ak_walk's, in place of 16): one x02.vc multiplies e by M in the
+; floor sign mode (sgn 4: high = floor(e M / 2^24) = e >> 5, plo = e M mod 2^24, handbook 657)
+; and masks e & M = e & 15 in its third slot (code 31 m 3, fact 628). e < 2^15 keeps 15 e below
+; 2^19, so plo = (e & 31) 2^19 + 15 e is negative exactly when f >= 16, a pointer; e & 15 is a
+; leaf's f (<= 8) or a pointer's w'.
 .macro huff_value1() {
 ; The peek takes w bits from the cache, zeros past its avail, so the reader never asks the
 ; stream for bits past the code (a byte beyond the access unit would wait for the next packet,
@@ -80,33 +84,31 @@ step:   alu s7, s10, s11, #OP_SUB ; sh = avail - w, negative when fewer are cach
         alu s13, s1, s5, #OP_ADD ; entry address - 1
         x17.mve e6, s13         ; e6 = entry address
         ldy s2, e6              ; e
-        x02.vc s0, A0, A0, A0, A0, s0, s0, s0, s0, #1, #3, #1, s2, s0, #0, #5, #3, #0, R0 ; hi = floor(e / 32) (x02's third slot, code 3: shr below)
-        x18.and s2, s2, s8      ; f = e & 31 (reference.md x18.and)
-        alu s12, s2, s15, #OP_SUB ; f - 16
-        ptst p3, s0, #LT12, #PTST ; p3 = leaf
-        jmp #3, #3, leaf
+        x02.vc s0, A0, A0, A0, A0, s13, s2, s15, s12, #4, #0, #2, s2, s15, #3, #0, #31, #0, R0 ; hi = e >> 5; s12 < 0 for a pointer; f = e & 15
+        ptst p3, s0, #LT12, #PTST ; p3 = pointer
+        jmp #3, #3, ptr
         alu s12, s10, s2, #OP_SUB ; (delay slot) leaf: avail - f
-        ptst p3, s0, #LT12, #PTST ; (delay slot) leaf: f past the cached bits (redone below if not)
-        alu s12, s7, s0, #OP_ADD
-        ptst p3, s0, #LT12, #PTST ; pointer with sh < 0: w bits not all cached
-        jmp #IF_NOT, #3, ptr
-        alu s6, s0, s7, #OP_SUB ; (delay slot) -sh
-        alu s12, s6, s5, #ASR   ; (delay slot) pointer: consume w bits, t << sh
-        refill_body()
-        jmp #ALWAYS, #0, step
-        refill_end()            ; (delay slots)
-ptr:    ldy s3, e12             ; pointer: the code's start - 1
-        alu s1, s3, s13, #OP_ADD ; the next table
-        alu s10, s7, s0, #OP_ADD ; avail = sh
-        jmp #ALWAYS, #0, step
-        alu s11, s2, s15, #OP_SUB ; (delay slot) pointer: its width, f - 16
-        alu s9, s9, s12, #OP_SUB ; (delay slot) the cache keeps the low sh bits
-leaf:   jmp #IF_NOT, #3, take ; f within the cached bits (else the zero padding chose it)
+        ptst p3, s0, #LT12, #PTST ; (delay slot) leaf: f past the cached bits
+        jmp #IF_NOT, #3, take   ; f within the cached bits (else the zero padding chose it)
         alu s6, s12, s9, #ASR   ; (delay slot) the codeword, floor(c / 2^(avail - f))
         x02.vc s0, A0, A0, A0, A0, s0, s0, s0, s0, #1, #1, #2, s12, s6, #0, #8, #7, #0, R0 ; (delay slot) << (avail - f): code 7 by its negation (w5[5], 627, 628)
         refill_body()
         jmp #ALWAYS, #0, step
         refill_end()            ; (delay slots)
+ptr:    alu s12, s7, s0, #OP_ADD
+        ptst p3, s0, #LT12, #PTST ; pointer with sh < 0: w bits not all cached
+        jmp #IF_NOT, #3, pgo
+        alu s6, s0, s7, #OP_SUB ; (delay slot) -sh
+        alu s12, s6, s5, #ASR   ; (delay slot) pointer: consume w bits, t << sh
+        refill_body()
+        jmp #ALWAYS, #0, step
+        refill_end()            ; (delay slots)
+pgo:    ldy s3, e12             ; pointer: the code's start - 1
+        alu s1, s3, s13, #OP_ADD ; the next table
+        alu s10, s7, s0, #OP_ADD ; avail = sh
+        jmp #ALWAYS, #0, step
+        alu s11, s2, s0, #OP_ADD ; (delay slot) pointer: its width w'
+        alu s9, s9, s12, #OP_SUB ; (delay slot) the cache keeps the low sh bits
 take:   alu s9, s9, s6, #OP_SUB ; consume f bits: the cache keeps the low avail - f
         alu s10, s12, s0, #OP_ADD ; avail - f
 }
@@ -166,10 +168,11 @@ done:
 
 ; spec_esc(x, fail): |x| = 16 reads escape_prefix (N ones, a zero; N > 8 jumps to fail) and an
 ; (N + 4)-bit word; x = sign(x) (2^(N+4) + word). |x| <= 16, so |x| = 16 iff (x + 16) & 31 = 0:
-; s1 holds 31 (the caller's). Uses s4, s5, s7, s8 and readn's registers.
+; s1 holds 16 and s8 31 (the caller's; s15 is huff_value1's M). Uses s4, s5, s7, s8 and readn's
+; registers.
 .macro spec_esc(x, fail) {
-        alu s4, x, s15, #OP_ADD ; x + 16
-        x18.and s4, s4, s1      ; 0 iff |x| = 16 (reference.md x18.and)
+        alu s4, x, s1, #OP_ADD  ; x + 16
+        x18.and s4, s4, s8      ; 0 iff |x| = 16 (reference.md x18.and)
         ptst p3, s0, #EQ4, #PTST
         jmp #IF_NOT, #3, done
         ldi s7, #0              ; (delay slot) N = 0
@@ -236,7 +239,7 @@ done:
         x18.and s3, s13, s8     ; the low field (s8 = 31, the loop's)
         spec_sign(s2, 2)
         spec_sign(s3, 3)
-        ldi s1, #31             ; spec_esc's mask (s1 is reloaded with the book before the next codeword)
+        ldi s1, #16             ; spec_esc's 16 (s1 is reloaded with the book before the next codeword)
         spec_esc(s2, fail)
         spec_esc(s3, fail)
         spec_putn(2)
