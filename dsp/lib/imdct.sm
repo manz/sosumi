@@ -337,6 +337,16 @@ tw:     pkf(s3, A6, s0, s0, s0, RX, s0, s1, 5, 0, IFN, R3)
 ; X3 re, X1 im in s13, s10, s11, s14, s8, s7, which the next phases' free third slots take |x|
 ; of and OR into s15 (code 31 m 2, fact 628) before the phase writes them. s14 is restored to 1
 ; at the stage's end.
+;
+; The last stage (one group, twiddle step 1) has no next stage to scale, so it tracks no
+; magnitudes and runs bf's arithmetic, the same products and sums in the same order, software
+; pipelined at 24 bundles a butterfly: 22 x02 bundles (one X access each, the 14 loads and 8
+; stores) and pcond and jmp. A pass loads butterfly j (F1, F3, F0, then F2; A12 steps +1, +R3,
+; +1, -R3, +1, +R3 with R3 = 3 to take the triples' words in that order) and finishes and stores
+; butterfly j - 1 (the comments' primes). The prologue is a pass without the primed work; the
+; last pass's own half reads one butterfly past each block and twiddle run, unused. Its comments
+; name the values: re/im m the block's words, wr/wi m the twiddle, a/b m the shifted words,
+; awr .. bwi m the products, W m the rotated point, p, q, r, s the half sums, X the outputs.
 .macro im_r4(N4, Z, TW, L0, STG) {
         ldi s3, #L0
         yst(IM_HALF)
@@ -382,9 +392,13 @@ stage:  im_dec(20)
         x02.aa A10, A10, R0, #2, A11, A0
         ldi s1, #0
         ldi s13, #0
+        yld(s3, IM_STG)
+        alu s4, s3, s14, #OP_SUB
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, last        ; the last stage: no magnitudes to track
+        x18.rag101 s0, R4, A10, R6, #2 ; (delay slot) the group's end for A10
+        x12.aset #6, R2         ; (delay slot) A12 = the stage's twiddles
         ldi s14, #0
-        x18.rag101 s0, R4, A10, R6, #2 ; the group's end for A10
-        x12.aset #6, R2         ; A12 = the stage's twiddles
 bf:     pk(s1, A8, s0, s0, s0, 15, s15, s1, 2, 31) ; F1 re; s15 |= |X2 im| (the butterfly before's)
         pk(s4, A12, s1, s1, s12, 13, s0, s13, 7, 0) ; wr; shift; |X0 re|
         pk(s3, A8, s2, s1, s4, 7, s0, s7, 7, 0) ; F1 im; s2 = re wr; |X1 im|
@@ -457,11 +471,57 @@ bf:     pk(s1, A8, s0, s0, s0, 15, s15, s1, 2, 31) ; F1 re; s15 |= |X2 im| (the 
         yld(s3, IM_STG)
         alu s3, s3, s14, #OP_SUB
         yst(IM_STG)
-        alu s4, s3, s0, #OP_ADD
-        ptst p3, s0, #EQ4, #PTST
-        jmp #IF_NOT, #3, stage
+        jmp #ALWAYS, #0, stage  ; the last stage leaves by its own loop
         nop()
         nop()
+last:   rimm R4, #Z + 2 * N4 + 2
+        rimm R3, #3
+        pk(s10, A8, s0, s0, s0, 0, s0, s0, 0, 0) ; re1
+        pk(s11, A8, s0, s0, s0, 0, s0, s0, 0, 0) ; im1
+        pk(s0, A0, s6, s11, s12, 0, s0, s0, 0, 0) ; b1
+        pk(s8, A12, s10, s10, s12, 0, s0, s0, 0, 0) ; wr1 a1
+        pk(s0, A0, s5, s10, s8, 0, s0, s0, 0, 0) ; awr1
+        pkf(s11, A12, s0, s0, s0, 0, s0, s0, 0, 0, 2, R3) ; wi1
+        pk(s0, A0, s4, s10, s11, 0, s0, s0, 0, 0) ; awi1
+        pk(s0, A0, s11, s6, s11, 0, s0, s0, 0, 0) ; bwi1
+        pk(s11, A10, s6, s6, s8, 5, s5, s11, 5, 0) ; re3 bwr1 W1re
+        pk(s8, A10, s6, s11, s12, 4, s4, s6, 0, 0) ; im3 a3 W1im
+        pk(s13, A12, s7, s8, s12, 0, s0, s0, 0, 0) ; wr3 b3
+        pk(s0, A0, s8, s7, s13, 0, s0, s0, 0, 0) ; bwr3
+        pkf(s10, A12, s2, s6, s13, 0, s0, s0, 0, 0, 3, R3) ; wi3 awr3
+        pk(s1, A6, s6, s6, s10, 0, s0, s0, 0, 0) ; re2 awi3
+        pk(s0, A0, s7, s7, s10, 6, s6, s8, 0, 0) ; bwi3 W3im
+        pk(s2, A6, s7, s1, s12, 1, s2, s7, 5, 0) ; im2 a2 W3re
+        pk(s8, A12, s10, s2, s12, 2, s5, s1, 5, 0) ; wr2 b2 sre
+        pkf(s11, A12, s13, s10, s8, 5, s5, s1, 0, 0, 2, R3) ; wi2 bwr2 rre
+        pk(s0, A0, s3, s7, s11, 1, s4, s6, 0, 0) ; awi2 rim
+        pk(s0, A0, s9, s10, s11, 3, s3, s13, 0, 0) ; bwi2 W2im
+        pk(s6, A4, s7, s7, s8, 4, s4, s6, 5, 0) ; re0 awr2 sim
+        pk(s7, A4, s6, s6, s12, 8, s7, s9, 5, 0) ; im0 a0 W2re
+lbf:    pk(s10, A8, s0, s0, s0, 9, s6, s8, 0, 0) ; re1 pre'
+        pk(s11, A8, s0, s0, s0, 13, s9, s5, 5, 0) ; im1 X2re'
+        pksm(13, A9, s6, s11, s12, 11, s6, s8, 5) ; st X2re' b1 qre'
+        pk(s8, A12, s10, s10, s12, 13, s11, s4, 5, 0) ; wr1 a1 X3re'
+        pksm(13, A11, s5, s10, s8, 9, s9, s5, 0) ; st X3re' awr1 X0re'
+        pkf(s11, A12, s7, s7, s12, 13, s11, s4, 0, 0, 2, R3) ; wi1 b0' X1re'
+        pksm(9, A5, s4, s10, s11, 9, s7, s3, 5) ; st X0re' awi1 qim'
+        pksm(13, A7, s11, s6, s11, 10, s9, s2, 5) ; st X1re' bwi1 X1im'
+        pk(s11, A10, s6, s6, s8, 5, s5, s11, 5, 0) ; re3 bwr1 W1re
+        pk(s8, A10, s6, s11, s12, 4, s4, s6, 0, 0) ; im3 a3 W1im
+        pk(s13, A12, s7, s8, s12, 11, s7, s3, 0, 0) ; wr3 b3 pim'
+        pksm(10, A7, s8, s7, s13, 3, s9, s2, 0) ; st X1im' bwr3 X3im'
+        pkf(s10, A12, s2, s6, s13, 13, s11, s1, 0, 0, 3, R3) ; wi3 awr3 X0im'
+        pk(s1, A6, s6, s6, s10, 9, s11, s1, 5, 0) ; re2 awi3 X2im'
+        pksm(13, A5, s7, s7, s10, 6, s6, s8, 0) ; st X0im' bwi3 W3im
+        pk(s2, A6, s7, s1, s12, 1, s2, s7, 5, 0) ; im2 a2 W3re
+        pk(s8, A12, s10, s2, s12, 2, s5, s1, 5, 0) ; wr2 b2 sre
+        pkf(s11, A12, s13, s10, s8, 5, s5, s1, 0, 0, 2, R3) ; wi2 bwr2 rre
+        pksm(3, A11, s3, s7, s11, 1, s4, s6, 0) ; st X3im' awi2 rim
+        pksm(9, A9, s9, s10, s11, 3, s3, s13, 0) ; st X2im' bwi2 W2im
+        pcond p3, R4, A10, #30  ; more: A10 != Z + 2 N4 + 2 (the stage-0 half of one past the last: unused)
+        jmp #3, #3, lbf
+        pk(s6, A4, s7, s7, s8, 4, s4, s6, 5, 0) ; re0 awr2 sim (delay slot)
+        pk(s7, A4, s6, s6, s12, 8, s7, s9, 5, 0) ; im0 a0 W2re (delay slot)
 }
 
 
