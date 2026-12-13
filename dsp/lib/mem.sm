@@ -35,8 +35,14 @@
 
 .macro smax(D, X) {
         alu D, D, X, #OP_SUB
-        x18.max D, D, s0
+        relu(D)
         alu D, D, X, #OP_ADD
+}
+
+; D = max(0, D) in one syllable: alu.m op 0x28, m 5, n 0 (handbook, alu.m max(0, b)); x18.max D,
+; D, s0's value in a quarter of its size.
+.macro relu(D) {
+        alu.m D, s0, D, #0x28, #5, #0
 }
 
 ; e6 = addr: one lde (reference.md `lde`, own-entry: k = 2, 3, 5..15 load e<k> <- #imm16).

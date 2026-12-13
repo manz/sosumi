@@ -655,10 +655,8 @@ scan:   yld(s4, AK_WSK)
         x02.aa A4, A4, R12, #2, A0, A0 ; (delay slot) A4 = the next window's run
         x18.rag101 s0, R4, A2, R10, #2 ; R4 = the run's end
         yld(s2, DQ_MQ)
-        ldi s7, #0
-        pk(s1, A2, s0, s0, s0, 3, s0, s7, 7, 0) ; q; s3 = |the previous| (0 first)
-        alu s2, s2, s3, #OP_SUB ; smax(s2, s3) begins
-mx:     x18.max s2, s2, s0
+        pk(s1, A2, s0, s0, s0, 3, s0, s0, 7, 0) ; q; s3 = 0, so mx's first max and add keep s2
+mx:     relu(s2)
         alu s2, s2, s3, #OP_ADD
         pk(s4, A2, s0, s0, s0, 3, s0, s1, 7, 0)
         smax(s2, s3)
@@ -670,7 +668,7 @@ mx:     x18.max s2, s2, s0
         jmp #3, #3, mx
         pk(s1, A2, s0, s0, s0, 3, s0, s7, 7, 0) ; (delay slot) the next q; s3 = |s7|
         alu s2, s2, s3, #OP_SUB ; (delay slot)
-        x18.max s2, s2, s0
+        relu(s2)
         alu s2, s2, s3, #OP_ADD
         jmp #ALWAYS, #0, win1
         x17.sty e6, #2, #0      ; (delay slot) DQ_MQ (e6 from the scan's load)
