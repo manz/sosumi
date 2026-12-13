@@ -423,10 +423,9 @@ msrun2: x18.eagu e7, e7, #AGU_INC
         alu s4, s9, s10, #OP_ADD
         rset_k(R4, s4, ST_L)    ; R4 = the run's end in ST_L
         x02.aa A4, A4, R0, #2, A5, A0 ; the store pointers on the load pointers
-        x02.aa A6, A6, R0, #2, A7, A0
         jmp #IF_NOT, #3, mss
         pk(s1, A4, s0, s0, s0, 0, s0, s0, 0, 0) ; (delay slot) l0, both loops'
-        nop()                   ; (delay slot)
+        x02.aa A6, A6, R0, #2, A7, A0 ; (delay slot)
         ; M/S: two pairs a pass, ten bundles. The loads' third slots move (code 7, asrrs by
         ; s11 / s12: facts 627, 628, 730), the stores' make l' + r', l' - r' (pk, pks, x17
         ; handbook §10); a pass stores the pass before's sums, so the first runs without stores
