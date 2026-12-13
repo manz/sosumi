@@ -1005,12 +1005,12 @@ kind:   lde e7, #MH_VER
 done:
 }
 
-; One quadruple bit: s2 = bit b of s1, its sign, to X. Uses s2, s4, s8 and the reader's.
+; One quadruple bit: s2 = bit b of s1, its sign, to X. Uses s2, s4, s5, s8 and the reader's.
 .macro mp3_qbit(b) {
         ldi s12, #b
         alu s2, s12, s1, #ASR
         x18.and s2, s2, s14
-        spec_sign(s2, 2)
+        spec_sign(s2, 2, s5)
         spec_put(s2)
 }
 
@@ -1131,9 +1131,9 @@ pair:   lde e7, #MP_TB
         huff_decode(s1)
         field(s2, s3, s1, 4, 2, 3)
         mp3_lin(s2)
-        spec_sign(s2, 2)
+        spec_sign(s2, 2, s1)
         mp3_lin(s3)
-        spec_sign(s3, 3)
+        spec_sign(s3, 3, s1)
         spec_put(s2)
         spec_put(s3)
         lde e7, #MP_N
