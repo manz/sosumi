@@ -363,7 +363,7 @@ loop:   win_pk(s2, A4, s5, s6, s1, 1, s5, s7, 0, 4, 5, 0) ; a; q' = rnd(xb rs); 
         yld(s7, WIN_OUT)
         amov_e(4, s7)
         amov_e(5, s7)
-        rimm R4, #T + 129       ; A4 runs one ahead
+        rimm R4, #T + 128       ; A4 runs one ahead, less the pass's last load (after the pcond)
         pk(s1, A4, s0, s0, s0, 0, s0, s0, 0, 0)
 sa:     pk(s6, A8, s0, s0, s0, 0, s0, s0, 0, 0)
         pk(s1, A4, s0, s0, s0, 7, s1, s6, 0, 0) ; the next t; t + b
@@ -375,11 +375,10 @@ sa:     pk(s6, A8, s0, s0, s0, 0, s0, s0, 0, 0)
         pk(s1, A4, s0, s0, s0, 7, s1, s6, 0, 0)
         pks(7, A10, 0, s0, s0, 0)
         pk(s6, A8, s0, s0, s0, 0, s0, s0, 0, 0)
-        pk(s1, A4, s0, s0, s0, 7, s1, s6, 0, 0)
         pcond p3, R4, A4, #30   ; four words a pass
         jmp #3, #3, sa
+        pk(s1, A4, s0, s0, s0, 7, s1, s6, 0, 0) ; (delay slot)
         pks(7, A10, 0, s0, s0, 0) ; (delay slot)
-        nop()                   ; (delay slot)
         yld(s7, WIN_OUT)
         ldi s3, #128
         alu s7, s7, s3, #OP_ADD
