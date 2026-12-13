@@ -440,12 +440,9 @@ wnext:  alu s1, s1, s14, #OP_SUB
 ; One family's tuples for the current window from the code at AK_WTAB, until the stores' A6
 ; reaches R3 (the band's end in this window; a band holds at least one tuple). The root step's
 ; peek for each next codeword rides the codeword's last store and the loop's delay slot
-; (huffman.sm huff_peek, spec_last).
+; (huffman.sm huff_peek, spec_last). The walk's dispatch sets e12 = AK_WTAB, s1 = its word,
+; s4 = HUFF_ROOT, s8 = 31 (s11 = 3 for books 1, 2).
 .macro ak_tuples_qs(NEXT) {
-        lde e12, #AK_WTAB       ; e12: the table's word, reread past each codeword
-        ldy s1, e12
-        ldi s4, #HUFF_ROOT      ; s4: the root width, kept across codewords
-        ldi s11, #3             ; spec_quad_s's field mask, kept across codewords
         huff_peek()
 more:
         spec_quad_s()
@@ -459,10 +456,6 @@ more:
 }
 
 .macro ak_tuples_qu(NEXT) {
-        lde e12, #AK_WTAB       ; e12: the table's word, reread past each codeword
-        ldy s1, e12
-        ldi s4, #HUFF_ROOT      ; s4: the root width, kept across codewords
-        ldi s8, #31             ; the fields' mask, kept across codewords
         huff_peek()
 more:
         spec_quad_u()
@@ -476,10 +469,6 @@ more:
 }
 
 .macro ak_tuples_ps(NEXT) {
-        lde e12, #AK_WTAB       ; e12: the table's word, reread past each codeword
-        ldy s1, e12
-        ldi s4, #HUFF_ROOT      ; s4: the root width, kept across codewords
-        ldi s8, #31             ; the fields' mask, kept across codewords
         huff_peek()
 more:
         spec_pair_s()
@@ -493,10 +482,6 @@ more:
 }
 
 .macro ak_tuples_pu(NEXT) {
-        lde e12, #AK_WTAB       ; e12: the table's word, reread past each codeword
-        ldy s1, e12
-        ldi s4, #HUFF_ROOT      ; s4: the root width, kept across codewords
-        ldi s8, #31             ; the fields' mask, kept across codewords
         huff_peek()
 more:
         spec_pair_u()
@@ -510,10 +495,6 @@ more:
 }
 
 .macro ak_tuples_esc(NEXT, FAIL) {
-        lde e12, #AK_WTAB       ; e12: the table's word, reread past each codeword
-        ldy s1, e12
-        ldi s4, #HUFF_ROOT      ; (spec_esc takes s4: reloaded each codeword)
-        ldi s8, #31             ; the fields' mask, kept across codewords
 more:
         huff_peek()
         spec_pair_esc(FAIL)
@@ -615,29 +596,35 @@ win:    yld(s4, AK_WW)
         jmp #3, #6, scan        ; the second walk: decoded already
         x02.aa A6, A4, R0, #2, A0, A0 ; (delay slot) A6 = A4 = the window's run
         x18.rag101 s0, R3, A6, R10, #2 ; (delay slot) R3 = its end
-        yld(s2, AK_WBK)
-        ldi s4, #3
+        yld(s2, AK_WBK)         ; the family by two tests, books 7..11 (the commonest) first
+        ldi s4, #7
+        ldi s12, #11
         alu s4, s2, s4, #OP_SUB
-        ptst p3, s0, #LT4, #PTST
-        jmp #3, #3, fqs
-        ldi s4, #5              ; (delay slot)
-        alu s4, s2, s4, #OP_SUB ; (delay slot)
-        ptst p3, s0, #LT4, #PTST
-        jmp #3, #3, fqu
-        ldi s4, #7              ; (delay slot)
-        alu s4, s2, s4, #OP_SUB ; (delay slot)
-        ptst p3, s0, #LT4, #PTST
-        jmp #3, #3, fps
-        ldi s4, #11             ; (delay slot)
-        alu s4, s2, s4, #OP_SUB ; (delay slot)
-        ptst p3, s0, #LT4, #PTST
+        alu s12, s2, s12, #OP_SUB
+        ptst p3, s0, #LT4, #PTST ; books 1..6
+        jmp #3, #3, flow
+        lde e12, #AK_WTAB       ; (delay slot) e12: the table's word, reread past each codeword
+        ldy s1, e12             ; (delay slot)
+        ptst p3, s0, #LT12, #PTST
         jmp #3, #3, fpu
-        nop()
-        nop()
+        ldi s4, #HUFF_ROOT      ; (delay slot) s4: the root width, kept across codewords
+        ldi s8, #31             ; (delay slot) the fields' mask, kept across codewords
         ak_tuples_esc(scan, FAIL)
+flow:   ldi s12, #3
+        ldi s8, #5
+        alu s12, s2, s12, #OP_SUB
+        alu s8, s2, s8, #OP_SUB
+        ptst p3, s0, #LT12, #PTST
+        jmp #3, #3, fqs
+        ldi s4, #HUFF_ROOT      ; (delay slot)
+        ldi s11, #3             ; (delay slot) spec_quad_s's field mask, kept across codewords
+        ptst p3, s0, #LT8, #PTST
+        jmp #3, #3, fqu
+        ldi s4, #HUFF_ROOT      ; (delay slot)
+        ldi s8, #31             ; (delay slot) the fields' mask
+        ak_tuples_ps(scan)
 fqs:    ak_tuples_qs(scan)
 fqu:    ak_tuples_qu(scan)
-fps:    ak_tuples_ps(scan)
 fpu:    ak_tuples_pu(scan)
         ; the run's largest |q| into DQ_MQ (bands are multiples of 4; the last pass loads one q
         ; past the run, unused): s2 = smax(s2, |q|), |q| from the loads' third slot (s3)
