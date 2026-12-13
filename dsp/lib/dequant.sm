@@ -342,7 +342,8 @@ gw2:    yst(DQ_WB)
         aimm_e(5, DQ_LC)        ; A10: C
         aimm_o(2, DQ_G)         ; A5: DQ_G
         aimm_e(4, DQ_LC)
-        pks(0, A8, 0, s0, s0, 0) ; X[C] = 0
+        alu s4, s0, s0, #OP_ADD ; a store from s0 stores the X latch (x17 fact 709)
+        pks(4, A8, 0, s0, s0, 0) ; X[C] = 0
         ldi s11, #-22
         alu s12, s11, s14, #ASRRS ; 2^22
         alu s3, s12, s14, #OP_SUB
