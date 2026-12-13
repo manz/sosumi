@@ -672,6 +672,10 @@ mx:     relu(s2)
         jmp #ALWAYS, #0, win1
         x17.sty e6, #2, #0      ; (delay slot) DQ_MQ (e6 from the scan's load)
         yat(AK_WW)              ; (delay slot) win's first bundle
+emc:    dq_call()               ; M > 128: em by dq_mant
+        jmp #ALWAYS, #0, emr
+        ldy s6, e8              ; (delay slot) dq_sh's load
+        nop()                   ; (delay slot)
         ; a band with M > 0: its record (M, b, floor(t / 4) + 2, the first window's run, the last
         ; window's run + window length, width) and e = em + 2 + floor(t / 4) into DQ_E's maximum
 wdone:  yld(s1, DQ_MQ)
@@ -681,9 +685,20 @@ wdone:  yld(s1, DQ_MQ)
         ldy s11, e9             ; (delay slot) swb_offset[sfb] (s11 and e12 outlive dq_sub)
         lde e12, #AK_WFW        ; (delay slot)
         ; every load before the record's stores: on silicon a Y load within three bundles of a
-        ; store costs far more than x17 counts
-        dq_call()               ; em (s3)
-        dq_sh()                 ; from Y:[e8]: b (s6), floor(t / 4) + 2 (s7)
+        ; store costs far more than x17 counts. em (s3): X[DQ_D + 2 M + 1] up to M = 128, as
+        ; dq_mant reads it, past that dq_mant itself
+        ldi s12, #128
+        alu s12, s12, s1, #OP_SUB
+        ptst p3, s0, #LT12, #PTST
+        jmp #3, #3, emc
+        ldi s4, #DQ_D + 1       ; (delay slot)
+        alu s4, s4, s1, #OP_ADD ; (delay slot)
+        alu s4, s4, s1, #OP_ADD
+        x17.styr R7, s4, #0, e6, #0
+        ldy s6, e8              ; dq_sh's load (R7 a bundle before its use)
+        x12.aset #4, R7         ; A8
+        x19.xrd s3, #8          ; em
+emr:    dq_sh_tail()            ; from Y:[e8]: b (s6), floor(t / 4) + 2 (s7)
         ldy s13, e11
         alu s13, s13, s11, #OP_SUB ; width
         ldy s4, e12

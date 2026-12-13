@@ -131,6 +131,11 @@ done:
 ; s7 = floor((sf - 100) / 4) + 2 and s6 = (sf - 100) mod 4, sf at Y:[e8]. Uses s4, s12.
 .macro dq_sh() {
         ldy s6, e8
+        dq_sh_tail()
+}
+
+; dq_sh past its load of s6 = sf.
+.macro dq_sh_tail() {
         ldi s4, #94
         alu s7, s6, s4, #OP_SUB ; sf - 94 = t - 2 + 8
         ldi s12, #2
