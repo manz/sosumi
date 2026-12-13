@@ -13,6 +13,9 @@ const testing = std.testing;
 
 const t_at = 0x0000;
 const b_at = 0x0800;
+// eight_short: B is WIN_T (win_send calls wo_sub), so T moves up
+const ts_at = 0x0800;
+const bs_at = 0x0000;
 const ovl_at = 0x1000;
 const pcm_at = map.at("OUTY");
 const u_at = 0x0800; // win_lfuse's u (the only_long cases' B is unused)
@@ -24,9 +27,9 @@ fn call(seq: ref.aac.ics.WindowSequence) []const u8 {
         .long_start => std.fmt.comptimePrint("rimm R6, #2\n        win_start({d})", .{t_at}),
         .long_stop => std.fmt.comptimePrint("rimm R6, #2\n        win_stop({d})", .{t_at}),
         .eight_short => comptime blk: {
-            var c: []const u8 = std.fmt.comptimePrint("rimm R6, #2\n        win_sinit({d})\n", .{b_at});
-            for (0..8) |w| c = c ++ std.fmt.comptimePrint("        win_sone({d})\n", .{t_at + 256 * w});
-            break :blk c ++ std.fmt.comptimePrint("        win_send({d})", .{b_at});
+            var c: []const u8 = std.fmt.comptimePrint("rimm R6, #2\n        win_sinit({d})\n", .{bs_at});
+            for (0..8) |w| c = c ++ std.fmt.comptimePrint("        win_sone({d})\n", .{ts_at + 256 * w});
+            break :blk c ++ std.fmt.comptimePrint("        win_send({d})", .{bs_at});
         },
     };
 }
@@ -56,7 +59,8 @@ test "the window macros window, overlap and clamp as the twin's block and synth"
 
             var state = h.emu.State{};
             defer state.deinit(gpa);
-            try h.putAllX(&state, gpa, t_at, &t);
+            const short = seq == .eight_short;
+            try h.putAllX(&state, gpa, if (short) ts_at else t_at, &t);
             try player.stageWindows(&state, gpa);
             try h.putAllX(&state, gpa, ovl_at, &st.overlap);
             try h.putY(&state, gpa, map.at("WIN_OVL"), ovl_at);
@@ -65,7 +69,7 @@ test "the window macros window, overlap and clamp as the twin's block and synth"
             try h.putY(&state, gpa, map.at("WIN_F"), @intCast(cur));
             try h.putY(&state, gpa, map.at("IM_FSH"), 0); // the fold done: T holds it
             // B starts as garbage: every word must be written
-            for (0..2048) |k| try h.putX(&state, gpa, b_at + @as(u32, @intCast(k)), 0x5A5A5A);
+            for (0..2048) |k| try h.putX(&state, gpa, @as(u32, if (short) bs_at else b_at) + @as(u32, @intCast(k)), 0x5A5A5A);
 
             var buf: [2048]Word = undefined;
             const in: W.Imdct = if (seq == .eight_short) .{ .short = @ptrCast(&t) } else .{ .long = &t };

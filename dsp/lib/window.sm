@@ -391,9 +391,10 @@ sa:     pk(s6, A8, s0, s0, s0, 0, s0, s0, 0, 0)
         xcp()
 }
 
-; After the eighth window: B's untouched ends to 0, then the overlap and PCM.
+; After the eighth window: B's untouched ends to 0, then the overlap and PCM (B is WIN_T at
+; the caller, so wo_sub's win_out).
 .macro win_send(B) {
         win_zero(448, B)
         win_zero(448, B + 1600)
-        win_out(B)
+        call(wo_sub)
 }
