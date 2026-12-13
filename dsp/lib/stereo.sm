@@ -152,10 +152,14 @@ kdone:  alu s3, s10, s0, #OP_ADD
         yst(ST_AIS)
 }
 
-; The run list: for each group, band and window, (start, len, band index), then len 0.
+; The run list: for each group, band and window, (start, len, band index), then len 0. A
+; band of kind 1 (M/S) that starts where the open run ends, and that run's kind is 1 too, joins
+; it instead (len grows; st_ms reads only the kind, st_is never sees kind 1): one run for most
+; of a long window. s2 = the open run's end when it is M/S, else -1; e8 its len word.
 .macro st_runs() {
         ldi s13, #ST_RUNS - 1
         x17.mve e7, s13
+        ldi s2, #-1
         ldi s13, #ST_GLEN - 1
         x17.mve e10, s13
         yld(s11, ST_WIN)
@@ -173,23 +177,48 @@ rb:     alu s4, s7, s0, #OP_ADD
         jmp #3, #3, rgend
         nop()
         nop()
+        ldi s13, #ST_KIND - 1
+        alu s13, s13, s12, #OP_ADD
+        x17.mve e6, s13
+        ldy s3, e6
         ldy s5, e9
         ldy s6, e11
+        alu s3, s3, s14, #OP_SUB ; kind - 1: 0 for M/S
         alu s6, s6, s5, #OP_SUB ; len
         alu s13, s10, s5, #OP_ADD ; start
         alu s1, s8, s0, #OP_ADD ; windows left
 rw:     alu s4, s1, s0, #OP_ADD
         ptst p3, s0, #EQ4, #PTST
         jmp #3, #3, rwend
+        alu s4, s3, s0, #OP_ADD ; (delay slot)
+        nop()                   ; (delay slot)
+        ptst p3, s0, #EQ4, #PTST ; M/S
+        jmp #IF_NOT, #3, ropen
+        alu s4, s2, s13, #OP_SUB ; (delay slot) the open run's end - start
+        nop()                   ; (delay slot)
+        ptst p3, s0, #EQ4, #PTST ; contiguous with an open M/S run
+        jmp #IF_NOT, #3, ropen
         nop()
         nop()
-        x17.sty e7, #5, #1      ; s13
-        x18.eagu e7, e7, #AGU_INC
-        x17.sty e7, #6, #0
-        x18.eagu e7, e7, #AGU_INC
+        ldy s4, e8              ; join it: len += this window's
+        alu s4, s4, s6, #OP_ADD
+        x17.sty e8, #4, #0
+        jmp #ALWAYS, #0, rnext
+        alu s2, s2, s6, #OP_ADD ; (delay slot)
+        nop()                   ; (delay slot)
+ropen:  x17.sty e7, #5, #1      ; s13
+        x18.eagu e8, e7, #AGU_INC
+        x17.sty e8, #6, #0
+        x18.eagu e7, e8, #AGU_INC
         x17.sty e7, #4, #1      ; s12
         x18.eagu e7, e7, #AGU_INC
-        alu s13, s13, s11, #OP_ADD
+        alu s4, s3, s0, #OP_ADD
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, rnext
+        alu s2, s13, s6, #OP_ADD ; (delay slot) M/S: its end
+        nop()                   ; (delay slot)
+        ldi s2, #-1
+rnext:  alu s13, s13, s11, #OP_ADD
         jmp #ALWAYS, #0, rw
         alu s1, s1, s14, #OP_SUB ; (delay slot)
         nop()
