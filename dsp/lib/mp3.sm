@@ -720,6 +720,7 @@ done:
 .const MP_QZ   = MP_Q + 10      ; 40 zeros: no pretab
 .const MP_QGB  = MP_Q + 114     ; the entry's DQ_G + b
 .const MP_QCNT = MP_Q + 115     ; its lines left, across dq_mant
+.const MP_QREM = MP_Q + 113     ; lines left before mp3_spec's zeros
 .const MP_SMB  = MP_Q + 50      ; stereo: max_band[3] (-1: none)
 .const MP_SN   = MP_Q + 53      ; entries in the list
 .const MP_SGR  = MP_Q + 54      ; the granule at hand
@@ -1341,6 +1342,9 @@ pf:     mp3_put(MP_QPF, 2)
         lde e7, #MP_QLST
         ldy s1, e7
         mp3_put(MP_QE, 1)
+        lde e7, #MP_I
+        ldy s1, e7
+        mp3_put(MP_QREM, 1)     ; lines up to mp3_spec's zeros (all 0 from there, in place)
         ; each entry: t, then its lines
 ent:    lde e7, #MP_QE
         ldy s1, e7
@@ -1349,6 +1353,10 @@ ent:    lde e7, #MP_QE
         ldy s9, e7              ; width
         alu s12, s9, s0, #OP_ADD
         ptst p3, s0, #EQ12, #PTST ; the list's end
+        jmp #3, #3, done
+        lde e7, #MP_QREM        ; (delay slot)
+        ldy s12, e7             ; (delay slot)
+        ptst p3, s0, #LE12, #PTST ; the zeros reached
         jmp #3, #3, done
         nop()
         nop()
@@ -1422,8 +1430,14 @@ sf:     lde e7, #MP_QSF
         alu s1, s1, s14, #OP_ADD
         mp3_put(MP_QE, 1)
         ; the lines: s12 left, s10 = -(sh + 23), s11 = G; q read at A10, the word stored at A9.
-        ; up = em + sh + 23 needs no clamp: asrrs counts of 24 or more give 0 or saturate (774)
-        alu s12, s9, s0, #OP_ADD
+        ; up = em + sh + 23 needs no clamp: asrrs counts of 24 or more give 0 or saturate (774).
+        ; s12 = min(width, lines left before the zeros)
+        lde e7, #MP_QREM
+        ldy s12, e7
+        alu s13, s12, s9, #OP_SUB
+        mp3_put(MP_QREM, 13)
+        relu(s13)
+        alu s12, s12, s13, #OP_SUB
         ldi s7, #128
         ldi s9, #23
         ldi s13, #-MP_XDQ
