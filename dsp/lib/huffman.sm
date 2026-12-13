@@ -235,13 +235,12 @@ done:
         x02.vc s0, A0, A0, A0, A0, s2, s13, s15, s0, #4, #0, #3, s13, s8, #3, #0, #31, #0, R0
 }
 
-; Books 5, 6: two signed values, offset 4.
+; Books 5, 6: two signed values, offset 4 (s11 = 4, the loop's: huff_value1 leaves s11 alone).
 .macro spec_pair_s() {
         huff_value1()
         pair()
-        ldi s12, #4
-        alu s2, s2, s12, #OP_SUB
-        spec_putx(2, 3, s3, s12, 5) ; s3 - 4 beside the first store
+        alu s2, s2, s11, #OP_SUB
+        spec_putx(2, 3, s3, s11, 5) ; s3 - 4 beside the first store
         spec_last(3)
 }
 

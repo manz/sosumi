@@ -472,6 +472,7 @@ more:
 }
 
 .macro ak_tuples_ps(NEXT) {
+        ldi s11, #4             ; spec_pair_s's offset, kept across codewords
         huff_peek()
 more:
         spec_pair_s()
