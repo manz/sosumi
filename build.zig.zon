@@ -4,10 +4,10 @@
     .version = "0.0.0",
     .minimum_zig_version = "0.17.0",
     .dependencies = .{
-        // the sm1 assembler and emulator, x17 master: x18.min/max sign select (951), x02 multiply into s0 (953, 954), eagu/rag101 A side writes parked on A16/A17 (955-957), the stream read (facts 783, 784), no x19.ldn (793), asrc writes A1 (795), x16 operand checks (E0029), facts 800, 801, st.wr to x19.ld gap (804), rop pass-through sign extension (810), calls at the arm base (911, 928), per-mode Y maps (960), `.mode` (section kind 5), x02.aa `#k` wrap-once only with fn 6..11 (566-568, 963; x02.vc with fn 2 does not wrap, 962), the third slot and the multiply's old-value read (1165-1167)
+        // the sm1 assembler and emulator, x17 master: x18.min/max sign select (951), x02 multiply into s0 (953, 954), eagu/rag101 A side writes parked on A16/A17 (955-957), the stream read (facts 783, 784), no x19.ldn (793), asrc writes A1 (795), x16 operand checks (E0029), facts 800, 801, st.wr to x19.ld gap (804), rop pass-through sign extension (810), calls at the arm base (911, 928), per-mode Y maps (960), `.mode` (section kind 5), x02.aa `#k` wrap-once only with fn 6..11 (566-568, 963; x02.vc with fn 2 does not wrap, 962), the third slot and the multiply's old-value read (1165-1167), the store from s0 (1175, 1176)
         .x17 = .{
-            .url = "git+https://github.com/manz/x17#41678953af804f0f0ca92bed4f683456ea0b2755",
-            .hash = "x17-0.0.0-vrV6NFhQGgBRlPKm3plBR57t9_Kg2WDlwRj2lnj523U2",
+            .url = "git+https://github.com/manz/x17#e3758ba198cc0ff715a0b28401ed1e5631ca9df1",
+            .hash = "x17-0.0.0-vrV6NO5cGgDjHdyiHcdi8wlIqA6RqXWPCZzAU3_nnnCL",
         },
     },
     .paths = .{
