@@ -34,6 +34,7 @@
 .const ST_AMS  = ST_Y + 9       ; some band uses M/S
 .const ST_AIS  = ST_Y + 10      ; some band is intensity
 .const ST_TO   = ST_Y + 11      ; the exponent being found
+.const ST_END  = ST_Y + 12      ; the last window's last coded word, up to a multiple of 8
 .const ST_GLEN = ST_Y + 0x10    ; 8 words
 .const ST_OFF  = ST_Y + 0x20    ; 64 words
 .const ST_LB   = 0x1E40        ; aac.sm STL + R_BOOK, read in place
@@ -219,6 +220,15 @@ rgw2:   x18.eagu e10, e10, #AGU_INC
         x17.sty e7, #4, #0      ; start (any)
         x18.eagu e7, e7, #AGU_INC
         x17.sty e7, #4, #0      ; len 0
+        ; ST_END = 1024 - window + swb_offset[max_sfb], rounded up to 8: past it every word is 0
+        ; (no band is coded above max_sfb, ISO 14496-3 4.6.8.1), so moves stop there
+        ldy s5, e9              ; e9 past the last group's bands: swb_offset[max_sfb]
+        alu s5, s5, s11, #OP_SUB ; - window (s11)
+        ldi s6, #1024 + 4
+        alu s5, s5, s6, #OP_ADD
+        ldi s6, #-8
+        x18.and s3, s5, s6
+        yst(ST_END)
 }
 
 ; X[BUF ..] moved down by n = s6 >= 0 over 1024 words, rounded, 0 from 24 on: in place, the
@@ -239,7 +249,8 @@ rgw2:   x18.eagu e10, e10, #AGU_INC
         nop()
 mshift: aimm_e(2, BUF)
         aimm_e(4, BUF)
-        rimm R4, #BUF + 1026    ; A4 after the last pass
+        yld(s4, ST_END)
+        rset_k(R4, s4, BUF + 2) ; A4 after the last pass
         pk(s1, A4, s0, s0, s0, 0, s0, s0, 0, 0) ; word 0
         pk(s3, A4, s0, s0, s0, 2, s12, s1, 0, 7) ; word 1, move 0
 mloop:
