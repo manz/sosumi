@@ -87,7 +87,8 @@ step:   alu s13, s1, s5, #OP_ADD ; entry address - 1
         ptst p3, s0, #LT12, #PTST ; (delay slot) leaf: f past the cached bits
         jmp #IF_NOT, #3, take   ; f within the cached bits (else the zero padding chose it)
         alu s6, s12, s9, #ASR   ; (delay slot) the codeword, floor(c / 2^(avail - f))
-        x02.vc s0, A0, A0, A0, A0, s0, s0, s0, s0, #1, #1, #2, s12, s6, #0, #8, #7, #0, R0 ; (delay slot) << (avail - f): code 7 by its negation (w5[5], 627, 628)
+        x02.vc s0, A0, A0, A0, A0, s0, s12, s14, s10, #4, #1, #2, s12, s6, #0, #8, #7, #0, R0 ; (delay slot) << (avail - f): code 7 by its negation (w5[5], 627, 628); avail = avail - f, plo (sgn 4, handbook 657)
+        alu s10, s10, s2, #OP_ADD ; f past the cached bits: avail back
 fill:   refill_body()           ; (the leaf's and the pointer's)
         ldi s13, #8
         alu s10, s10, s13, #OP_ADD ; avail += 8
@@ -106,8 +107,13 @@ pgo:    ldy s3, e12             ; pointer: the code's start - 1
         jmp #ALWAYS, #0, step
         alu s9, s9, s12, #OP_SUB ; (delay slot) the cache keeps the low sh bits
         alu s5, s7, s9, #ASR    ; (delay slot) t = floor(c / 2^sh), or c << -sh zero-padded (fact 774)
-take:   alu s9, s9, s6, #OP_SUB ; consume f bits: the cache keeps the low avail - f
-        alu s10, s12, s0, #OP_ADD ; avail - f
+take:
+}
+
+; take1(): huff_value1's codeword consumed: the cache keeps the low avail - f bits (s6 = the
+; codeword << (avail - f); avail is set already).
+.macro take1() {
+        alu s9, s9, s6, #OP_SUB
 }
 
 ; huff_peek(): the root step's peek for huff_value1 (s4 = HUFF_ROOT, the loops'), and spec_last(N),
@@ -184,6 +190,28 @@ have:   x02.vc s0, A0, A0, A0, A0, s0, x, T, T, #4, #2, #1, s9, s6, #5, #0, #0, 
 done:
 }
 
+; spec_sign_t(x, XN, T): spec_sign with s11 = -2 already and huff_value1's take (take1) in its
+; first delay slot, before the sign bit's read.
+.macro spec_sign_t(x, XN, T) {
+        alu s12, x, s0, #OP_ADD
+        ptst p3, s0, #EQ12, #PTST ; zero: no sign bit
+        jmp #3, #3, done
+        alu s9, s9, s6, #OP_SUB ; (delay slot) take1
+        alu s12, s10, s14, #OP_SUB ; (delay slot) sh = avail - 1
+need:   ptst p3, s0, #LT12, #PTST ; p3 = no bit cached
+        jmp #IF_NOT, #3, have
+        alu s13, s12, s9, #ASR  ; (delay slot) b = floor(c / 2^sh) (fact 774)
+        x02.vc s0, A0, A0, A0, A0, s0, s13, s11, T, #4, #1, #2, s12, s13, #0, #8, #7, #0, R0 ; (delay slot) s6 = b << sh (as getbits_s); T = -2b
+        refill_body()
+        ldi s13, #8
+        jmp #ALWAYS, #0, need
+        alu s10, s10, s13, #OP_ADD ; (delay slot) avail += 8
+        alu s12, s10, s14, #OP_SUB ; (delay slot) sh again
+have:   x02.vc s0, A0, A0, A0, A0, s0, x, T, T, #4, #2, #1, s9, s6, #5, #0, #0, #0, R0 ; s9 - (b << sh); T = -2b x
+        x02.vc s0, A0, A0, A0, A0, s0, s12, s14, s10, #4, #(XN >> 2), #(XN & 3), x, T, #0, #0, #0, #0, R0 ; x - 2b x; avail = sh
+done:
+}
+
 ; spec_esc(x, fail): |x| = 16 reads escape_prefix (N ones, a zero; N > 8 jumps to fail) and an
 ; (N + 4)-bit word; x = sign(x) (2^(N+4) + word). |x| <= 16, so |x| = 16 iff (x + 16) & 31 = 0:
 ; s1 holds 16 and s8 31 (the caller's; s15 is huff_value1's M). Uses s4, s5, s7, s8 and readn's
@@ -218,6 +246,7 @@ word:   ldi s4, #4
         alu s5, s5, s14, #ASRRS ; 2^(N+4)
         alu s5, s5, s8, #OP_ADD ; + word
         ldi s8, #31             ; the callers' mask back
+        ldi s11, #-2            ; and spec_sign_t's -2 (readn took s11)
         alu s4, x, s0, #OP_ADD
         ptst p3, s0, #LT4, #PTST
         alu x, s5, s0, #OP_ADD
@@ -238,6 +267,7 @@ done:
 ; Books 5, 6: two signed values, offset 4 (s11 = 4, the loop's: huff_value1 leaves s11 alone).
 .macro spec_pair_s() {
         huff_value1()
+        take1()
         pair()
         alu s2, s2, s11, #OP_SUB
         spec_putx(2, 3, s3, s11, 5) ; s3 - 4 beside the first store
@@ -248,7 +278,7 @@ done:
 .macro spec_pair_u() {
         huff_value1()
         pair()
-        spec_sign(s2, 2, s1)
+        spec_sign_t(s2, 2, s1)
         spec_sign(s3, 3, s1)
         spec_putn(2)
         spec_last(3)
@@ -258,7 +288,7 @@ done:
 .macro spec_pair_esc(fail) {
         huff_value1()
         pair()
-        spec_sign(s2, 2, s1)
+        spec_sign_t(s2, 2, s1)
         spec_sign(s3, 3, s1)
         ldi s1, #16             ; spec_esc's 16 (s1 is reloaded with the book before the next codeword)
         spec_esc(s2, fail)
@@ -281,6 +311,7 @@ done:
 ; Books 1, 2: four signed values, offset 1. s11 = 3 (the loop's: these books read no sign bits).
 .macro spec_quad_s() {
         huff_value1()
+        take1()
         quad(s11)
         alu s2, s2, s14, #OP_SUB
         spec_putx(2, 3, s3, s14, 5) ; each next value's offset beside a store
@@ -294,7 +325,7 @@ done:
         huff_value1()
         ldi s12, #3
         quad(s12)
-        spec_sign(s2, 2, s1)
+        spec_sign_t(s2, 2, s1)
         spec_sign(s3, 3, s1)
         spec_sign(s5, 5, s1)
         spec_sign(s7, 7, s1)

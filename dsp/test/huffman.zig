@@ -20,10 +20,10 @@ fn macro(book: u4) []const u8 {
         "        alu s4, s11, s0, #OP_ADD\n        huff_peek()\n        ldi s11, #3\n        "; // s4 = the root width, the root peek done, s11 = spec_quad_s's mask
     return switch (book) {
         1, 2 => pre ++ "spec_quad_s()",
-        3, 4 => pre ++ "spec_quad_u()",
+        3, 4 => pre ++ "ldi s11, #-2\n        spec_quad_u()",
         5, 6 => pre ++ "ldi s11, #4\n        spec_pair_s()",
-        7, 8, 9, 10 => pre ++ "spec_pair_u()",
-        11 => pre ++ "spec_pair_esc(fail)",
+        7, 8, 9, 10 => pre ++ "ldi s11, #-2\n        spec_pair_u()",
+        11 => pre ++ "ldi s11, #-2\n        spec_pair_esc(fail)",
         else => unreachable,
     };
 }

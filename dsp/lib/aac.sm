@@ -459,6 +459,7 @@ more:
 }
 
 .macro ak_tuples_qu(NEXT) {
+        ldi s11, #-2            ; spec_sign_t's -2, kept across codewords
         huff_peek()
 more:
         spec_quad_u()
@@ -486,6 +487,7 @@ more:
 }
 
 .macro ak_tuples_pu(NEXT) {
+        ldi s11, #-2            ; spec_sign_t's -2, kept across codewords
         huff_peek()
 more:
         spec_pair_u()
@@ -499,6 +501,7 @@ more:
 }
 
 .macro ak_tuples_esc(NEXT, FAIL) {
+        ldi s11, #-2            ; spec_sign_t's -2 (spec_esc restores it)
 more:
         huff_peek()
         spec_pair_esc(FAIL)
