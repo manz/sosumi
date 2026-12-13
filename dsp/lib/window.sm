@@ -309,7 +309,19 @@ done:
         win_pk(s3, A5, s5, s5, s2, 4, s3, s4, 0, 4, 5, 1) ; b; p' = rnd(xn rc); v = rshr(p + o, 5)
         win_pk(s0, A0, s6, s3, s10, 3, s13, s4, 0, 7, 0, 0) ; xb; w = sat(v << 8)
         win_pk(s7, A10, s4, s6, s2, 3, s15, s3, 0, 6, 0, 1) ; o'; q = rnd(xb rc); y = w >> 8
+        ; two pairs a pass: the first without the pcond and jmp, the second as before
 loop:   win_pk(s2, A4, s5, s6, s1, 1, s5, s7, 0, 4, 5, 0) ; a; q' = rnd(xb rs); v' = rshr(p' + o', 5)
+        win_pst(5, A11, s5, s2, s11, 1) ; OVL[k'] = q'; -a
+        win_pk(s1, A6, s5, s5, s10, 6, s13, s1, 0, 7, 0, 0) ; s; xa; w' = sat(v' << 8)
+        win_pst(4, A9, s1, s1, s12, 0) ; OVL[k] = q; rs
+        x17.stys e7, #3, #0, e7, R6 ; PCM[k] = y
+        win_pk(s4, A7, s3, s5, s1, 5, s15, s6, 0, 6, 0, 1) ; c; p; y' = w' >> 8
+        x17.stys e8, #5, #0, e8, R5 ; PCM[k'] = y'
+        win_pk(s4, A8, s5, s2, s10, 2, s0, s4, 0, 4, 2, 0) ; o; xn; rc
+        win_pk(s3, A5, s5, s5, s2, 4, s3, s4, 0, 4, 5, 1) ; b; p'; v
+        win_pk(s0, A0, s6, s3, s10, 3, s13, s4, 0, 7, 0, 0) ; xb; w
+        win_pk(s7, A10, s4, s6, s2, 3, s15, s3, 0, 6, 0, 1) ; o'; q; y
+        win_pk(s2, A4, s5, s6, s1, 1, s5, s7, 0, 4, 5, 0) ; a; q' = rnd(xb rs); v' = rshr(p' + o', 5)
         win_pst(5, A11, s5, s2, s11, 1) ; OVL[k'] = q'; -a
         win_pk(s1, A6, s5, s5, s10, 6, s13, s1, 0, 7, 0, 0) ; s; xa; w' = sat(v' << 8)
         win_pst(4, A9, s1, s1, s12, 0) ; OVL[k] = q; rs
