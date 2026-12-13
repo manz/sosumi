@@ -180,6 +180,9 @@ done:
 ; PCM = clamp(rshr(OVL + B[0 .. 1023], 5)); OVL = B[1024 .. 2047]. The clamp to 16 bits is the
 ; head ALU's asrrs by -8, saturating at 24 bits, then asr by 8 (fact 774): x18.min / x18.max
 ; return b when b is 0x7FFF or -0x8000 on silicon (fact 950).
+; The long shapes' T (aac.sm WORK), for wo_sub (winsubs.sm): win_out(WIN_T) once, called.
+.const WIN_T = 0x0000
+
 .macro win_out(B) {
         aimm_e(2, B)
         win_a8ovl()
@@ -229,7 +232,7 @@ wo:     pk(s6, A8, s0, s0, s0, 0, s0, s0, 0, 0)
         nop()
 kbd:    win_call(T, wm_lr)
         win_call(T + 1024, wm_lf)
-        win_out(T)
+        call(wo_sub)            ; win_out(WIN_T): T is WIN_T at every caller
 done:
 }
 
@@ -290,7 +293,7 @@ lsl:    win_lsf()
         win_quarter(448, T + 1024, T + 1024)
         win_call(T + 1472, wm_sf)
         win_zero(448, T + 1600)
-        win_out(T)
+        call(wo_sub)            ; win_out(WIN_T): T is WIN_T at every caller
 }
 
 ; long_stop: the previous short shape rising, the current long one falling.
@@ -299,7 +302,7 @@ lsl:    win_lsf()
         win_call(T + 448, wm_sr)
         win_quarter(448, T + 576, T + 576)
         win_call(T + 1024, wm_lf)
-        win_out(T)
+        call(wo_sub)            ; win_out(WIN_T): T is WIN_T at every caller
 }
 
 ; eight_short, one window at a time (docs/aac-mode0.md "IMDCT in place"): win_sinit, then

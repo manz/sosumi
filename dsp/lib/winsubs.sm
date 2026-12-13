@@ -6,3 +6,7 @@ wm_sr:  win_sub(128, WIN_R, 0, 0)
 wm_sf:  win_sub(128, WIN_F, 0, 1)
 wm_ss:  win_sub(128, WIN_S, 0, 0)
 gb_sub: getbits_sub()
+wo_sub: win_out(WIN_T)          ; window.sm's long shapes' output (ctl 5 returns)
+        x00.ctl #0, #5          ; ret
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
