@@ -604,11 +604,9 @@ win:    yld(s4, AK_WW)
         alu s3, s4, s14, #OP_SUB ; (delay slot)
         nop()                   ; (delay slot)
         yst(AK_WW)
-        x02.aa A6, A4, R0, #2, A0, A0 ; A6 = A4 = the window's run
-        x18.rag101 s0, R3, A6, R10, #2 ; R3 = its end
         jmp #3, #6, scan        ; the second walk: decoded already
-        nop()
-        nop()
+        x02.aa A6, A4, R0, #2, A0, A0 ; (delay slot) A6 = A4 = the window's run
+        x18.rag101 s0, R3, A6, R10, #2 ; (delay slot) R3 = its end
         yld(s2, AK_WBK)
         ldi s4, #3
         alu s4, s2, s4, #OP_SUB

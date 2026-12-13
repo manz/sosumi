@@ -62,17 +62,15 @@
         ptst p3, s0, #LT12, #PTST ; mag > 128
         jmp #3, #3, big
         ldi s4, #D           ; (delay slot)
-        nop()
-        alu s4, s4, s1, #OP_ADD
+        alu s4, s4, s1, #OP_ADD ; (delay slot; big sets s4 again)
         alu s4, s4, s1, #OP_ADD ; DQ_D + 2 mag
         amov_e(4, s4)
         x19.xrd s4, #8          ; m
         x02.ainc #8, #8
         x19.xrd s3, #8          ; em
-        alu s2, s4, s0, #OP_ADD
         jmp #ALWAYS, #0, done
+        alu s2, s4, s0, #OP_ADD ; (delay slot)
         ldi s5, #0              ; (delay slot) rem = 0
-        nop()
 big:    ldi s6, #1              ; s
         ldi s7, #256            ; 2^(7 + s)
 more:   alu s12, s1, s7, #OP_SUB
