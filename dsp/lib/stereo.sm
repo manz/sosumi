@@ -75,12 +75,10 @@
         yld(s9, ST_NB)
         yld(s8, ST_MSP)
 kl:     alu s4, s9, s0, #OP_ADD
-        ptst p3, s0, #EQ4, #PTST
+kl2:    ptst p3, s0, #EQ4, #PTST
         jmp #3, #3, kdone
-        nop()
-        nop()
-        ldy s5, e7              ; left book
-        ldy s6, e8              ; right book
+        ldy s5, e7              ; (delay slot) left book
+        ldy s6, e8              ; (delay slot) right book
         ldy s7, e9              ; ms_used
         st_spectral(s5, nl)
         ldi s10, #1
@@ -139,9 +137,9 @@ kst:    x17.sty e10, #3, #0
         x18.eagu e8, e8, #AGU_INC
         x18.eagu e9, e9, #AGU_INC
         x18.eagu e10, e10, #AGU_INC
-        jmp #ALWAYS, #0, kl
+        jmp #ALWAYS, #0, kl2
         alu s9, s9, s14, #OP_SUB ; (delay slot)
-        nop()
+        alu s4, s9, s0, #OP_ADD ; (delay slot) kl's first
 kdone:  alu s3, s10, s0, #OP_ADD
         yst(ST_LL)
         alu s3, s11, s0, #OP_ADD
@@ -173,7 +171,7 @@ rg:     ldy s8, e10             ; group length
         x17.mve e11, s13
         yld(s7, ST_MAX)
 rb:     alu s4, s7, s0, #OP_ADD
-        ptst p3, s0, #EQ4, #PTST
+rb2:    ptst p3, s0, #EQ4, #PTST
         jmp #3, #3, rgend
         nop()
         nop()
@@ -188,24 +186,20 @@ rb:     alu s4, s7, s0, #OP_ADD
         alu s13, s10, s5, #OP_ADD ; start
         alu s1, s8, s0, #OP_ADD ; windows left
 rw:     alu s4, s1, s0, #OP_ADD
-        ptst p3, s0, #EQ4, #PTST
+rw2:    ptst p3, s0, #EQ4, #PTST
         jmp #3, #3, rwend
         alu s4, s3, s0, #OP_ADD ; (delay slot)
-        nop()                   ; (delay slot)
-        ptst p3, s0, #EQ4, #PTST ; M/S
+        ptst p3, s0, #EQ4, #PTST ; (delay slot) M/S
         jmp #IF_NOT, #3, ropen
         alu s4, s2, s13, #OP_SUB ; (delay slot) the open run's end - start
-        nop()                   ; (delay slot)
-        ptst p3, s0, #EQ4, #PTST ; contiguous with an open M/S run
+        ptst p3, s0, #EQ4, #PTST ; (delay slot) contiguous with an open M/S run
         jmp #IF_NOT, #3, ropen
-        nop()
-        nop()
-        ldy s4, e8              ; join it: len += this window's
-        alu s4, s4, s6, #OP_ADD
+        ldy s4, e8              ; (delay slot) join it: len += this window's
+        alu s4, s4, s6, #OP_ADD ; (delay slot)
         x17.sty e8, #4, #0
-        jmp #ALWAYS, #0, rnext
+        jmp #ALWAYS, #0, rnext2
         alu s2, s2, s6, #OP_ADD ; (delay slot)
-        nop()                   ; (delay slot)
+        alu s13, s13, s11, #OP_ADD ; (delay slot) rnext's first
 ropen:  x17.sty e7, #5, #1      ; s13
         x18.eagu e8, e7, #AGU_INC
         x17.sty e8, #6, #0
@@ -219,15 +213,15 @@ ropen:  x17.sty e7, #5, #1      ; s13
         nop()                   ; (delay slot)
         ldi s2, #-1
 rnext:  alu s13, s13, s11, #OP_ADD
-        jmp #ALWAYS, #0, rw
+rnext2: jmp #ALWAYS, #0, rw2
         alu s1, s1, s14, #OP_SUB ; (delay slot)
-        nop()
+        alu s4, s1, s0, #OP_ADD ; (delay slot) rw's first
 rwend:  alu s12, s12, s14, #OP_ADD
         x18.eagu e9, e9, #AGU_INC
         x18.eagu e11, e11, #AGU_INC
-        jmp #ALWAYS, #0, rb
+        jmp #ALWAYS, #0, rb2
         alu s7, s7, s14, #OP_SUB ; (delay slot)
-        nop()
+        alu s4, s7, s0, #OP_ADD ; (delay slot) rb's first
 rgend:  alu s4, s8, s0, #OP_ADD
 rgw:    ptst p3, s0, #EQ4, #PTST
         jmp #3, #3, rgw2
