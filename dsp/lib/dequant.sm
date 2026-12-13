@@ -349,8 +349,8 @@ gw2:    yst(DQ_WB)
         alu s12, s12, s3, #OP_ADD ; 2^23 - 1 (s11, s12 kept: the checked loop's dq_fset restores them)
         ldi s11, #23
 rec:    ldy s8, e5              ; M
-rec2:   x18.eagu e5, e5, #AGU_INC
-        ptst p3, s0, #EQ8, #PTST
+        x18.eagu e5, e5, #AGU_INC
+rec3:   ptst p3, s0, #EQ8, #PTST
         jmp #3, #3, end
         ldy s6, e5              ; (delay slot) b
         x18.eagu e5, e5, #AGU_INC ; (delay slot)
@@ -452,9 +452,9 @@ cod:    pcond p3, R11, A6, #30  ; more windows: A6 != the last window's run + wi
         jmp #3, #3, win
         nop()
         nop()
-        jmp #ALWAYS, #0, rec2
-        ldy s8, e5              ; (delay slot) rec's first bundle
-        nop()                   ; (delay slot)
+        jmp #ALWAYS, #0, rec3
+        ldy s8, e5              ; (delay slot) rec's first two bundles
+        x18.eagu e5, e5, #AGU_INC ; (delay slot)
 chk:    ldi s3, #DQ_G
         alu s3, s3, s6, #OP_ADD
         yst(DQ_GB)

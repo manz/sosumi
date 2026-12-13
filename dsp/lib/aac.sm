@@ -678,17 +678,16 @@ wdone:  yld(s1, DQ_MQ)
         alu s4, s1, s0, #OP_ADD
         ptst p3, s0, #EQ4, #PTST
         jmp #3, #3, bnext
-        nop()
-        nop()
+        ldy s11, e9             ; (delay slot) swb_offset[sfb] (s11 and e12 outlive dq_sub)
+        lde e12, #AK_WFW        ; (delay slot)
         ; every load before the record's stores: on silicon a Y load within three bundles of a
         ; store costs far more than x17 counts
         dq_call()               ; em (s3)
         dq_sh()                 ; from Y:[e8]: b (s6), floor(t / 4) + 2 (s7)
-        ldy s5, e9              ; swb_offset[sfb]
         ldy s13, e11
-        alu s13, s13, s5, #OP_SUB ; width
-        yld(s4, AK_WFW)
-        alu s5, s5, s4, #OP_ADD ; the first window's run
+        alu s13, s13, s11, #OP_SUB ; width
+        ldy s4, e12
+        alu s5, s11, s4, #OP_ADD ; the first window's run
         yld(s4, AK_WGL)
         alu s2, s5, s4, #OP_ADD ; the last window's run + window length
         alu s3, s3, s7, #OP_ADD ; e
