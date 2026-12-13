@@ -63,6 +63,7 @@
 .const AK_WO    = AK + 24       ; swb_offset[sfb]
 .const AK_WNT   = AK + 25       ; the band's width
 .const AK_WW    = AK + 26
+.const AK_WGL   = AK + 27       ; walk: the group's length * window length
 .const AK_IMI   = AK + 28       ; short IMDCT: the next window's words
 .const AK_IMO   = AK + 29       ; the long IMDCT's words: DQ_OUT, or PN_L for a pair's left
 .const AK_IMW   = AK + 30       ; windows left
@@ -554,7 +555,16 @@ wlen:   yld(s4, CUR + R_GRP)
         nop()
 grp:    yld(s13, AK_WOFF)
         yld(s3, CUR + R_MAX)
+        ldy s4, e10             ; the group's length
+        yld(s5, DQ_WIN)
+        ldi s12, #-7
+        alu s4, s12, s4, #ASRRS
+        ldi s12, #128
+        alu s5, s5, s12, #OP_SUB
+        alu s4, s4, s5, #OP_ADD ; len * 128 + window - 128: len * window (long: len 1)
         yst(AK_WSFB)            ; bands left
+        yat(AK_WGL)
+        x17.sty e6, #4, #0
         alu s13, s13, s14, #OP_SUB
         x17.mve e9, s13         ; swb_offset[0] (x17.mve adds one)
         x18.eagu e11, e9, #AGU_INC
@@ -580,11 +590,11 @@ bbody2: ptst p3, s0, #LT4, #PTST ; ZERO_HCB
         ldy s12, e10            ; windows
         yld(s4, AK_WFW)
         alu s3, s3, s14, #OP_SUB ; the code's address - 1, as huffman.sm's spectral macros take it
-        yst(AK_WTAB)
-        alu s3, s2, s0, #OP_ADD
-        yst(AK_WBK)
-        alu s3, s12, s0, #OP_ADD
-        yst(AK_WW)              ; windows left
+        yat(AK_WTAB)
+        x17.styi e6, #3, #0, e6
+        x17.sty e6, #2, #0      ; AK_WBK (AK_WTAB + 1)
+        yat(AK_WW)
+        x17.sty e6, #4, #1      ; windows left (s12)
         ldi s3, #0
         yst(DQ_MQ)
         alu s6, s6, s5, #OP_SUB ; the band's width
@@ -680,13 +690,8 @@ wdone:  yld(s1, DQ_MQ)
         alu s13, s13, s5, #OP_SUB ; width
         yld(s4, AK_WFW)
         alu s5, s5, s4, #OP_ADD ; the first window's run
-        yld(s4, DQ_WIN)
-        alu s2, s5, s4, #OP_ADD
-        ldy s4, e10
-        alu s4, s4, s14, #OP_SUB
-        ldi s12, #-7
-        alu s4, s12, s4, #ASRRS ; (group_len - 1) * 128: only short windows group
-        alu s2, s2, s4, #OP_ADD ; the last window's run + window length
+        yld(s4, AK_WGL)
+        alu s2, s5, s4, #OP_ADD ; the last window's run + window length
         alu s3, s3, s7, #OP_ADD ; e
         yld(s12, DQ_E)
         alu s4, s12, s3, #OP_SUB
