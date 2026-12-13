@@ -414,10 +414,12 @@ msrun2: x18.eagu e7, e7, #AGU_INC
         ptst p3, s0, #EQ4, #PTST ; p3 = M/S, kept through the setup (no p3 writes in it)
         ldi s4, #ST_L
         alu s4, s4, s9, #OP_ADD
-        amov_e(2, s4)
+        x17.styr R6, s4, #0, e6, #0
         ldi s4, #ST_R
         alu s4, s4, s9, #OP_ADD
-        amov_e(3, s4)
+        x17.styr R7, s4, #0, e6, #0
+        x12.aset #2, R6         ; A4 (x17.styr a bundle before)
+        x12.aset #3, R7         ; A6
         alu s4, s9, s10, #OP_ADD
         rset_k(R4, s4, ST_L)    ; R4 = the run's end in ST_L
         x02.aa A4, A4, R0, #2, A5, A0 ; the store pointers on the load pointers

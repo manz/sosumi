@@ -64,13 +64,15 @@
         ldi s4, #D           ; (delay slot)
         alu s4, s4, s1, #OP_ADD ; (delay slot; big sets s4 again)
         alu s4, s4, s1, #OP_ADD ; DQ_D + 2 mag
-        amov_e(4, s4)
+        x17.styr R7, s4, #0, e6, #0
+        ldi s5, #0              ; rem = 0 (R7 a bundle before its use)
+        x12.aset #4, R7         ; A8
         x19.xrd s4, #8          ; m
         x02.ainc #8, #8
         x19.xrd s3, #8          ; em
         jmp #ALWAYS, #0, done
         alu s2, s4, s0, #OP_ADD ; (delay slot)
-        ldi s5, #0              ; (delay slot) rem = 0
+        nop()                   ; (delay slot)
 big:    ldi s6, #1              ; s
         ldi s7, #256            ; 2^(7 + s)
 more:   alu s12, s1, s7, #OP_SUB
@@ -88,8 +90,9 @@ found:  alu s8, s14, s6, #OP_SUB
         alu s8, s6, s8, #ASRRS  ; j = floor(mag / 2^s)
         ldi s4, #IT - 64
         alu s4, s4, s8, #OP_ADD
-        amov_e(4, s4)            ; (clobbers s7)
-        alu s12, s0, s6, #OP_SUB
+        x17.styr R7, s4, #0, e6, #0
+        alu s12, s0, s6, #OP_SUB ; (R7 a bundle before its use)
+        x12.aset #4, R7         ; A8
         alu s12, s12, s8, #ASRRS
         alu s7, s1, s12, #OP_SUB ; f = mag - j 2^s
         x19.xrd s3, #8          ; lo
@@ -355,11 +358,11 @@ rec2:   x18.eagu e5, e5, #AGU_INC
         x18.eagu e5, e5, #AGU_INC ; (delay slot)
         ldy s7, e5              ; floor(t / 4) + 2
         x18.eagu e5, e5, #AGU_INC
+        yld(s10, DQ_E)          ; loads first: no Y load just after a store (x17.styr)
         x17.styr R6, s6, #0, e6, #0
-        yld(s10, DQ_E)
+        ldi s4, #DQ_LMAX        ; (R6 a bundle before its use)
         x02.vc s0, A0, A9, A0, A5, s0, s0, s0, s0, #1, #(10 >> 2), #(10 & 3), s10, s7, #5, #0, #0, #2, R6 ; A9 = DQ_G + b; base = E - 2 - floor(t / 4)
         x19.xrd s13, #9         ; G
-        ldi s4, #DQ_LMAX
         alu s4, s4, s8, #OP_SUB ; negative past DQ_LMAX: the checked loop
         ptst p3, s0, #LT4, #PTST
         jmp #3, #3, chk
@@ -400,8 +403,9 @@ runs:   ldy s4, e5
         x18.eagu e5, e5, #AGU_INC
         ldy s5, e5
         x18.eagu e5, e5, #AGU_INC
-        amov(A6, s4)            ; loads first: no Y load just after a store (x17.styr)
+        x17.styr R7, s4, #0, e6, #0 ; loads first: no Y load just after a store (x17.styr)
         alu s5, s5, s8, #OP_ADD
+        x12.aset #3, R7         ; A6 = the first window's run
         alu s9, s8, s14, #OP_SUB ; 3 table, -1 checked: tested again at each window (p7 held
                                 ; across the runs never took the table on silicon, dirty-side
                                 ; verdict, 2026-12-13)
