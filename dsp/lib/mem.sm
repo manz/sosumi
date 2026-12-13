@@ -121,6 +121,11 @@
 ;   513, 730), beside the third slot's adder as pk's CODE 0. SN and XD are register numbers.
 ;pkf / pksf: pk / pks with the A step's agu_xr fn and R (x02 A slot, facts 157, 403, 738):
 ;   fn 0 x + 1, 1 x - 1, 2 x + R, 3 x - R.
+; pkfl: pkf with the low product's destination PL (2 MA MB mod 2^24 under sgn #1).
+.macro pkfl(LD, LA, MD, MA, MB, PL, XD, XA, XB, OP, CODE, FN, R) {
+        x02.vc LD, LA, LA, A0, LA, MD, MA, MB, PL, #1, #(XD >> 2), #(XD & 3), XA, XB, #OP, #0, #CODE, #FN, R
+}
+
 .macro pkf(LD, LA, MD, MA, MB, XD, XA, XB, OP, CODE, FN, R) {
         x02.vc LD, LA, LA, A0, LA, MD, MA, MB, s0, #1, #(XD >> 2), #(XD & 3), XA, XB, #OP, #0, #CODE, #FN, R
 }
@@ -138,6 +143,11 @@
 
 .macro pksf(SN, SA, XD, XA, XB, OP, FN, R) {
         x02.vs s0, SA, SA, A0, SA, s0, s0, s0, s0, #1, #(XD >> 2), #(XD & 3), XA, XB, #OP, #0, #(SN & 7), #(SN >> 3), #FN, R
+}
+
+; pksm: pks with the multiply slot, MD = rnd(MA MB) beside the store (x02.vs, fact 1166).
+.macro pksm(SN, SA, MD, MA, MB, XD, XA, XB, OP) {
+        x02.vs s0, SA, SA, A0, SA, MD, MA, MB, s0, #1, #(XD >> 2), #(XD & 3), XA, XB, #OP, #0, #(SN & 7), #(SN >> 3), #0, R0
 }
 
 .macro pks(SN, SA, XD, XA, XB, OP) {
