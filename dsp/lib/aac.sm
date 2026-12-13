@@ -64,7 +64,7 @@
 .const AK_WNT   = AK + 25       ; the band's width
 .const AK_WW    = AK + 26
 .const AK_IMI   = AK + 28       ; short IMDCT: the next window's words
-.const AK_IMO   = AK + 29       ; (free)
+.const AK_IMO   = AK + 29       ; the long IMDCT's words: DQ_OUT, or PN_L for a pair's left
 .const AK_IMW   = AK + 30       ; windows left
 .const AK_PNR   = AK + 31       ; the shared PNS core's way back (ak_pnc)
 .const AK_TNB   = AK + 32       ; tns_data's n_filt, length and order widths, 3 words
@@ -1130,22 +1130,21 @@ done:
         yld(s3, WIN_F)
         x18.or s3, s4, s3       ; ... with both shapes sine: 0, the fold fused (win_long)
         yst(IM_NOFU)
-        imdct(1024, 512, 10, 9, DQ_OUT, WORK, WORK, SINE + 1023, SINE, 2, SINE4, REVL, ESLOT)
+        imdct(1024, 512, 10, 9, DQ_OUT, WORK, WORK, SINE + 1023, SINE, 2, SINE4, REVL, ESLOT, AK_IMO)
         ak_slot()
         ak_window()
+        ldi s3, #DQ_OUT
         jmp #ALWAYS, #0, shape
-        nop()
-        nop()
+        yat(AK_IMO)             ; (delay slot)
+        x17.sty e6, #3, #0      ; (delay slot) AK_IMO = DQ_OUT again
         ; eight short windows through one short IMDCT on fixed slots: window w's 128 words in,
         ; its 256 samples out at WORK, windowed into WORK + 448 + 128 w (one exponent, ESLOT)
 ishort: win_sinit(WORK)
-        ldi s3, #DQ_OUT
-        yst(AK_IMI)
         ldi s3, #8
         yst(AK_IMW)
-sloop:  yld(s5, AK_IMI)
-        ak_xcopyd(IMS_IN, 128)
-        imdct_even(128, 64, 7, 6, IMS_IN, WORK, WORK, SINE4 + 510, SINE4 + 2, 8, SINE4, REVS, ESLOT)
+        yld(s3, AK_IMO)
+        yst(AK_IMI)
+sloop:  imdct_even(128, 64, 7, 6, IMS_IN, WORK, WORK, SINE4 + 510, SINE4 + 2, 8, SINE4, REVS, ESLOT, AK_IMI)
         win_sone(WORK)
         yld(s3, AK_IMI)
         ldi s4, #128
@@ -1161,6 +1160,8 @@ sloop:  yld(s5, AK_IMI)
         nop()
         ak_slot()
         win_send(WORK)
+        ldi s3, #DQ_OUT
+        yst(AK_IMO)             ; DQ_OUT again
 shape:  yld(s3, AK_FSL)
         ldi s13, #AK_SHP - 1
         alu s13, s13, s3, #OP_ADD
@@ -1188,6 +1189,8 @@ stereo: ldi s7, #RING_SLOT      ; length: 1024 frames x 2 channels
         ldi s3, #0
         yst(AK_ST)
         yst(AK_SLOT)
+        ldi s3, #DQ_OUT
+        yst(AK_IMO)
 
 ak_elem:
         getbitc(s3, 3)          ; id_syn_ele
@@ -1438,8 +1441,16 @@ ak_fin: ak_finish()
         jmp #IF_NOT, #3, ak_done
         nop()
         nop()
-        ak_xcopyf(DQ_OUT, PN_L, 1024) ; the left's tail
-        ak_hcopy(FIN, STL)
+        yld(s4, STL + R_TNS)    ; the left's tail: the IMDCT reads it at PN_L, unless TNS
+        ldi s3, #PN_L           ; (which works at DQ_OUT) runs on it
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, ak_lnt
+        yat(AK_IMO)             ; (delay slot)
+        x17.sty e6, #3, #0      ; (delay slot)
+        ak_xcopyf(DQ_OUT, PN_L, 1024)
+        ldi s3, #DQ_OUT
+        yst(AK_IMO)
+ak_lnt: ak_hcopy(FIN, STL)
         yld(s3, AK_SLOT)
         yst(AK_FSL)
         ldi s3, #2

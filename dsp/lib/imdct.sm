@@ -13,10 +13,10 @@
 ; scaled + E' - log2 n2 + 7 is one 0x19 op-23 shift (reference.md `x19`), which saturates as the model's comparisons
 ; do.
 ;
-; imdct(N2, N4, LOGN2, STAGES, IN, Z, OUT, PC, PS, PSTEP, F, REV, ESLOT), N4 = n2 / 2 (the FFT's
+; imdct(N2, N4, LOGN2, STAGES, IN, Z, OUT, PC, PS, PSTEP, F, REV, ESLOT, SRC), N4 = n2 / 2 (the FFT's
 ; points, not a quarter), LOGN2 = log2 n2, STAGES = log2 N4: long (1024, 512, 10, 9), short
 ; (128, 64, 7, 6).
-;   X IN   n2 words in, rewritten (normalised words, the FFT's twiddles, then the DCT-IV u)
+;   X IN   n2 words, copied in from Y:[SRC] (IN itself: in place), rewritten (normalised words, the FFT's twiddles, then the DCT-IV u)
 ;   X Z    n2 words: n4 = n2/2 complex points, re then im
 ;   X OUT  2 n2 samples out
 ;   X PC, PS the pre-twiddle's cos and sin of pi (n + 1/4) / n2 for n = 0 in the sine table,
@@ -43,42 +43,45 @@
 .const IM_FSH  = IM_Y + 6       ; the long fold left to the window (im_fuse): its right shift, or 0
 .const IM_NOFU = IM_Y + 7       ; the caller's: 0 when the window can take the long fold fused
 
-; s10 = the OR of |X[BASE ..]| over COUNT words, a multiple of 8: pk loads with the third slot's
-; |b| (x02.vc code 0 op 7, fact 730) and x18.or (952). It has max |x|'s top bit, all im_norm's
-; tests read (zero, >= 2^22, doublings to 2^21). Reads X:[BASE + COUNT]. Uses s1, s3, s4, s5, s7, A8,
-; R4, p3.
-.macro im_scan(BASE, COUNT) {
-        aimm_e(4, BASE)
-        rimm R4, #BASE + COUNT
+; X[BASE ..] = X[s ..] over COUNT words, a multiple of 8, s = Y:[SRC] (BASE itself: in place), and
+; s10 = the OR of their |x|: each word's store takes its |x| in the third slot (x02.vs code 0
+; op 7, fact 238), the next word's load ORs it in (x02.vc code 31 m 2, fact 628). s10 has max
+; |x|'s top bit, all im_norm's tests read (zero, >= 2^22, doublings to 2^21). Reads X:[s + COUNT].
+; Uses s1, s3, s13, e6, R4, R7, A8, A9, p3.
+.macro im_scan(SRC, BASE, COUNT) {
+        yld(s3, SRC)
+        amov_e(4, s3)           ; A8 = s
+        rset_k(R4, s3, COUNT)
+        aimm_o(4, BASE)         ; A9 = BASE
         ldi s10, #0
-        ldi s7, #0
-        pk(s1, A8, s0, s0, s0, 3, s0, s7, 7, 0) ; (the first pass's: |0|)
-mm:     x18.or s10, s10, s3
-        pk(s4, A8, s0, s0, s0, 3, s0, s1, 7, 0)
-        x18.or s10, s10, s3
-        pk(s5, A8, s0, s0, s0, 3, s0, s4, 7, 0)
-        x18.or s10, s10, s3
-        pk(s7, A8, s0, s0, s0, 3, s0, s5, 7, 0)
-        x18.or s10, s10, s3
-        pk(s1, A8, s0, s0, s0, 3, s0, s7, 7, 0)
-        x18.or s10, s10, s3
-        pk(s4, A8, s0, s0, s0, 3, s0, s1, 7, 0)
-        x18.or s10, s10, s3
-        pk(s5, A8, s0, s0, s0, 3, s0, s4, 7, 0)
-        x18.or s10, s10, s3
-        pk(s7, A8, s0, s0, s0, 3, s0, s5, 7, 0)
-        pcond p3, R4, A8, #30   ; more: A8 != BASE + COUNT
+        ldi s3, #0
+        pk(s1, A8, s0, s0, s0, 10, s10, s3, 2, 31) ; x0
+mm:     pks(1, A9, 3, s0, s1, 7) ; X[BASE + i] = x_i; s3 = |x_i|
+        pk(s1, A8, s0, s0, s0, 10, s10, s3, 2, 31) ; x_i+1; s10 |= |x_i|
+        pks(1, A9, 3, s0, s1, 7)
+        pk(s1, A8, s0, s0, s0, 10, s10, s3, 2, 31)
+        pks(1, A9, 3, s0, s1, 7)
+        pk(s1, A8, s0, s0, s0, 10, s10, s3, 2, 31)
+        pks(1, A9, 3, s0, s1, 7)
+        pk(s1, A8, s0, s0, s0, 10, s10, s3, 2, 31)
+        pks(1, A9, 3, s0, s1, 7)
+        pk(s1, A8, s0, s0, s0, 10, s10, s3, 2, 31)
+        pks(1, A9, 3, s0, s1, 7)
+        pk(s1, A8, s0, s0, s0, 10, s10, s3, 2, 31)
+        pks(1, A9, 3, s0, s1, 7)
+        pk(s1, A8, s0, s0, s0, 10, s10, s3, 2, 31)
+        pcond p3, R4, A8, #30   ; more: A8 != s + COUNT
         jmp #3, #3, mm
-        x18.or s10, s10, s3     ; (delay slot)
-        pk(s1, A8, s0, s0, s0, 3, s0, s7, 7, 0) ; (delay slot) the next pass's first; after the last, X:[BASE + COUNT] unused
-        x18.or s10, s10, s3
+        pks(1, A9, 3, s0, s1, 7) ; (delay slot)
+        pk(s1, A8, s0, s0, s0, 10, s10, s3, 2, 31) ; (delay slot) after the last, X:[s + COUNT] unused
 }
+
 
 ; Normalise IN's scale: s9 = c, the right shift im_pre's loads take (1: one rounded halving when
 ; max |x| >= 2^22; -k: k doublings while it is below 2^21), IM_EX = E + c. The zero block clears
-; OUT and jumps to SILENT.
-.macro im_norm(N2, IN, OUT, ESLOT, SILENT) {
-        im_scan(IN, N2)
+; OUT and jumps to SILENT. The words come from Y:[SRC] (im_scan).
+.macro im_norm(N2, IN, OUT, ESLOT, SILENT, SRC) {
+        im_scan(SRC, IN, N2)
         alu s4, s10, s0, #OP_ADD
         ptst p3, s0, #EQ4, #PTST
         jmp #IF_NOT, #3, nonzero
@@ -653,10 +656,10 @@ done:   ldi s12, #0             ; OUT[n2 ..] = OUT[2 n2 - 1] falling, unshifted
         im_frun(2, #OP_ADD, 0)
 }
 
-.macro imdct(N2, N4, LOGN2, STAGES, IN, Z, OUT, PC, PS, PSTEP, F, REV, ESLOT) {
+.macro imdct(N2, N4, LOGN2, STAGES, IN, Z, OUT, PC, PS, PSTEP, F, REV, ESLOT, SRC) {
         ldi s3, #0
         yst(IM_FSH)             ; a silent block leaves the fold done (OUT cleared)
-        im_norm(N2, IN, OUT, ESLOT, silent)
+        im_norm(N2, IN, OUT, ESLOT, silent, SRC)
         im_pre(N2, N4, IN, PC, PS, PSTEP, REV)
         im_twgen(IN, F, N4 / 4)
         ldi s3, #0
@@ -670,8 +673,8 @@ silent: ldi s15, #16
 }
 
 ; The same for an even STAGES (the short block): radix 4 throughout.
-.macro imdct_even(N2, N4, LOGN2, STAGES, IN, Z, OUT, PC, PS, PSTEP, F, REV, ESLOT) {
-        im_norm(N2, IN, OUT, ESLOT, silent)
+.macro imdct_even(N2, N4, LOGN2, STAGES, IN, Z, OUT, PC, PS, PSTEP, F, REV, ESLOT, SRC) {
+        im_norm(N2, IN, OUT, ESLOT, silent, SRC)
         im_pre(N2, N4, IN, PC, PS, PSTEP, REV)
         im_twgen(IN, F, N4 / 4)
         ldi s3, #0
