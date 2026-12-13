@@ -257,8 +257,8 @@ rgw2:   x18.eagu e10, e10, #AGU_INC
 ; X[BUF ..] moved down by n = s6 >= 0 over 1024 words, rounded, 0 from 24 on: in place, the
 ; loads two words ahead of the stores (pk at A4, pks at A8), each word rounded in the third slot
 ; of the next load (code 7, asrrs by s12: facts 627, 628, 730), eight a pass, 2.25 bundles a
-; word; the last pass reads X:[BUF + 1024 ..+ 1] and drops them. 24 and up: xzero. Uses s1 ..
-; s4, s6 .. s8, s11, s12, A4, A8, A9, R4, p3.
+; word; the last pass reads X:[BUF + 1024 ..+ 1] and drops them, through st_sub. 24 and up: xzero.
+; Uses s1 .. s4, s6 .. s9, s11 .. s13, e6, e11, A4, A8, A9, R4, R7, p3.
 .macro st_move(BUF) {
         ldi s4, #24
         alu s4, s6, s4, #OP_SUB
@@ -270,10 +270,20 @@ rgw2:   x18.eagu e10, e10, #AGU_INC
         jmp #ALWAYS, #0, mdone
         nop()
         nop()
-mshift: aimm_e(2, BUF)
-        aimm_e(4, BUF)
+mshift: x00.ctl #(st_sub - dsp_entry), #4 ; st_shift_sub at BUF
+        ldi s9, #BUF            ; (delay slot)
+        nop()                   ; (delay slot)
+mdone:
+}
+
+; st_move's shift (n = s6 < 24, s12 = n) at BUF = s9, as a subroutine (mem.sm call, ret), placed
+; once as st_sub (stsubs.sm). Uses st_move's registers and s13, e6, R7.
+.macro st_shift_sub() {
+        amov_e(2, s9)
+        amov_e(4, s9)
         yld(s4, ST_END)
-        rset_k(R4, s4, BUF + 2) ; A4 after the last pass
+        alu s4, s4, s9, #OP_ADD
+        rset_k(R4, s4, 2)       ; A4 after the last pass
         pk(s1, A4, s0, s0, s0, 0, s0, s0, 0, 0) ; word 0
         pk(s3, A4, s0, s0, s0, 2, s12, s1, 0, 7) ; word 1, move 0
 mloop:
@@ -295,7 +305,7 @@ mloop:
         jmp #3, #3, mloop
         pks(6, A8, 0, s0, s0, 0) ; (delay slot) store +6
         pks(8, A8, 0, s0, s0, 0) ; (delay slot) store +7
-mdone:
+        ret()
 }
 
 ; The channel at BUF with exponent slot ESLOT and live flag LIVE moved to the exponent in s5.

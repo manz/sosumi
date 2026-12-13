@@ -45,9 +45,11 @@ test "stereo_pair applies M/S and intensity as the twin's applyPair" {
         \\.include "lib/bits.sm"
         \\.include "lib/mem.sm"
         \\.include "lib/stereo.sm"
+        \\dsp_entry:
         \\        bits_init()
         \\        stereo_pair()
         \\        x17.halt
+        \\.include "lib/stsubs.sm"
         \\
     );
     defer gpa.free(prog);

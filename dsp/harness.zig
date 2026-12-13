@@ -21,6 +21,7 @@ pub const libs = [_]struct { path: []const u8, text: []const u8 }{
     .{ .path = "lib/imdct.sm", .text = @embedFile("lib/imdct.sm") },
     .{ .path = "lib/window.sm", .text = @embedFile("lib/window.sm") },
     .{ .path = "lib/winsubs.sm", .text = @embedFile("lib/winsubs.sm") },
+    .{ .path = "lib/stsubs.sm", .text = @embedFile("lib/stsubs.sm") },
     .{ .path = "lib/dqsub.sm", .text = @embedFile("lib/dqsub.sm") },
     .{ .path = "lib/aac.sm", .text = @embedFile("lib/aac.sm") },
     .{ .path = "lib/rice.sm", .text = @embedFile("lib/rice.sm") },

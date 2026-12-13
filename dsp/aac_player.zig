@@ -43,6 +43,7 @@ pub fn programSites(gpa: std.mem.Allocator, sites: ?*std.ArrayList(h.Site)) ![]u
         \\        aac_packet()
         \\        x17.halt
         \\.include "lib/winsubs.sm"
+        \\.include "lib/stsubs.sm"
         \\.include "lib/dqsub.sm"
         \\
     , sites);
@@ -216,5 +217,6 @@ pub fn imageSource(gpa: std.mem.Allocator, w: *std.Io.Writer, lib: []const u8, f
         \\
     );
     try w.print(".include \"{s}/winsubs.sm\"\n", .{lib});
+    try w.print(".include \"{s}/stsubs.sm\"\n", .{lib});
     try w.print(".include \"{s}/dqsub.sm\"\n", .{lib});
 }
