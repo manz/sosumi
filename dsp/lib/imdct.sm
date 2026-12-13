@@ -38,7 +38,6 @@
 .const IM_SC   = IM_Y + 1       ; FFT scaling so far
 .const IM_HALF = IM_Y + 2       ; the radix-4 stage's block size l
 .const IM_GRPS = IM_Y + 3       ; the stage's groups, n4 / (4 l)
-.const IM_PJ   = IM_Y + 4       ; the stage's twiddles in TW
 .const IM_STG  = IM_Y + 5       ; stages left
 .const IM_FSH  = IM_Y + 6       ; the long fold left to the window (im_fuse): its right shift, or 0
 .const IM_NOFU = IM_Y + 7       ; the caller's: 0 when the window can take the long fold fused
@@ -294,29 +293,30 @@ r2:     pk(s1, A4, s0, s0, s0, 15, s15, s2, 2, 31) ; ar; s15 |= the pass before'
 ; (-four[1536 - q], four[q - 1024]). One run per quadrant of each m: J0 <= j < J1, re from RE
 ; stepping by agu fn RFN, im from IM by IFN (2 up, 3 down, R3 = m D), RX / IX = 1 / 3 negating
 ; the word (the third slot, 0 - x) or 0. Uses s1, s3, A4, A6, A8, R3..R5, R7, p3.
-.macro im_tws(TW, M, D, J0, J1, RE, RFN, RX, IM, IFN, IX) {
+.macro im_tws(TW, M, D, J0, J1, RE, RFN, RX, IM, IFN, IX, P0, PL, BK) {
         aimm_e(2, (RE))
         aimm_e(3, (IM))
-        aimm_e(4, TW + 6 * (J0) + 2 * (M - 1))
+        aimm_e(4, TW + (P0))
         rimm R3, #(M) * (D)
-        rimm R5, #5
-        rimm R4, #TW + 6 * ((J1) - 1) + 2 * (M - 1) + 1
+        rimm R5, #1024 / (D)
+        rimm R7, #BK
+        rimm R4, #TW + (PL) + 1024 / (D)
         pkf(s1, A4, s0, s0, s0, 0, s0, s0, 0, 0, RFN, R3)
 tw:     pkf(s3, A6, s0, s0, s0, RX, s0, s1, 5, 0, IFN, R3)
-        pks(1, A8, IX, s0, s3, 5)
-        pcond p3, R4, A8, #30   ; more: A8 != the last re + 1
+        pksf(1, A8, IX, s0, s3, 5, 2, R5) ; re; its im 2 L on
+        pcond p3, R4, A8, #30   ; more: A8 != the last re + 2 L
         jmp #3, #3, tw
-        pksf(3, A8, 0, s0, s0, 0, 2, R5) ; (delay slot) im, then the next triple
+        pksf(3, A8, 0, s0, s0, 0, 3, R7) ; (delay slot) im, then the next j's re
         pkf(s1, A4, s0, s0, s0, 0, s0, s0, 0, 0, RFN, R3) ; (delay slot) the next re (one past the run, unused)
 }
 
 .macro im_twgen(TW, F, L) {
-        im_tws(TW, 1, 512 / (L), 0, (L), F + 512, 3, 0, F, 2, 3)
-        im_tws(TW, 2, 512 / (L), 0, (L) / 2 + 1, F + 512, 3, 0, F, 2, 3)
-        im_tws(TW, 2, 512 / (L), (L) / 2 + 1, (L), F + 2 * ((L) / 2 + 1) * (512 / (L)) - 512, 2, 1, F + 1024 - 2 * ((L) / 2 + 1) * (512 / (L)), 3, 3)
-        im_tws(TW, 3, 512 / (L), 0, (L) / 3 + 1, F + 512, 3, 0, F, 2, 3)
-        im_tws(TW, 3, 512 / (L), (L) / 3 + 1, 2 * (L) / 3 + 1, F + 3 * ((L) / 3 + 1) * (512 / (L)) - 512, 2, 1, F + 1024 - 3 * ((L) / 3 + 1) * (512 / (L)), 3, 3)
-        im_tws(TW, 3, 512 / (L), 2 * (L) / 3 + 1, (L), F + 1536 - 3 * (2 * (L) / 3 + 1) * (512 / (L)), 3, 1, F + 3 * (2 * (L) / 3 + 1) * (512 / (L)) - 1024, 2, 0)
+        im_tws(TW, 1, 512 / (L), 0, (L), F + 512, 3, 0, F, 2, 3, 2 * (0), 2 * (((L)) - 1), 2 * (L) - 2)
+        im_tws(TW, 2, 512 / (L), 0, (L) / 2 + 1, F + 512, 3, 0, F, 2, 3, 2 * (0) + 4 * (L), 2 * (((L) / 2 + 1) - 1) + 4 * (L), 2 * (L) - 2)
+        im_tws(TW, 2, 512 / (L), (L) / 2 + 1, (L), F + 2 * ((L) / 2 + 1) * (512 / (L)) - 512, 2, 1, F + 1024 - 2 * ((L) / 2 + 1) * (512 / (L)), 3, 3, 2 * ((L) / 2 + 1) + 4 * (L), 2 * (((L)) - 1) + 4 * (L), 2 * (L) - 2)
+        im_tws(TW, 3, 512 / (L), 0, (L) / 3 + 1, F + 512, 3, 0, F, 2, 3, 2 * (L) - 1 - 2 * (0), 2 * (L) - 1 - 2 * (((L) / 3 + 1) - 1), 2 * (L) + 2)
+        im_tws(TW, 3, 512 / (L), (L) / 3 + 1, 2 * (L) / 3 + 1, F + 3 * ((L) / 3 + 1) * (512 / (L)) - 512, 2, 1, F + 1024 - 3 * ((L) / 3 + 1) * (512 / (L)), 3, 3, 2 * (L) - 1 - 2 * ((L) / 3 + 1), 2 * (L) - 1 - 2 * ((2 * (L) / 3 + 1) - 1), 2 * (L) + 2)
+        im_tws(TW, 3, 512 / (L), 2 * (L) / 3 + 1, (L), F + 1536 - 3 * (2 * (L) / 3 + 1) * (512 / (L)), 3, 1, F + 3 * (2 * (L) / 3 + 1) * (512 / (L)) - 1024, 2, 0, 2 * (L) - 1 - 2 * (2 * (L) / 3 + 1), 2 * (L) - 1 - 2 * (((L)) - 1), 2 * (L) + 2)
 }
 
 ; The radix-4 stages: STG of them from l = L0 (block size), groups N4 / (4 l), twiddles from TW
@@ -347,13 +347,13 @@ tw:     pkf(s3, A6, s0, s0, s0, RX, s0, s1, 5, 0, IFN, R3)
 ; last pass's own half reads one butterfly past each block and twiddle run, unused. Its comments
 ; name the values: re/im m the block's words, wr/wi m the twiddle, a/b m the shifted words,
 ; awr .. bwi m the products, W m the rotated point, p, q, r, s the half sums, X the outputs.
-.macro im_r4(N4, Z, TW, L0, STG) {
+.macro im_r4(N4, Z, TW, L0, STG, F) {
         ldi s3, #L0
         yst(IM_HALF)
         ldi s3, #N4 / (4 * L0)
         yst(IM_GRPS)
-        ldi s3, #6 * N4 / (4 * L0)
-        yst(IM_PJ)
+        rimm R9, #N4 / 2        ; 2 L
+        rimm R12, #TW + N4 / 2 - 1
         ldi s3, #STG
         yst(IM_STG)
 stage:  im_dec(20)
@@ -376,10 +376,14 @@ stage:  im_dec(20)
         im_rset(s3, R8)         ; A10 past the stage's last group: Z + 2 N4 + 6 l
         rimm R2, #TW
         aimm_e(2, Z)
-        yld(s1, IM_PJ)
-        ldi s3, #5
-        alu s1, s1, s3, #OP_SUB
-        im_rset(s1, R7)         ; the twiddle step past a triple: 6 (N4 / 4 l) - 5
+        yld(s1, IM_GRPS)
+        alu s1, s1, s1, #OP_ADD ; 2 g, g = N4 / (4 l) the stage's triple stride
+        ldi s3, #6 * N4 / 4
+        alu s3, s3, s1, #OP_SUB
+        im_rset(s3, R10)        ; A12 back to the next triple's: 6 L - 2 g
+        ldi s3, #N4 / 2
+        alu s3, s3, s1, #OP_ADD
+        im_rset(s3, R11)        ; A14 back: 2 L + 2 g
         x18.rag101 s0, R3, A4, R6, #2
         x12.aset #3, R3         ; A6 = Z + 2 l
         x18.rag101 s0, R3, A6, R6, #2
@@ -392,29 +396,30 @@ stage:  im_dec(20)
         x02.aa A10, A10, R0, #2, A11, A0
         ldi s1, #0
         ldi s13, #0
+        x12.aset #7, R12        ; A14 = the m = 3 twiddles
         yld(s3, IM_STG)
         alu s4, s3, s14, #OP_SUB
         ptst p3, s0, #EQ4, #PTST
         jmp #3, #3, last        ; the last stage: no magnitudes to track
         x18.rag101 s0, R4, A10, R6, #2 ; (delay slot) the group's end for A10
-        x12.aset #6, R2         ; (delay slot) A12 = the stage's twiddles
+        x12.aset #6, R2         ; (delay slot) A12 = the stage's twiddles (m = 1, 2)
         ldi s14, #0
 bf:     pk(s1, A8, s0, s0, s0, 15, s15, s1, 2, 31) ; F1 re; s15 |= |X2 im| (the butterfly before's)
-        pk(s4, A12, s1, s1, s12, 13, s0, s13, 7, 0) ; wr; shift; |X0 re|
+        pkf(s4, A12, s1, s1, s12, 13, s0, s13, 7, 0, 2, R9) ; wr; shift; |X0 re|
         pk(s3, A8, s2, s1, s4, 7, s0, s7, 7, 0) ; F1 im; s2 = re wr; |X1 im|
-        pk(s5, A12, s3, s3, s12, 15, s15, s13, 2, 31) ; wi; shift
+        pkf(s5, A12, s3, s3, s12, 15, s15, s13, 2, 31, 2, R9) ; wi; shift
         pk(s0, A0, s13, s1, s5, 15, s15, s7, 2, 31) ; s13 = re wi
         pk(s0, A0, s7, s3, s4, 8, s0, s8, 7, 0) ; s7 = im wr; |X3 re|
         pk(s1, A6, s6, s3, s5, 7, s13, s7, 0, 0) ; F2 re; s6 = im wi; s7 = F1W im
-        pk(s4, A12, s1, s1, s12, 6, s2, s6, 5, 0) ; s6 = F1W re
+        pkf(s4, A12, s1, s1, s12, 6, s2, s6, 5, 0, 2, R9) ; s6 = F1W re
         pk(s3, A6, s2, s1, s4, 15, s15, s8, 2, 31)
-        pk(s5, A12, s3, s3, s12, 15, s15, s9, 2, 31) ; |X3 im|
+        pkf(s5, A12, s3, s3, s12, 15, s15, s9, 2, 31, 3, R10) ; |X3 im|; the next triple
         pk(s0, A0, s13, s1, s5, 11, s0, s11, 7, 0) ; |X0 im|
         pk(s0, A0, s9, s3, s4, 15, s15, s11, 2, 31)
         pk(s1, A10, s8, s3, s5, 9, s13, s9, 0, 0) ; F3 re; s9 = F2W2 im
-        pk(s4, A12, s1, s1, s12, 8, s2, s8, 5, 0) ; s8 = F2W2 re
+        pkf(s4, A14, s1, s1, s12, 8, s2, s8, 5, 0, 2, R9) ; s8 = F2W2 re
         pk(s3, A10, s2, s1, s4, 10, s0, s10, 7, 0) ; |X2 re|
-        pkf(s5, A12, s3, s3, s12, 15, s15, s10, 2, 31, 2, R7) ; the next triple
+        pkf(s5, A14, s3, s3, s12, 15, s15, s10, 2, 31, 3, R11) ; the next triple
         pk(s0, A0, s13, s1, s5, 14, s0, s14, 7, 0) ; |X1 re|
         pk(s1, A4, s11, s3, s4, 15, s15, s14, 2, 31) ; F0 re
         pk(s4, A4, s10, s3, s5, 11, s13, s11, 0, 0) ; F0 im; s11 = F3W3 im
@@ -443,6 +448,7 @@ bf:     pk(s1, A8, s0, s0, s0, 15, s15, s1, 2, 31) ; F1 re; s15 |= |X2 im| (the 
         x02.aa A6, A6, R5, #2, A7, A0
         x02.aa A8, A8, R5, #2, A9, A0
         x02.aa A10, A10, R5, #2, A11, A0
+        x12.aset #7, R12
         pcond p3, R8, A10, #30  ; more groups: A10 != R8
         jmp #3, #3, bf
         x18.rag101 s0, R4, A10, R6, #2 ; (delay slot)
@@ -456,10 +462,6 @@ bf:     pk(s1, A8, s0, s0, s0, 15, s15, s1, 2, 31) ; F1 re; s15 |= |X2 im| (the 
         im_trk(s8, s8)
         im_trk(s7, s7)
         ldi s14, #1
-        yld(s3, IM_PJ)
-        ldi s4, #2
-        alu s3, s4, s3, #ASRRS  ; the next stage reads every 4th triple's quarter as often
-        yst(IM_PJ)
         yld(s1, IM_HALF)
         alu s3, s1, s1, #OP_ADD
         alu s3, s3, s3, #OP_ADD ; l * 4
@@ -475,91 +477,95 @@ bf:     pk(s1, A8, s0, s0, s0, 15, s15, s1, 2, 31) ; F1 re; s15 |= |X2 im| (the 
         nop()
         nop()
 last:   rimm R4, #Z + 2 * N4 + 2
-        rimm R3, #3
-        pk(s10, A8, s0, s0, s0, 0, s0, s0, 0, 0) ; re1
-        pk(s11, A8, s0, s0, s0, 0, s0, s0, 0, 0) ; im1
-        pk(s0, A0, s6, s11, s12, 0, s0, s0, 0, 0) ; b1
-        pk(s8, A12, s10, s10, s12, 0, s0, s0, 0, 0) ; wr1 a1
-        pk(s0, A0, s5, s10, s8, 0, s0, s0, 0, 0) ; awr1
-        pkf(s11, A12, s0, s0, s0, 0, s0, s0, 0, 0, 2, R3) ; wi1
-        pk(s0, A0, s4, s10, s11, 0, s0, s0, 0, 0) ; awi1
-        pk(s0, A0, s11, s6, s11, 0, s0, s0, 0, 0) ; bwi1
-        pk(s11, A10, s6, s6, s8, 5, s5, s11, 5, 0) ; re3 bwr1 W1re
-        pk(s8, A10, s6, s11, s12, 4, s4, s6, 0, 0) ; im3 a3 W1im
-        pk(s13, A12, s7, s8, s12, 0, s0, s0, 0, 0) ; wr3 b3
-        pk(s0, A0, s8, s7, s13, 0, s0, s0, 0, 0) ; bwr3
-        pkf(s10, A12, s2, s6, s13, 0, s0, s0, 0, 0, 3, R3) ; wi3 awr3
-        pk(s1, A6, s6, s6, s10, 0, s0, s0, 0, 0) ; re2 awi3
-        pk(s0, A0, s7, s7, s10, 6, s6, s8, 0, 0) ; bwi3 W3im
-        pk(s2, A6, s7, s1, s12, 1, s2, s7, 5, 0) ; im2 a2 W3re
-        pk(s8, A12, s10, s2, s12, 2, s5, s1, 5, 0) ; wr2 b2 sre
-        pkf(s11, A12, s13, s10, s8, 5, s5, s1, 0, 0, 2, R3) ; wi2 bwr2 rre
-        pk(s0, A0, s3, s7, s11, 1, s4, s6, 0, 0) ; awi2 rim
-        pk(s0, A0, s9, s10, s11, 3, s3, s13, 0, 0) ; bwi2 W2im
-        pk(s6, A4, s7, s7, s8, 4, s4, s6, 5, 0) ; re0 awr2 sim
-        pk(s7, A4, s6, s6, s12, 8, s7, s9, 5, 0) ; im0 a0 W2re
-lbf:    pk(s10, A8, s0, s0, s0, 9, s6, s8, 0, 0) ; re1 pre'
-        pk(s11, A8, s0, s0, s0, 13, s9, s5, 5, 0) ; im1 X2re'
-        pksm(13, A9, s6, s11, s12, 11, s6, s8, 5) ; st X2re' b1 qre'
-        pk(s8, A12, s10, s10, s12, 13, s11, s4, 5, 0) ; wr1 a1 X3re'
-        pksm(13, A11, s5, s10, s8, 9, s9, s5, 0) ; st X3re' awr1 X0re'
-        pkf(s11, A12, s7, s7, s12, 13, s11, s4, 0, 0, 2, R3) ; wi1 b0' X1re'
-        pksm(9, A5, s4, s10, s11, 9, s7, s3, 5) ; st X0re' awi1 qim'
-        pksm(13, A7, s11, s6, s11, 10, s9, s2, 5) ; st X1re' bwi1 X1im'
-        pk(s11, A10, s6, s6, s8, 5, s5, s11, 5, 0) ; re3 bwr1 W1re
-        pk(s8, A10, s6, s11, s12, 4, s4, s6, 0, 0) ; im3 a3 W1im
-        pk(s13, A12, s7, s8, s12, 11, s7, s3, 0, 0) ; wr3 b3 pim'
-        pksm(10, A7, s8, s7, s13, 3, s9, s2, 0) ; st X1im' bwr3 X3im'
-        pkf(s10, A12, s2, s6, s13, 13, s11, s1, 0, 0, 3, R3) ; wi3 awr3 X0im'
-        pk(s1, A6, s6, s6, s10, 9, s11, s1, 5, 0) ; re2 awi3 X2im'
-        pksm(13, A5, s7, s7, s10, 6, s6, s8, 0) ; st X0im' bwi3 W3im
-        pk(s2, A6, s7, s1, s12, 1, s2, s7, 5, 0) ; im2 a2 W3re
-        pk(s8, A12, s10, s2, s12, 2, s5, s1, 5, 0) ; wr2 b2 sre
-        pkf(s11, A12, s13, s10, s8, 5, s5, s1, 0, 0, 2, R3) ; wi2 bwr2 rre
-        pksm(3, A11, s3, s7, s11, 1, s4, s6, 0) ; st X3im' awi2 rim
-        pksm(9, A9, s9, s10, s11, 3, s3, s13, 0) ; st X2im' bwi2 W2im
-        pcond p3, R4, A10, #30  ; more: A10 != Z + 2 N4 + 2 (the stage-0 half of one past the last: unused)
+        rimm R5, #128           ; the post-twiddle's step from block to block: l 1024 / n2
+        rimm R7, #384 - 1024 / (2 * N4) ; and back to the next point's
+        aimm_o(2, F + 512)      ; A5: cos, falling
+        aimm_o(3, F)            ; A7: sin, rising
+        aimm_o(4, TW)           ; A9: u[2k] (TW is IN)
+        aimm_o(5, TW + 2 * N4 - 1) ; A11: u[n2 - 1 - 2k]
+        pk(s0, A0, s0, s0, s0, 0, s0, s0, 0, 0) ; 
+        pk(s0, A0, s0, s0, s0, 0, s0, s0, 0, 0) ; 
+        pk(s2, A10, s0, s0, s0, 0, s0, s0, 0, 0) ; re3
+        pk(s15, A10, s0, s0, s0, 0, s0, s0, 0, 0) ; im3
+        pk(s0, A0, s0, s0, s0, 0, s0, s0, 0, 0) ; 
+        pk(s0, A0, s0, s0, s0, 0, s0, s0, 0, 0) ; 
+        pk(s0, A0, s11, s2, s12, 0, s0, s0, 0, 0) ; a3
+        pkf(s14, A14, s9, s15, s12, 0, s0, s0, 0, 0, 2, R9) ; wr3 b3
+        pk(s0, A0, s10, s11, s14, 0, s0, s0, 0, 0) ; awr3
+        pkf(s13, A14, s5, s9, s14, 0, s0, s0, 0, 0, 3, R11) ; wi3 bwr3
+        pk(s0, A0, s2, s9, s13, 0, s0, s0, 0, 0) ; bwi3
+        pk(s14, A8, s6, s11, s13, 4, s10, s2, 5, 0) ; re1 awi3 W3re
+        pk(s11, A8, s2, s14, s12, 10, s6, s5, 0, 0) ; im1 a1 W3im
+        pkf(s3, A12, s13, s11, s12, 0, s0, s0, 0, 0, 2, R9) ; wr1 b1
+        pk(s0, A0, s14, s2, s3, 0, s0, s0, 0, 0) ; awr1
+        pkf(s15, A12, s11, s13, s3, 0, s0, s0, 0, 0, 2, R9) ; wi1 bwr1
+        pk(s0, A0, s5, s2, s15, 0, s0, s0, 0, 0) ; awi1
+        pk(s11, A6, s5, s13, s15, 13, s5, s11, 0, 0) ; re2 bwi1 W1im
+        pk(s9, A6, s3, s11, s12, 11, s14, s5, 5, 0) ; im2 a2 W1re
+        pkf(s8, A12, s6, s9, s12, 9, s13, s10, 0, 0, 2, R9) ; wr2 b2 rim
+        pk(s0, A0, s2, s6, s8, 5, s13, s10, 5, 0) ; bwr2 sim
+        pkf(s7, A12, s10, s3, s8, 1, s11, s4, 0, 0, 3, R10) ; wi2 awr2 rre
+        pk(s14, A4, s3, s3, s7, 4, s11, s4, 5, 0) ; re0 awi2 sre
+        pk(s2, A4, s13, s6, s7, 11, s3, s2, 0, 0) ; im0 bwi2 W2im
+        pk(s0, A0, s3, s2, s12, 10, s10, s13, 5, 0) ; b0 W2re
+        pk(s0, A0, s14, s14, s12, 2, s3, s11, 5, 0) ; a0 qim
+        pk(s0, A0, s0, s0, s0, 13, s3, s11, 0, 0) ; pim
+        pk(s0, A0, s0, s0, s0, 7, s13, s9, 0, 0) ; X0im
+        pkf(s3, A5, s0, s0, s0, 8, s14, s10, 0, 0, 3, R5) ; c0 pre
+        pkf(s6, A7, s15, s7, s3, 11, s8, s1, 0, 0, 2, R5) ; s0 ic0 X0re
+        pk(s0, A0, s7, s7, s6, 14, s14, s10, 5, 0) ; is0 qre
+        pkf(s9, A7, s6, s11, s6, 13, s13, s9, 5, 0, 2, R5) ; s1 rs0 X2im
+        pkf(s10, A7, s3, s11, s3, 8, s8, s1, 5, 0, 2, R5) ; s2 rc0 X2re
+        pkf(s1, A5, s7, s13, s10, 3, s3, s7, 0, 0, 3, R5) ; c1 is2 u0
+        pkf(s15, A5, s6, s8, s10, 10, s6, s15, 5, 0, 3, R5) ; c2 rs2 v0
+        pk(s0, A0, s11, s8, s15, 8, s14, s5, 0, 0) ; rc2 X1re
+        pk(s0, A0, s5, s13, s15, 13, s14, s5, 5, 0) ; ic2 X3re
+        pkf(s7, A5, s11, s8, s9, 14, s11, s7, 0, 0, 2, R7) ; c3 rs1 u2
+        pkf(s6, A7, s15, s8, s1, 8, s6, s5, 5, 0, 3, R7) ; s3 rc1 v2
+lbf:    pksmf(10, A11, s5, s13, s7, 10, s2, s4, 5, 3, R9) ; st:v0' rc3' X1im'
+        pksmf(3, A9, s3, s13, s6, 4, s2, s4, 0, 2, R9) ; st:u0' rs3' X3im'
+        pk(s2, A10, s13, s10, s9, 0, s0, s0, 0, 0) ; re3 is1'
+        pk(s15, A10, s7, s4, s7, 13, s15, s13, 0, 0) ; im3 ic3' u1'
+        pksmf(13, A9, s9, s10, s1, 1, s3, s7, 5, 2, R9) ; st:u1' ic1' v3'
+        pksmf(14, A9, s3, s4, s6, 9, s11, s9, 5, 2, R9) ; st:u2' is3' v1'
+        pksmf(9, A11, s11, s2, s12, 2, s5, s3, 0, 3, R9) ; st:v1' a3 u3'
+        pkf(s14, A14, s9, s15, s12, 0, s0, s0, 0, 0, 2, R9) ; wr3 b3
+        pksmf(2, A9, s10, s11, s14, 0, s0, s0, 0, 3, R10) ; st:u3' awr3
+        pkf(s13, A14, s5, s9, s14, 0, s0, s0, 0, 0, 3, R11) ; wi3 bwr3
+        pksmf(8, A11, s2, s9, s13, 0, s0, s0, 0, 3, R9) ; st:v2' bwi3
+        pk(s14, A8, s6, s11, s13, 4, s10, s2, 5, 0) ; re1 awi3 W3re
+        pk(s11, A8, s2, s14, s12, 10, s6, s5, 0, 0) ; im1 a1 W3im
+        pkf(s3, A12, s13, s11, s12, 0, s0, s0, 0, 0, 2, R9) ; wr1 b1
+        pksmf(1, A11, s14, s2, s3, 0, s0, s0, 0, 2, R10) ; st:v3' awr1
+        pkf(s15, A12, s11, s13, s3, 0, s0, s0, 0, 0, 2, R9) ; wi1 bwr1
+        pk(s0, A0, s5, s2, s15, 0, s0, s0, 0, 0) ; awi1
+        pk(s11, A6, s5, s13, s15, 13, s5, s11, 0, 0) ; re2 bwi1 W1im
+        pk(s9, A6, s3, s11, s12, 11, s14, s5, 5, 0) ; im2 a2 W1re
+        pkf(s8, A12, s6, s9, s12, 9, s13, s10, 0, 0, 2, R9) ; wr2 b2 rim
+        pk(s0, A0, s2, s6, s8, 5, s13, s10, 5, 0) ; bwr2 sim
+        pkf(s7, A12, s10, s3, s8, 1, s11, s4, 0, 0, 3, R10) ; wi2 awr2 rre
+        pk(s14, A4, s3, s3, s7, 4, s11, s4, 5, 0) ; re0 awi2 sre
+        pk(s2, A4, s13, s6, s7, 11, s3, s2, 0, 0) ; im0 bwi2 W2im
+        pk(s0, A0, s3, s2, s12, 10, s10, s13, 5, 0) ; b0 W2re
+        pk(s0, A0, s14, s14, s12, 2, s3, s11, 5, 0) ; a0 qim
+        pk(s0, A0, s0, s0, s0, 13, s3, s11, 0, 0) ; pim
+        pk(s0, A0, s0, s0, s0, 7, s13, s9, 0, 0) ; X0im
+        pkf(s3, A5, s0, s0, s0, 8, s14, s10, 0, 0, 3, R5) ; c0 pre
+        pkf(s6, A7, s15, s7, s3, 11, s8, s1, 0, 0, 2, R5) ; s0 ic0 X0re
+        pk(s0, A0, s7, s7, s6, 14, s14, s10, 5, 0) ; is0 qre
+        pkf(s9, A7, s6, s11, s6, 13, s13, s9, 5, 0, 2, R5) ; s1 rs0 X2im
+        pkf(s10, A7, s3, s11, s3, 8, s8, s1, 5, 0, 2, R5) ; s2 rc0 X2re
+        pkf(s1, A5, s7, s13, s10, 3, s3, s7, 0, 0, 3, R5) ; c1 is2 u0
+        pkf(s15, A5, s6, s8, s10, 10, s6, s15, 5, 0, 3, R5) ; c2 rs2 v0
+        pk(s0, A0, s11, s8, s15, 8, s14, s5, 0, 0) ; rc2 X1re
+        pk(s0, A0, s5, s13, s15, 13, s14, s5, 5, 0) ; ic2 X3re
+        pcond p3, R4, A10, #30  ; more: A10 != Z + 2 N4 + 2
         jmp #3, #3, lbf
-        pk(s6, A4, s7, s7, s8, 4, s4, s6, 5, 0) ; re0 awr2 sim (delay slot)
-        pk(s7, A4, s6, s6, s12, 8, s7, s9, 5, 0) ; im0 a0 W2re (delay slot)
+        pkf(s7, A5, s11, s8, s9, 14, s11, s7, 0, 0, 2, R7) ; c3 rs1 u2 (delay slot)
+        pkf(s6, A7, s15, s8, s1, 8, s6, s5, 5, 0, 3, R7) ; s3 rc1 v2 (delay slot)
+        ldi s14, #1
 }
 
-
-; u[2k] = re(Z[k] POST[k]), u[n2 - 1 - 2k] = -im(Z[k] POST[k]), u over IN: seven bundles a point.
-; Point k's four loads (pk, none multiplying the register it loads) carry its first two products (er c, ei c) and point k - 1's last two
-; (er s, ei s) beside its sums, re = er c + ei s and -im = er s - ei c (one subtraction, exact as
-; the negation of ei c - er s); point k - 1's two stores (pksf) follow, stepping A10 up and A12 down
-; by agu_xr fns 2 and 3 with R2 = 2 (fact 738).
-.macro im_post_ld() {
-        pkf(s4, A8, s13, s1, s5, 0, s0, s0, 0, 0, 3, R3) ; c; s13 = er s (k - 1)
-        pk(s1, A4, s6, s3, s5, 0, s0, s0, 0, 0) ; er; s6 = ei s (k - 1)
-        pk(s3, A4, s2, s1, s4, 7, s2, s6, 0, 0) ; ei; s2 = er c; s7 = re (k - 1)
-        pkf(s5, A14, s10, s3, s4, 8, s13, s10, 5, 0, 2, R3) ; s; s10 = ei c; s8 = -im (k - 1)
-}
-
-.macro im_post_st() {
-        pksf(7, A10, 0, s0, s0, 0, 2, R2) ; u[2k] = re
-        pksf(8, A12, 0, s0, s0, 0, 3, R2) ; u[n2 - 1 - 2k] = -im
-}
-
-.macro im_post(N2, N4, Z, IN, F) {
-        aimm_e(2, Z)
-        aimm_e(4, F + 512)
-        aimm_e(7, F)
-        rimm R3, #1024 / N2
-        aimm_e(5, IN)
-        ldi s12, #IN + N2 - 1
-        amov_e(6, s12)
-        rimm R2, #2
-        rimm R4, #Z + N2 + 2
-        im_post_ld()            ; point 0 (its k - 1 sums unused)
-post:   im_post_ld()            ; two points a pass; the last loads one point past Z, unused
-        im_post_st()
-        im_post_ld()
-        pcond p3, R4, A4, #30   ; more: A4 != Z + N2 + 2
-        jmp #3, #3, post
-        im_post_st()            ; (delay slots)
-}
 
 ; One run of the fold: samples to A9 on until A9 passes END (R4), A8 stepping by agu_xr FN with
 ; R5 (0: up; 2 with R5 = +1 or -1), each rshr(op(X[A8]), s12): a pk (load, shift by x02.vc code
@@ -726,8 +732,7 @@ done:   ldi s12, #0             ; OUT[n2 ..] = OUT[2 n2 - 1] falling, unshifted
         yst(IM_SC)
         im_dec(21)
         im_r2(N4, Z)
-        im_r4(N4, Z, IN, 2, (STAGES / 2))
-        im_post(N2, N4, Z, IN, F)
+        im_r4(N4, Z, IN, 2, (STAGES / 2), F)
         im_fuse(N2, LOGN2, IN, OUT)
 silent: ldi s15, #16
 }
@@ -739,8 +744,7 @@ silent: ldi s15, #16
         im_twgen(IN, F, N4 / 4)
         ldi s3, #0
         yst(IM_SC)
-        im_r4(N4, Z, IN, 1, (STAGES / 2))
-        im_post(N2, N4, Z, IN, F)
+        im_r4(N4, Z, IN, 1, (STAGES / 2), F)
         im_fold(N2, LOGN2, IN, OUT)
 silent: ldi s15, #16
 }

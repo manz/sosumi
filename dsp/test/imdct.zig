@@ -81,9 +81,12 @@ fn twgen(comptime n2: usize) !void {
     _ = try h.emu.runFrom(gpa, &state, prog, 0, 1 << 22);
     try testing.expect(state.halted);
     for (T.tw4[T.tw4_len - l ..], 0..) |w, j| for (w, 0..) |c, m| {
-        const at: u32 = 0x400 + @as(u32, @intCast(6 * j + 2 * m));
-        try testing.expectEqual(@as(u32, @as(u24, @bitCast(c.re))), state.readX(at) orelse 0xDEAD);
-        try testing.expectEqual(@as(u32, @as(u24, @bitCast(c.im))), state.readX(at + 1) orelse 0xDEAD);
+        // w1, w2 at even words from 2j (re, then im 2l further); w3 at odd words down from 2l - 1
+        const jj: u32 = @intCast(j);
+        const ll: u32 = @intCast(l);
+        const re_at: u32 = 0x400 + if (m < 2) 2 * jj + 4 * ll * @as(u32, @intCast(m)) else 2 * ll - 1 - 2 * jj;
+        try testing.expectEqual(@as(u32, @as(u24, @bitCast(c.re))), state.readX(re_at) orelse 0xDEAD);
+        try testing.expectEqual(@as(u32, @as(u24, @bitCast(c.im))), state.readX(re_at + 2 * ll) orelse 0xDEAD);
     };
 }
 

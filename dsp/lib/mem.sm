@@ -156,6 +156,11 @@
         x02.vs s0, SA, SA, A0, SA, MD, MA, MB, s0, #1, #(XD >> 2), #(XD & 3), XA, XB, #OP, #0, #(SN & 7), #(SN >> 3), #0, R0
 }
 
+; pksmf: pksm with the A step's agu_xr fn and R, as pksf.
+.macro pksmf(SN, SA, MD, MA, MB, XD, XA, XB, OP, FN, R) {
+        x02.vs s0, SA, SA, A0, SA, MD, MA, MB, s0, #1, #(XD >> 2), #(XD & 3), XA, XB, #OP, #0, #(SN & 7), #(SN >> 3), #FN, R
+}
+
 .macro pks(SN, SA, XD, XA, XB, OP) {
         x02.vs s0, SA, SA, A0, SA, s0, s0, s0, s0, #1, #(XD >> 2), #(XD & 3), XA, XB, #OP, #0, #(SN & 7), #(SN >> 3), #0, R0
 }
