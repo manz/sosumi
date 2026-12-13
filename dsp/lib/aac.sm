@@ -589,21 +589,24 @@ bbody2: ptst p3, s0, #LT4, #PTST ; ZERO_HCB
         ldy s6, e11             ; swb_offset[sfb + 1]
         ldy s12, e10            ; windows
         yld(s4, AK_WFW)
-        alu s3, s3, s14, #OP_SUB ; the code's address - 1, as huffman.sm's spectral macros take it
-        yat(AK_WTAB)
-        x17.styi e6, #3, #0, e6
-        x17.sty e6, #2, #0      ; AK_WBK (AK_WTAB + 1)
-        yat(AK_WW)
-        x17.sty e6, #4, #1      ; windows left (s12)
-        ldi s3, #0
-        yst(DQ_MQ)
         alu s6, s6, s5, #OP_SUB ; the band's width
         x17.styr R10, s6, #0, e6, #0
-        alu s3, s4, s5, #OP_ADD ; the first window's run (A values stay non-negative)
-        amov(A4, s3)
+        alu s7, s4, s5, #OP_ADD ; the first window's run (A values stay non-negative)
+        x17.styr R7, s7, #0, e6, #0
+        alu s3, s3, s14, #OP_SUB ; the code's address - 1, as huffman.sm's spectral macros take it
+        x12.aset #2, R7         ; A4 = the run (x17.styr a bundle before)
+        ldi s13, #0
+        yat(DQ_MQ)
+        x17.sty e6, #5, #1      ; 0 (s13)
+        yat(AK_WTAB)
+        x17.styi e6, #3, #0, e6
+        alu s4, s12, s0, #OP_ADD ; windows left: the first window's test, without AK_WW's load
+        jmp #ALWAYS, #0, win2
+        x17.sty e6, #2, #0      ; (delay slot) AK_WBK (AK_WTAB + 1)
+        lde e6, #AK_WW          ; (delay slot) for the loop's store
 win:    yat(AK_WW)
 win1:   ldy s4, e6
-        ptst p3, s0, #EQ4, #PTST
+win2:   ptst p3, s0, #EQ4, #PTST
         jmp #3, #3, wdone
         alu s3, s4, s14, #OP_SUB ; (delay slot)
         nop()                   ; (delay slot)
