@@ -1330,11 +1330,9 @@ ak_msu: alu s4, s1, s0, #OP_ADD
         nop()
         getbits(s3, 1)
 ak_msput:
-        x17.sty e8, #3, #0
-        x18.eagu e8, e8, #AGU_INC
         jmp #ALWAYS, #0, ak_msu
-        nop()
-        nop()
+        x17.sty e8, #3, #0      ; (delay slot)
+        x18.eagu e8, e8, #AGU_INC ; (delay slot)
 
 ak_parse:
         ak_ics(ak_syn, ak_esc)
