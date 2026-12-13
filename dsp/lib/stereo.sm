@@ -355,11 +355,49 @@ mshave: alu s4, s2, s0, #OP_ADD
 msto:   alu s5, s5, s14, #OP_ADD
         alu s3, s5, s0, #OP_ADD
         yst(ST_TO)
-        st_moveto(ST_L, ST_EL, ST_LL)
+        ; the moves' counts n = TO - E: s11 left, s12 right, 0 for a channel that is not live (its
+        ; words are 0). Both under 24: every run below moves in place as it is read, a coded word
+        ; once (fused with l + r, l - r on M/S runs); else the whole blocks move first (st_move's
+        ; 0 from 24 on) and the runs run with n = 0.
+        ldi s11, #0
+        ldi s12, #0
+        yld(s4, ST_LL)
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, msnl
+        nop()
+        nop()
+        yld(s6, ST_EL)
+        alu s11, s5, s6, #OP_SUB
+msnl:   yld(s4, ST_RL)
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, msnr
+        nop()
+        nop()
+        yld(s6, ST_ER)
+        alu s12, s5, s6, #OP_SUB
+msnr:   ldi s6, #24
+        alu s4, s11, s6, #OP_SUB
+        ptst p3, s0, #LT4, #PTST
+        jmp #IF_NOT, #3, msfb
+        alu s4, s12, s6, #OP_SUB ; (delay slot)
+        nop()                   ; (delay slot)
+        ptst p3, s0, #LT4, #PTST
+        jmp #IF_NOT, #3, msfb
+        nop()
+        nop()
+        alu s3, s5, s0, #OP_ADD
+        yst(ST_EL)
+        yst(ST_ER)
+        jmp #ALWAYS, #0, msrl
+        nop()
+        nop()
+msfb:   st_moveto(ST_L, ST_EL, ST_LL)
         yld(s5, ST_TO)
         st_moveto(ST_R, ST_ER, ST_RL)
+        ldi s11, #0
+        ldi s12, #0
         ; the right is live once M/S has written it from a live left
-        yld(s3, ST_LL)
+msrl:   yld(s3, ST_LL)
         yld(s4, ST_RL)
         alu s3, s3, s4, #OP_ADD
         yst(ST_RL)
@@ -380,10 +418,7 @@ msrun:  ldy s9, e7              ; start
         x17.mve e6, s13
         ldy s4, e6
         alu s4, s4, s14, #OP_SUB
-        ptst p3, s0, #EQ4, #PTST ; kind 1
-        jmp #IF_NOT, #3, msrun
-        nop()
-        nop()
+        ptst p3, s0, #EQ4, #PTST ; p3 = M/S, kept through the setup (no p3 writes in it)
         ldi s4, #ST_L
         alu s4, s4, s9, #OP_ADD
         amov_e(2, s4)
@@ -394,26 +429,59 @@ msrun:  ldy s9, e7              ; start
         rset_k(R4, s4, ST_L)    ; R4 = the run's end in ST_L
         x02.aa A4, A4, R0, #2, A5, A0 ; the store pointers on the load pointers
         x02.aa A6, A6, R0, #2, A7, A0
-        ; l + r to ST_L, l - r to ST_R, two pairs a pass in nine bundles (runs are multiples of
-        ; 4): the next first pair loads in the back edge's slots (pk, A4 and A6 stepping; one
-        ; pair past the run is read and dropped), the loads' and stores' third slots make the
-        ; sums (pk, pks, x17 handbook §10). s2, s6, s9, s10 are free here (msrun reloads s9, s10).
-        pk(s1, A4, s0, s0, s0, 0, s0, s0, 0, 0) ; l0
-        pk(s5, A6, s0, s0, s0, 0, s0, s0, 0, 0) ; r0
-        jmp #ALWAYS, #0, msp
-        alu s7, s1, s5, #OP_ADD ; (delay slot) l0 + r0
+        jmp #IF_NOT, #3, mss
+        pk(s1, A4, s0, s0, s0, 0, s0, s0, 0, 0) ; (delay slot) l0, both loops'
         nop()                   ; (delay slot)
-msw:    pks(10, A7, 7, s1, s5, 0) ; ST_R = the last l1 - r1; s7 = l0 + r0
-msp:    pk(s2, A4, s0, s0, s0, 8, s1, s5, 5, 0) ; l1; s8 = l0 - r0
-        pk(s6, A6, s0, s0, s0, 0, s0, s0, 0, 0) ; r1
-        pks(7, A5, 9, s2, s6, 0) ; ST_L = l0 + r0; s9 = l1 + r1
-        pks(8, A7, 10, s2, s6, 5) ; ST_R = l0 - r0; s10 = l1 - r1
+        ; M/S: two pairs a pass, ten bundles. The loads' third slots move (code 7, asrrs by
+        ; s11 / s12: facts 627, 628, 730), the stores' make l' + r', l' - r' (pk, pks, x17
+        ; handbook §10); a pass stores the pass before's sums, so the first runs without stores
+        ; and the last pass's sums follow the loop. One pair past the run is read and dropped.
+        pk(s5, A6, s0, s0, s0, 0, s0, s0, 0, 0) ; r0
+        pk(s2, A4, s0, s0, s0, 1, s11, s1, 0, 7) ; l1; l0'
+        pk(s6, A6, s0, s0, s0, 5, s12, s5, 0, 7) ; r1; r0'
+        pk(s0, A0, s0, s0, s0, 7, s1, s5, 0, 0) ; s7 = l0' + r0'
+        pk(s0, A0, s0, s0, s0, 8, s1, s5, 5, 0) ; s8 = l0' - r0'
+        pk(s1, A4, s0, s0, s0, 3, s11, s2, 0, 7) ; the next l0; l1'
+        pk(s5, A6, s0, s0, s0, 4, s12, s6, 0, 7) ; the next r0; r1'
+msf:    pk(s2, A4, s0, s0, s0, 1, s11, s1, 0, 7) ; l1; l0'
+        pk(s6, A6, s0, s0, s0, 5, s12, s5, 0, 7) ; r1; r0'
+        pks(7, A5, 9, s3, s4, 0) ; the last pass's l0' + r0'; s9 = its l1' + r1'
+        pks(8, A7, 10, s3, s4, 5) ; its l0' - r0'; s10 = its l1' - r1'
+        pks(9, A5, 7, s1, s5, 0) ; its l1' + r1'; s7 = l0' + r0'
         pcond p3, R4, A4, #30   ; more: A4 != the end
-        pks(9, A5, 0, s0, s0, 0) ; ST_L = l1 + r1
-        jmp #3, #3, msw
-        pk(s1, A4, s0, s0, s0, 0, s0, s0, 0, 0) ; (delay slot) the next l0
-        pk(s5, A6, s0, s0, s0, 0, s0, s0, 0, 0) ; (delay slot) the next r0
-        pks(10, A7, 0, s0, s0, 0) ; ST_R = the run's last l1 - r1
+        pks(10, A7, 8, s1, s5, 5) ; its l1' - r1'; s8 = l0' - r0'
+        jmp #3, #3, msf
+        pk(s1, A4, s0, s0, s0, 3, s11, s2, 0, 7) ; (delay slot) the next l0; l1'
+        pk(s5, A6, s0, s0, s0, 4, s12, s6, 0, 7) ; (delay slot) the next r0; r1'
+        pks(7, A5, 9, s3, s4, 0)
+        pks(8, A7, 10, s3, s4, 5)
+        pks(9, A5, 0, s0, s0, 0)
+        pks(10, A7, 0, s0, s0, 0)
+        jmp #ALWAYS, #0, msrun
+        nop()
+        nop()
+        ; not M/S: both channels moved, l and r words interleaved, four pairs a pass in 18
+        ; bundles (st_move's pattern: each word moved in the next load's third slot, stored two
+        ; bundles on); one pair past the run is read and dropped
+mss:    pk(s3, A6, s0, s0, s0, 2, s11, s1, 0, 7) ; r0; l0'
+msl:    pk(s5, A4, s0, s0, s0, 4, s12, s3, 0, 7) ; l1; r0'
+        pks(2, A5, 0, s0, s0, 0)
+        pk(s7, A6, s0, s0, s0, 6, s11, s5, 0, 7) ; r1; l1'
+        pks(4, A7, 0, s0, s0, 0)
+        pk(s1, A4, s0, s0, s0, 8, s12, s7, 0, 7) ; l2; r1'
+        pks(6, A5, 0, s0, s0, 0)
+        pk(s3, A6, s0, s0, s0, 2, s11, s1, 0, 7) ; r2; l2'
+        pks(8, A7, 0, s0, s0, 0)
+        pk(s5, A4, s0, s0, s0, 4, s12, s3, 0, 7) ; l3; r2'
+        pks(2, A5, 0, s0, s0, 0)
+        pk(s7, A6, s0, s0, s0, 6, s11, s5, 0, 7) ; r3; l3'
+        pks(4, A7, 0, s0, s0, 0)
+        pcond p3, R4, A4, #30   ; more: A4 (past l3) != the end
+        pk(s1, A4, s0, s0, s0, 8, s12, s7, 0, 7) ; the next l0; r3'
+        pk(s3, A6, s0, s0, s0, 2, s11, s1, 0, 7) ; the next r0; its l0'
+        jmp #3, #3, msl
+        pks(6, A5, 0, s0, s0, 0) ; (delay slot)
+        pks(8, A7, 0, s0, s0, 0) ; (delay slot)
         jmp #ALWAYS, #0, msrun
         nop()
         nop()
