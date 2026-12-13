@@ -186,6 +186,12 @@ take:
         jmp #3, #3, done
         ldi s11, #-2            ; (delay slot)
         alu s12, s10, s14, #OP_SUB ; (delay slot) sh = avail - 1
+        sign_bit(x, XN, T)
+done:
+}
+
+; sign_bit(x, XN, T): spec_sign's read for a non-zero x, sh = avail - 1 in s12, s11 = -2.
+.macro sign_bit(x, XN, T) {
 need:   ptst p3, s0, #LT12, #PTST ; p3 = no bit cached
         jmp #IF_NOT, #3, have
         alu s13, s12, s9, #ASR  ; (delay slot) b = floor(c / 2^sh) (fact 774)
@@ -197,7 +203,6 @@ need:   ptst p3, s0, #LT12, #PTST ; p3 = no bit cached
         alu s12, s10, s14, #OP_SUB ; (delay slot) sh again
 have:   x02.vc s0, A0, A0, A0, A0, s0, x, T, T, #4, #2, #1, s9, s6, #5, #0, #0, #0, R0 ; s9 - (b << sh); T = -2b x
         x02.vc s0, A0, A0, A0, A0, s0, s12, s14, s10, #4, #(XN >> 2), #(XN & 3), x, T, #0, #0, #0, #0, R0 ; x - 2b x; avail = sh
-done:
 }
 
 ; spec_sign_t(x, XN, T): spec_sign with s11 = -2 already and huff_value1's take (take1) in its
@@ -208,17 +213,28 @@ done:
         jmp #3, #3, done
         alu s9, s9, s6, #OP_SUB ; (delay slot) take1
         alu s12, s10, s14, #OP_SUB ; (delay slot) sh = avail - 1
-need:   ptst p3, s0, #LT12, #PTST ; p3 = no bit cached
-        jmp #IF_NOT, #3, have
-        alu s13, s12, s9, #ASR  ; (delay slot) b = floor(c / 2^sh) (fact 774)
-        x02.vc s0, A0, A0, A0, A0, s0, s13, s11, T, #4, #1, #2, s12, s13, #0, #8, #7, #0, R0 ; (delay slot) s6 = b << sh (as getbits_s); T = -2b
-        refill_body()
-        ldi s13, #8
-        jmp #ALWAYS, #0, need
-        alu s10, s10, s13, #OP_ADD ; (delay slot) avail += 8
-        alu s12, s10, s14, #OP_SUB ; (delay slot) sh again
-have:   x02.vc s0, A0, A0, A0, A0, s0, x, T, T, #4, #2, #1, s9, s6, #5, #0, #0, #0, R0 ; s9 - (b << sh); T = -2b x
-        x02.vc s0, A0, A0, A0, A0, s0, s12, s14, s10, #4, #(XN >> 2), #(XN & 3), x, T, #0, #0, #0, #0, R0 ; x - 2b x; avail = sh
+        sign_bit(x, XN, T)
+done:
+}
+
+; spec_sign_t4(T): spec_sign_t on x = s4, tested in place (ptst reads s4).
+.macro spec_sign_t4(T) {
+        ptst p3, s0, #EQ4, #PTST ; zero: no sign bit
+        jmp #3, #3, done
+        alu s9, s9, s6, #OP_SUB ; (delay slot) take1
+        alu s12, s10, s14, #OP_SUB ; (delay slot) sh = avail - 1
+        sign_bit(s4, 4, T)
+done:
+}
+
+; spec_sign_r(x, XN, T): spec_sign with s11 = -2 already, s4 = HUFF_ROOT back in its first delay slot.
+.macro spec_sign_r(x, XN, T) {
+        alu s12, x, s0, #OP_ADD
+        ptst p3, s0, #EQ12, #PTST ; zero: no sign bit
+        jmp #3, #3, done
+        ldi s4, #HUFF_ROOT      ; (delay slot)
+        alu s12, s10, s14, #OP_SUB ; (delay slot) sh = avail - 1
+        sign_bit(x, XN, T)
 done:
 }
 
@@ -289,10 +305,10 @@ done:
 .macro spec_pair_u() {
         shr(12, s10, 2)         ; 0 iff avail <= 3
         huff_value1(EQ12)
-        pair()
-        spec_sign_t(s2, 2, s1)
-        spec_sign(s3, 3, s1)
-        spec_putn(2)
+        x02.vc s0, A0, A0, A0, A0, s4, s13, s15, s0, #4, #0, #3, s13, s8, #3, #0, #31, #0, R0 ; pair() with the first field in s4
+        spec_sign_t4(s1)
+        spec_putn(4)
+        spec_sign_r(s3, 3, s1)
         spec_last(3)
 }
 
