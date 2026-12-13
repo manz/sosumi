@@ -908,9 +908,10 @@ dqo:    yst(DQ_OB)
         yst(CUR + R_E)
 }
 
-; PNS for REC (mode 0), or for STR as a pair's right with STL its left (mode 1). Skipped when
-; REC has no noise band. The generator lives at XRNG between calls.
-.macro ak_pns(REC, MODE, ID, SKIP, CORE) {
+; PNS for REC (Y:[PN_MODE] 0), or for STR as a pair's right with STL its left (1), the core
+; leaving by Y:[AK_PNR] (ak_pnscore); both slots set by the caller. Skipped when REC has no
+; noise band. The generator lives at XRNG between calls.
+.macro ak_pns(REC, SKIP, CORE) {
         ak_hasbook(REC, 13, 13)
         ptst p3, s0, #EQ4, #PTST
         jmp #3, #3, SKIP
@@ -923,8 +924,6 @@ dqo:    yst(DQ_OB)
         yld(s3, REC + R_MAX)
         yst(PN_MAX)
         ak_win(PN_WIN, REC)
-        ldi s3, #MODE
-        yst(PN_MODE)
         ldi s3, #0
         yst(PN_MSP)
         yld(s3, REC + R_E)
@@ -935,17 +934,16 @@ dqo:    yst(DQ_OB)
         ak_offs(PN_OFF, REC)
         ak_ycopy(PN_BOOK, REC + R_BOOK, 128)
         ak_ycopy(PN_SF, REC + R_SF, 128)
-        ldi s4, #MODE
+        yld(s4, PN_MODE)
         ptst p3, s0, #EQ4, #PTST
         jmp #3, #3, tabs
         nop()
         nop()
         yld(s3, AK_MSP)
         yst(PN_MSP)
-tabs:   ldi s3, #ID
-        jmp #ALWAYS, #0, CORE
-        yat(AK_PNR)             ; (delay slot)
-        x17.sty e6, #3, #0      ; (delay slot)
+tabs:   jmp #ALWAYS, #0, CORE
+        nop()
+        nop()
 }
 
 ; After the core: REC's exponent back.
@@ -1361,14 +1359,11 @@ ak_parse:
         nop()
 ak_st:  ak_stereo()
 ak_nost:                        ; the right at PN_W = ST_R, the left at PN_L = ST_L
-        yld(s4, AK_CW)
-        ptst p3, s0, #EQ4, #PTST
-        jmp #3, #3, ak_pnr0
-        nop()
-        nop()
-        ak_pns(STR, 1, 1, ak_pnr, ak_pnc)
-ak_pnr0:
-        ak_pns(STR, 0, 1, ak_pnr, ak_pnc)
+        yld(s3, AK_CW)          ; mode 1 with a common window, else 0
+        yst(PN_MODE)
+        ldi s3, #1
+        yst(AK_PNR)
+        ak_pns(STR, ak_pnr, ak_pnc)
 ak_pr1: ak_pnsret(STR)
 ak_pnr: ak_hcopy(FIN, STR)
         yld(s3, AK_SLOT)
@@ -1387,7 +1382,11 @@ ak_left:                        ; a pair's left: its PNS, its words to ST_L, par
         jmp #IF_NOT, #3, ak_pd1
         nop()
         nop()
-        ak_pns(STL, 0, 0, ak_pd0, ak_pnc)
+        ldi s3, #0
+        yst(PN_MODE)
+        jmp #ALWAYS, #0, ak_pnl
+        yat(AK_PNR)             ; (delay slot)
+        x17.sty e6, #3, #0      ; (delay slot)
 ak_pr0: ak_pnsret(STL)
 ak_pd0: ak_xcopyf(ST_L, DQ_OUT, 1024)
 ak_pd1: ak_rload()
@@ -1421,7 +1420,19 @@ ak_end: jmp #ALWAYS, #0, ak_out
 ak_pnc: ak_pnscore(ak_pr0, ak_pr1, ak_pr2)
 
 ak_one: ak_rcopy(STL, CUR)
-        ak_pns(STL, 0, 2, ak_pd2, ak_pnc)
+        ldi s3, #0
+        yst(PN_MODE)
+        ldi s3, #2
+        yst(AK_PNR)
+ak_pnl: ak_pns(STL, ak_pls, ak_pnc) ; a pair's left (AK_PNR 0) or a lone channel (2)
+ak_pls: yld(s4, AK_PNR)         ; no noise band: on past the core's return
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, ak_pd0
+        nop()
+        nop()
+        jmp #ALWAYS, #0, ak_pd2
+        nop()
+        nop()
 ak_pr2: ak_pnsret(STL)
 ak_pd2:
         ak_hcopy(FIN, STL)
