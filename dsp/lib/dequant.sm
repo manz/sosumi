@@ -378,8 +378,8 @@ rec3:   ptst p3, s0, #EQ8, #PTST
         ; and -v at C - k, v made as the checked loop makes it (the sign factor's product is
         ; exact: -v for q < 0, rnd(v (2^23 - 1) / 2^23) for q > 0); two entries a pass, a and b
         x12.aset #6, R7         ; A12
-        aimm_e(2, DQ_LC - 1)    ; A4: C - k, down
-        aimm_e(4, DQ_LC + 1)    ; A8: C + k, up
+        x02.aa A4, A10, R0, #1, A0, A0 ; A4 = C - 1: C - k, down (A10 = C)
+        x02.aa A8, A10, R0, #0, A0, A0 ; A8 = C + 1: C + k, up
         alu s4, s8, s14, #OP_ADD
         alu s4, s14, s4, #ASR   ; ceil(M / 2) passes
         ldi s3, #-2
