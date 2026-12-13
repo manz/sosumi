@@ -40,15 +40,24 @@
         ptst p2, s0, #LT12, #PTST ; p2 = 0: the always-false predicate
 }
 
-.macro refill() {
+.macro refill_body() {
         x16.getb #7, #7         ; A15 <- the next 8 stream bits (783)
         ldi s13, #-8
         alu s9, s13, s9, #ASR   ; cache << 8 (alu asr, a negative count shifts left: fact 774)
         x02.asrc s13, A15       ; A15 + 1 (own-x02asrc; fresh from the read on, fact 789); A1 clobbered (795)
         alu s13, s13, s14, #OP_SUB ; the byte
         alu s9, s9, s13, #OP_ADD
+}
+
+; refill()'s last two bundles, which a jump's delay slots can take.
+.macro refill_end() {
         ldi s13, #8
         alu s10, s10, s13, #OP_ADD ; avail += 8
+}
+
+.macro refill() {
+        refill_body()
+        refill_end()
 }
 
 ; dst = floor(c / 2^sh) by alu's asr (fact 774), then the cache keeps c - dst * 2^sh. dst is
@@ -80,10 +89,9 @@ need:   alu s12, s10, s11, #OP_SUB ; sh = avail - k
         jmp #IF_NOT, #3, have
         alu s13, s12, s9, #ASR  ; (delay slot) floor(c / 2^sh), redone after a refill
         x02.vc s0, A0, A0, A0, A0, s0, s0, s0, s0, #1, #1, #2, s12, s13, #0, #8, #7, #0, R0 ; (delay slot) s6 = s13 << sh (as getbits_s)
-        refill()
+        refill_body()
         jmp #ALWAYS, #0, need
-        nop()
-        nop()
+        refill_end()            ; (delay slots)
 have:   x00.ctl #0, #5          ; ret
         alu s9, s9, s6, #OP_SUB ; (delay slot) the cache keeps the low sh bits
         alu s10, s12, s0, #OP_ADD ; (delay slot) avail = sh

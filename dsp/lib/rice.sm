@@ -100,10 +100,11 @@ ones:   x01.norm s4, s12
         alu s4, s4, s8, #OP_SUB ; (delay slot) base
 more:   alu s9, s0, s0, #OP_ADD ; the ones leave: the cache is empty
         alu s10, s0, s0, #OP_ADD
-        refill()                ; the run goes on into the next byte
+        refill_body()           ; the run goes on into the next byte
+        ldi s13, #8
         jmp #ALWAYS, #0, pfx
+        alu s10, s10, s13, #OP_ADD ; (delay slot) avail += 8
         ldi s12, #-24           ; (delay slot)
-        nop()                   ; (delay slot)
         ; the escape: 9 - (pre - c) of this pass's ones leave, then W raw bits, W <= 22:
         ; above 15 in two reads, 8 then W - 8
 esc:    alu s10, s13, s6, #OP_ADD
