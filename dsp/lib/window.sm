@@ -105,7 +105,8 @@ sl:     pkf(s3, A6, s5, s1, s4, 0, s0, s0, 0, 0, 2, R5) ; the next w; t w
 ; alternating between s1, s4 and s7, s6 (no bundle loads a register its product reads), so the
 ; first word goes ahead of the loop (pairs) and the last after it.
 kbd:    alu s12, s12, s14, #OP_SUB ; s12 is still T + COUNT
-        win_rset(s12, R4)       ; R4 = T + COUNT - 1
+        alu s12, s12, s14, #OP_SUB
+        win_rset(s12, R4)       ; R4 = T + COUNT - 2
         ldi s12, #-6
         ldy s3, e10
         x18.eagu e10, e10, #AGU_INC + FALL * (AGU_DEC - AGU_INC)
@@ -116,11 +117,10 @@ kl:     ldy s3, e10
         pks(5, A8, 0, s0, s0, 0)
         ldy s3, e10
         x18.eagu e10, e10, #AGU_INC + FALL * (AGU_DEC - AGU_INC)
-        pk(s1, A4, s5, s7, s6, 4, s12, s3, 0, 7)
-        pcond p3, R4, A4, #30   ; more: A4 != T + COUNT - 1 (two words a pass)
+        pcond p3, R4, A4, #30   ; more: A4 != T + COUNT - 2 before the pass's last load
         jmp #3, #3, kl
+        pk(s1, A4, s5, s7, s6, 4, s12, s3, 0, 7) ; (delay slot) two words a pass
         pks(5, A8, 0, s0, s0, 0) ; (delay slot)
-        nop()                   ; (delay slot)
         ldy s3, e10
         nop()
         pk(s7, A4, s5, s1, s4, 6, s12, s3, 0, 7)
