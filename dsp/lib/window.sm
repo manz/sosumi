@@ -221,7 +221,18 @@ done:
         pk(s6, A8, s0, s0, s0, 4, s9, s3, 0, 7) ; oB; wA
         pkn(s12, A5, s0, s0, s0, 3, s6, s7, 0, 4, 5) ; tA; vB
         pk(s13, A5, s0, s0, s0, 5, s10, s4, 0, 6) ; tB; yA
+        ; two pairs a pass: the first without the pcond and jmp, the second as before
 wo:     pk(s1, A8, s0, s0, s0, 8, s9, s3, 0, 7) ; oA; wB
+        x17.stys e7, #5, #0, e7, R6 ; PCM yA
+        pks(12, A9, 0, s0, s0, 0) ; OVL tA
+        pks(13, A9, 0, s0, s0, 0) ; OVL tB
+        pk(s2, A4, s0, s0, s0, 4, s10, s8, 0, 6) ; bA; yB (s4: wA is dead)
+        x17.stys e7, #4, #0, e7, R6 ; PCM yB
+        pkn(s7, A4, s0, s0, s0, 3, s1, s2, 0, 4, 5) ; bB; vA
+        pk(s6, A8, s0, s0, s0, 4, s9, s3, 0, 7) ; oB; wA
+        pkn(s12, A5, s0, s0, s0, 3, s6, s7, 0, 4, 5) ; tA; vB
+        pk(s13, A5, s0, s0, s0, 5, s10, s4, 0, 6) ; tB; yA
+        pk(s1, A8, s0, s0, s0, 8, s9, s3, 0, 7) ; oA; wB
         x17.stys e7, #5, #0, e7, R6 ; PCM yA
         pks(12, A9, 0, s0, s0, 0) ; OVL tA
         pks(13, A9, 0, s0, s0, 0) ; OVL tB
