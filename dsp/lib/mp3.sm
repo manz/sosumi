@@ -1222,21 +1222,39 @@ quad:   lde e7, #MP_I
         jmp #ALWAYS, #0, quad
         nop()
         nop()
-        ; zeros to 576
+        ; zeros to 576: C = 576 - MP_I words from A6, an even count (pairs, then quadruples); C / 2
+        ; passes of x03.rep (reference.md x03.rep, facts 263, 675) storing at A8 = A6 over the first
+        ; half and a pks at A9 = A6 + C / 2 in a delay slot over the second, x03's counter in e11,
+        ; the reader's YB_PTR after it
 tail:   lde e7, #MP_I
         ldy s1, e7
-        ldi s2, #0
-tl:     ldi s12, #576
-        alu s12, s1, s12, #OP_SUB
-        ptst p3, s0, #LT12, #PTST
-        jmp #IF_NOT, #3, done
+        ldi s12, #576
+        alu s12, s12, s1, #OP_SUB
+        ptst p3, s0, #LE12, #PTST ; none
+        jmp #3, #3, done
+        ldi s3, #0              ; (delay slot)
+        alu s4, s14, s12, #ASR  ; (delay slot) C / 2 (fact 774)
+        alu s12, s4, s14, #OP_SUB
+        ptst p3, s0, #EQ12, #PTST ; one pair
+        jmp #3, #3, one
         nop()
         nop()
-        spec_put(s2)
-        alu s1, s1, s14, #OP_ADD
-        jmp #ALWAYS, #0, tl
-        nop()
-        nop()
+        rset_k(R7, s4, 0)
+        x02.aa A9, A6, R7, #2, A0, A0 ; A6 + C / 2
+        x02.aa A8, A9, R7, #3, A0, A0 ; A6
+        ldi s12, #2
+        alu s12, s4, s12, #OP_SUB
+        x17.mve e11, s12        ; e11 = C / 2 - 1
+        alu s12, s0, s14, #OP_SUB
+        ptst p3, s0, #LT12, #PTST ; p3 = 1
+        x03.rep p3
+        pks(3, A9, 0, s0, s0, 0) ; (delay slot)
+        nop()                   ; (delay slot)
+        jmp #ALWAYS, #0, done
+        lde e11, #YB_PTR        ; (delay slot)
+        nop()                   ; (delay slot)
+one:    spec_putn(3)
+        spec_putn(3)
 done:
 }
 
