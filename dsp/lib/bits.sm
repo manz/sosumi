@@ -105,3 +105,26 @@ have:   x00.ctl #0, #5          ; ret
         nop()                   ; (delay slot)
         alu dst, s13, s0, #OP_ADD
 }
+
+; getbitc with k from a register (getbitr: s11 = src in the call's delay slot), from Y:[A]
+; (getbity: loaded in both delay slots) or already in s11 (getbitk). The same limits as getbitc.
+.macro getbitr(dst, src) {
+        x00.ctl #(gb_sub - dsp_entry), #4
+        alu s11, src, s0, #OP_ADD ; (delay slot)
+        nop()                   ; (delay slot)
+        alu dst, s13, s0, #OP_ADD
+}
+
+.macro getbity(dst, A) {
+        x00.ctl #(gb_sub - dsp_entry), #4
+        lde e6, #A              ; (delay slot)
+        ldy s11, e6             ; (delay slot)
+        alu dst, s13, s0, #OP_ADD
+}
+
+.macro getbitk(dst) {
+        x00.ctl #(gb_sub - dsp_entry), #4
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        alu dst, s13, s0, #OP_ADD
+}

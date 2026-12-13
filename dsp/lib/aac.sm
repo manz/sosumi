@@ -369,8 +369,7 @@ nb:     alu s3, s3, s2, #OP_ADD
 .macro ak_tnsparse() {
         ldi s13, #CUR + R_TREC - 1
         x17.mve e8, s13
-win:    yld(s11, AK_TNB)
-        getbits_s(s3)           ; n_filt
+win:    getbity(s3, AK_TNB)           ; n_filt
         x17.sty e8, #3, #0
         x18.eagu e8, e8, #AGU_INC
         alu s2, s3, s0, #OP_ADD
@@ -389,12 +388,10 @@ filt:   alu s4, s2, s0, #OP_ADD
         nop()
         nop()
         alu s2, s2, s14, #OP_SUB
-        yld(s11, AK_TNB + 1)
-        getbits_s(s3)           ; length
+        getbity(s3, AK_TNB + 1)           ; length
         x17.sty e8, #3, #0
         x18.eagu e8, e8, #AGU_INC
-        yld(s11, AK_TNB + 2)
-        getbits_s(s3)           ; order
+        getbity(s3, AK_TNB + 2)           ; order
         x17.sty e8, #3, #0
         x18.eagu e8, e8, #AGU_INC
         alu s7, s3, s0, #OP_ADD
@@ -416,8 +413,7 @@ coef:   alu s4, s7, s0, #OP_ADD
         nop()
         nop()
         alu s7, s7, s14, #OP_SUB
-        alu s11, s8, s0, #OP_ADD
-        getbits_s(s3)
+        getbitr(s3, s8)
         alu s12, s0, s8, #OP_SUB
         alu s12, s12, s14, #ASRRS ; 2^bits (fact 774)
         alu s4, s3, s3, #OP_ADD
@@ -1236,7 +1232,7 @@ ak_fil: getbitc(s1, 4)          ; count
         jmp #IF_NOT, #3, ak_skip
         nop()
         nop()
-        getbits(s3, 8)
+        getbitc(s3, 8)
         alu s1, s1, s3, #OP_ADD
         alu s1, s1, s14, #OP_SUB
 ak_skip:
@@ -1259,7 +1255,7 @@ ak_dse: getbitc(s2, 1)          ; data_byte_align_flag
         jmp #IF_NOT, #3, ak_dsea
         nop()
         nop()
-        getbits(s3, 8)
+        getbitc(s3, 8)
         alu s1, s1, s3, #OP_ADD
 ak_dsea:
         alu s4, s2, s0, #OP_ADD
@@ -1268,7 +1264,7 @@ ak_dsea:
         nop()
         nop()
         field(s5, s11, s10, 3, 5, 11) ; the unit starts word-aligned: avail mod 8 bits to the byte
-        getbits_s(s3)
+        getbitk(s3)
         jmp #ALWAYS, #0, ak_skip
         nop()
         nop()
