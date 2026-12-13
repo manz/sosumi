@@ -46,6 +46,7 @@ fn runs(comptime n2: usize, call: []const u8, seed: u64) !void {
         try h.stageImdct(&state, gpa, n2, map.at("REVL"));
         try h.stageSine(&state, gpa, 0x1000, 0x1400);
         try h.putY(&state, gpa, map.at("ESLOT"), e);
+        try h.putY(&state, gpa, map.at("IM_NOFU"), 1); // the fold here; window.zig tests it fused
         _ = try h.emu.runFrom(gpa, &state, prog, 0, 1 << 26);
         try testing.expect(state.halted);
         for (want, 0..) |v, k| {

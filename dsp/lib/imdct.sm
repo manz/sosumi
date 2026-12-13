@@ -40,6 +40,8 @@
 .const IM_GRPS = IM_Y + 3       ; the stage's groups, n4 / (4 l)
 .const IM_PJ   = IM_Y + 4       ; the stage's twiddles in TW
 .const IM_STG  = IM_Y + 5       ; stages left
+.const IM_FSH  = IM_Y + 6       ; the long fold left to the window (im_fuse): its right shift, or 0
+.const IM_NOFU = IM_Y + 7       ; the caller's: 0 when the window can take the long fold fused
 
 ; s10 = the OR of |X[BASE ..]| over COUNT words, a multiple of 8: pk loads with the third slot's
 ; |b| (x02.vc code 0 op 7, fact 730) and x18.or (952). It has max |x|'s top bit, all im_norm's
@@ -568,11 +570,50 @@ fin:
 ; OUT + n2 (docs/aac-mode0.md): OUT[0 .. n2) first (u's upper half), then OUT[3 n2 / 2 ..] from
 ; u's lower half over the upper, then OUT[n2 .. 3 n2 / 2) as that run reversed.
 .macro im_fold(N2, LOGN2, IN, OUT) {
+        im_fsh(LOGN2)
+        im_fbody(N2, IN, OUT)
+}
+
+; s6 = the fold's shift, scaled + E' - log2 n2 + 7. Uses s3.
+.macro im_fsh(LOGN2) {
         yld(s6, IM_SC)
         yld(s3, IM_EX)
         alu s6, s6, s3, #OP_ADD
         ldi s3, #7 - LOGN2
         alu s6, s6, s3, #OP_ADD
+}
+
+; The long fold, or none: when Y:[IM_NOFU] is 0 and the shift is a right shift n of 0 .. 23,
+; IM_FSH = n + 1 and u stays in IN for the window to fold as it reads (window.sm win_lfuse, the
+; same rshr(+-u, n) as here); otherwise IM_FSH = 0 and the fold runs. Uses im_fold's registers.
+.macro im_fuse(N2, LOGN2, IN, OUT) {
+        im_fsh(LOGN2)
+        yld(s4, IM_NOFU)
+        ptst p3, s0, #EQ4, #PTST
+        jmp #IF_NOT, #3, fold   ; not asked
+        alu s3, s14, s6, #OP_SUB ; (delay slot) n + 1 = 1 - sh
+        ldi s4, #25             ; (delay slot)
+        alu s4, s3, s4, #OP_SUB
+        ptst p3, s0, #LT4, #PTST
+        jmp #IF_NOT, #3, fold   ; n >= 24
+        alu s4, s3, s14, #OP_SUB ; (delay slot) n
+        nop()                   ; (delay slot)
+        ptst p3, s0, #LT4, #PTST
+        jmp #3, #3, fold        ; n < 0 (a left shift)
+        yat(IM_FSH)             ; (delay slot)
+        x17.sty e6, #3, #0      ; (delay slot) IM_FSH = n + 1 (fold rewrites it)
+        jmp #ALWAYS, #0, done
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+fold:   ldi s3, #0
+        yst(IM_FSH)
+        im_fbody(N2, IN, OUT)
+done:
+}
+
+
+; im_fold after im_fsh (s6 = the shift).
+.macro im_fbody(N2, IN, OUT) {
         aimm_o(4, OUT)
         aimm_e(4, IN + N2 / 2)
         rimm R4, #OUT + N2 / 2 - 1
@@ -613,6 +654,8 @@ done:   ldi s12, #0             ; OUT[n2 ..] = OUT[2 n2 - 1] falling, unshifted
 }
 
 .macro imdct(N2, N4, LOGN2, STAGES, IN, Z, OUT, PC, PS, PSTEP, F, REV, ESLOT) {
+        ldi s3, #0
+        yst(IM_FSH)             ; a silent block leaves the fold done (OUT cleared)
         im_norm(N2, IN, OUT, ESLOT, silent)
         im_pre(N2, N4, IN, PC, PS, PSTEP, REV)
         im_twgen(IN, F, N4 / 4)
@@ -622,7 +665,7 @@ done:   ldi s12, #0             ; OUT[n2 ..] = OUT[2 n2 - 1] falling, unshifted
         im_r2(N4, Z)
         im_r4(N4, Z, IN, 2, (STAGES / 2))
         im_post(N2, N4, Z, IN, F)
-        im_fold(N2, LOGN2, IN, OUT)
+        im_fuse(N2, LOGN2, IN, OUT)
 silent: ldi s15, #16
 }
 

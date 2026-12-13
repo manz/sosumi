@@ -1091,7 +1091,7 @@ done:
         jmp #ALWAYS, #0, done
         nop()
         nop()
-wl:     win_long(WORK)
+wl:     win_long(WORK, DQ_OUT)
         jmp #ALWAYS, #0, done
         nop()
         nop()
@@ -1124,8 +1124,12 @@ done:
         ak_halves()
         ak_isshort(FIN)
         jmp #3, #3, ishort
-        nop()
-        nop()
+        yld(s4, FIN + R_WS)     ; (delay slots) only_long ...
+        yld(s3, WIN_R)
+        x18.or s4, s4, s3
+        yld(s3, WIN_F)
+        x18.or s3, s4, s3       ; ... with both shapes sine: 0, the fold fused (win_long)
+        yst(IM_NOFU)
         imdct(1024, 512, 10, 9, DQ_OUT, WORK, WORK, SINE + 1023, SINE, 2, SINE4, REVL, ESLOT)
         ak_slot()
         ak_window()

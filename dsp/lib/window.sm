@@ -216,74 +216,102 @@ wo:     pk(s6, A8, s0, s0, s0, 0, s0, s0, 0, 0)
 
 
 
-; only_long: both halves long. Both sine: one fused pass (win_lsine); otherwise in place, then
-; win_out.
-.macro win_long(T) {
-        yld(s4, WIN_R)
-        yld(s5, WIN_F)
-        x18.or s4, s4, s5
+; only_long: both halves long. With the fold left to the window (imdct.sm im_fuse: IM_FSH,
+; both shapes sine), one fused pass over u at U (win_lfuse); otherwise in place, then win_out.
+.macro win_long(T, U) {
+        yld(s3, IM_FSH)
+        alu s4, s3, s0, #OP_ADD
         ptst p3, s0, #EQ4, #PTST
-        jmp #IF_NOT, #3, kbd
+        jmp #3, #3, slow
         nop()
         nop()
-        win_lsine(T)
+        win_lfuse(U)
         jmp #ALWAYS, #0, done
         nop()
         nop()
-kbd:    win_call(T, wm_lr)
+slow:   win_call(T, wm_lr)
         win_call(T + 1024, wm_lf)
         call(wo_sub)            ; win_out(WIN_T): T is WIN_T at every caller
 done:
 }
 
-; only_long with both shapes sine, one pass over k < 1024 (the same products and sums as
-; win_mulr's two halves and win_out): PCM[k] = clamp(rshr(OVL[k] + rnd(T[k] r), 5)),
-; OVL[k] = rnd(T[1024 + k] f), r = rshr(SINE[k], 2), f = rshr(SINE[1023 - k], 2).
-; Sample k's five loads (F: t, its window word, the second half's word and its window word,
-; the overlap) carry sample k - 1's sum, clamp and second product in their third and product
-; slots; its two stores (B: the new overlap at A9, the PCM word at e7) follow. F(0) goes first,
-; then F(k) B(k - 1) four at a time; F(1024) reads one word past each run, unused.
-; Uses s1 .. s13, e6, e7, R4, R7, A4, A6, A8 .. A10, A12, p3.
-.macro win_lsine(T) {
-        aimm_e(2, T)
-        aimm_e(5, T + 1024)
+; only_long, both shapes sine, from the IMDCT's u at U in one pass, n = Y:[IM_FSH] - 1 (0 .. 23):
+; the fold (imdct.sm im_fold: t[k] = rshr(u[512 + k], n) for k < 512, rshr(-u[1535 - k], n)
+; above; t[1024 + k] = rshr(-u[511 - k], n), rshr(-u[k - 512], n) above), the two halves
+; (window.zig block) and the overlap and PCM (window.zig synth). The pair k = j, k' = 1023 - j
+; (j < 512) shares a = u[512 + j] (t[k] = xa, t[k'] = xn), b = u[511 - j] (t[1024 + k] =
+; t[1024 + k'] = xb) and the sine words s = SINE[j], c = SINE[1023 - j] (r_k = f_k' = rs =
+; rshr(s, 2), f_k = r_k' = rc = rshr(c, 2)): six loads, two overlap stores and two PCM stores a
+; pair. The multiply slot shifts by n as rnd(x -K), -K = -2^(23 - n), so xn = rnd(a -K), xb =
+; rnd(b -K), xa = rnd(-a -K) with -a = rnd(a -2^23) exact (the multiply rounds half up, as
+; asrrs; |u| < 2^23); rs = rnd(s 2^21).
+; One pair a pass (13 bundles, its stores a pass later); win_fpro is pass 0 without the stores,
+; the last pass's loads read one word past each run, unused. Scheduled by machine: s1 .. s7
+; values, s10 -K, s11 -2^23, s12 2^21, s13 -8, s15 8 (16 again after). A4 / A5 u up / down, A6 /
+; A7 SINE up / down, A8 / A10 the overlap up / down, A9 / A11 its stores, e7 / e8 PCM up / down.
+.macro win_lfuse(U) {
+        aimm_e(2, U + 512)
+        aimm_o(2, U + 511)
         aimm_e(3, SINE)
-        aimm_e(6, SINE + 1023)
+        aimm_o(3, SINE + 1023)
         win_a8ovl()
-        x02.aa A8, A8, R0, #2, A9, A0 ; A9 stores where A8 loaded
+        x02.aa A8, A8, R0, #2, A9, A0 ; A9 stores where A8 loads
+        yld(s3, WIN_OVL)
+        ldi s4, #1023
+        alu s3, s3, s4, #OP_ADD
+        amov_e(5, s3)           ; A10 = OVL + 1023
+        x02.aa A10, A10, R0, #2, A11, A0
         win_pcm()
-        ldi s9, #-8
-        ldi s10, #8
-        ldi s12, #2
-        rimm R7, #1
-        rimm R4, #T + 1025      ; A4 after F(1024)
-        win_lsf()
-lsl:    win_lsf()
-        win_lsb()
-        win_lsf()
-        win_lsb()
-        win_lsf()
-        win_lsb()
-        win_lsf()
-        pcond p3, R4, A4, #30   ; more: A4 != T + 1025
-        jmp #3, #3, lsl
-        win_lsb()               ; (delay slots)
+        yld(s12, WIN_PCM)
+        ldi s13, #2046
+        alu s12, s12, s13, #OP_ADD
+        x17.mve e8, s12         ; e8 = PCM[1023]
+        rimm R5, #-2
+        rimm R4, #U + 1025      ; A4 at the last pass's pcond
+        yld(s3, IM_FSH)
+        ldi s12, #-24
+        alu s12, s3, s12, #OP_ADD ; n - 23
+        ldi s11, #-1
+        alu s10, s12, s11, #ASRRS ; -K = -1 << (23 - n)
+        ldi s12, #-23
+        alu s11, s12, s11, #ASRRS ; -2^23
+        ldi s12, #-21
+        alu s12, s12, s14, #ASRRS ; 2^21
+        ldi s13, #-8
+        ldi s15, #8
+        win_pk(s2, A4, s0, s0, s0, 1, s5, s7, 0, 4, 5, 0) ; a
+        win_pk(s0, A0, s5, s2, s11, 0, s0, s0, 0, 0, 0, 0) ; -a
+        win_pk(s1, A6, s5, s5, s10, 6, s13, s1, 0, 7, 0, 0) ; s; xa
+        win_pk(s0, A0, s1, s1, s12, 0, s0, s0, 0, 0, 0, 0) ; rs
+        win_pk(s4, A7, s3, s5, s1, 5, s15, s6, 0, 6, 0, 1) ; c; p = rnd(xa rs)
+        win_pk(s4, A8, s5, s2, s10, 2, s0, s4, 0, 4, 2, 0) ; o; xn; rc
+        win_pk(s3, A5, s5, s5, s2, 4, s3, s4, 0, 4, 5, 1) ; b; p' = rnd(xn rc); v = rshr(p + o, 5)
+        win_pk(s0, A0, s6, s3, s10, 3, s13, s4, 0, 7, 0, 0) ; xb; w = sat(v << 8)
+        win_pk(s7, A10, s4, s6, s2, 3, s15, s3, 0, 6, 0, 1) ; o'; q = rnd(xb rc); y = w >> 8
+loop:   win_pk(s2, A4, s5, s6, s1, 1, s5, s7, 0, 4, 5, 0) ; a; q' = rnd(xb rs); v' = rshr(p' + o', 5)
+        win_pst(5, A11, s5, s2, s11, 1) ; OVL[k'] = q'; -a
+        win_pk(s1, A6, s5, s5, s10, 6, s13, s1, 0, 7, 0, 0) ; s; xa; w' = sat(v' << 8)
+        win_pst(4, A9, s1, s1, s12, 0) ; OVL[k] = q; rs
+        x17.stys e7, #3, #0, e7, R6 ; PCM[k] = y
+        win_pk(s4, A7, s3, s5, s1, 5, s15, s6, 0, 6, 0, 1) ; c; p; y' = w' >> 8
+        x17.stys e8, #5, #0, e8, R5 ; PCM[k'] = y'
+        win_pk(s4, A8, s5, s2, s10, 2, s0, s4, 0, 4, 2, 0) ; o; xn; rc
+        pcond p3, R4, A4, #30   ; more: A4 != U + 1025
+        win_pk(s3, A5, s5, s5, s2, 4, s3, s4, 0, 4, 5, 1) ; b; p'; v
+        jmp #3, #3, loop
+        win_pk(s0, A0, s6, s3, s10, 3, s13, s4, 0, 7, 0, 0) ; (delay slot) xb; w
+        win_pk(s7, A10, s4, s6, s2, 3, s15, s3, 0, 6, 0, 1) ; (delay slot) o'; q; y
+        ldi s15, #16
 }
 
-; F(k): sample k's loads, beside sample k - 1's v = rshr(o + p1, 5) (code 4), p2 = rnd(t2 f),
-; v << 8 saturated (code 7 by s9 = -8), >> 8 (code 6 by s10 = 8: the clamp, fact 774).
-.macro win_lsf() {
-        pkn(s1, A4, s8, s11, s2, 7, s5, s6, 0, 4, 5) ; t; p2 (k - 1); v = rshr(p1 + o, 5)
-        pkf(s3, A6, s0, s0, s0, 7, s9, s7, 0, 7, 2, R7) ; r'; v << 8, saturated
-        pk(s11, A10, s0, s0, s0, 4, s12, s3, 0, 7) ; t2; r = rshr(r', 2)
-        pkf(s13, A12, s5, s1, s4, 7, s10, s7, 0, 6, 3, R7) ; f'; p1 = rnd(t r); v >> 8
-        pk(s6, A8, s0, s0, s0, 2, s12, s13, 0, 7) ; o; f = rshr(f', 2)
+; win_lfuse's x02.vc (mem.sm pk with pkn's N and pkf's FN, R0).
+.macro win_pk(LD, LA, MD, MA, MB, XD, XA, XB, OP, CODE, N, FN) {
+        x02.vc LD, LA, LA, A0, LA, MD, MA, MB, s0, #1, #(XD >> 2), #(XD & 3), XA, XB, #OP, #N, #CODE, #FN, R0
 }
 
-; B(k - 1): the new overlap word, then the PCM word.
-.macro win_lsb() {
-        pks(8, A9, 0, s0, s0, 0)
-        x17.stys e7, #7, #0, e7, R6
+; win_lfuse's x02.vs: X:[SA] <- s<SN>, SA stepped by FN, beside MD = rnd(MA MB) (dequant.sm's form).
+.macro win_pst(SN, SA, MD, MA, MB, FN) {
+        x02.vs s0, SA, SA, A0, SA, MD, MA, MB, s0, #1, #0, #0, s0, s0, #0, #0, #(SN & 7), #(SN >> 3), #FN, R0
 }
 
 
