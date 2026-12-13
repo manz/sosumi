@@ -445,7 +445,7 @@ wnext:  alu s1, s1, s14, #OP_SUB
         lde e12, #AK_WTAB       ; e12: the table's word, reread past each codeword
         ldy s1, e12
         ldi s4, #HUFF_ROOT      ; s4: the root width, kept across codewords
-        ldi s8, #31             ; the fields' mask, kept across codewords
+        ldi s11, #3             ; spec_quad_s's field mask, kept across codewords
         huff_peek()
 more:
         spec_quad_s()

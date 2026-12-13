@@ -270,21 +270,20 @@ done:
 }
 
 ; quad: s2, s3, s5, s7 <- the four 2-bit fields of the value, first value first: shifts and
-; x18.and masks (reference.md x18.and). Uses s1, s12.
-.macro quad() {
-        huff_value1()
-        ldi s12, #3
-        x18.and s7, s13, s12
+; x18.and masks (reference.md x18.and) by M = 3. Uses s1.
+.macro quad(M) {
+        x18.and s7, s13, M
         shr(1, s13, 2)
-        x18.and s5, s1, s12
+        x18.and s5, s1, M
         shr(1, s13, 4)
-        x18.and s3, s1, s12
+        x18.and s3, s1, M
         shr(2, s13, 6)
 }
 
-; Books 1, 2: four signed values, offset 1.
+; Books 1, 2: four signed values, offset 1. s11 = 3 (the loop's: these books read no sign bits).
 .macro spec_quad_s() {
-        quad()
+        huff_value1()
+        quad(s11)
         alu s2, s2, s14, #OP_SUB
         spec_putx(2, 3, s3, s14, 5) ; each next value's offset beside a store
         spec_putx(3, 5, s5, s14, 5)
@@ -294,7 +293,9 @@ done:
 
 ; Books 3, 4: four magnitudes, then sign bits.
 .macro spec_quad_u() {
-        quad()
+        huff_value1()
+        ldi s12, #3
+        quad(s12)
         spec_sign(s2, 2, s1)
         spec_sign(s3, 3, s1)
         spec_sign(s5, 5, s1)
