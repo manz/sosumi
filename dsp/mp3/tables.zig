@@ -303,9 +303,9 @@ pub fn put(st: anytype, gpa: std.mem.Allocator, comptime at: fn (comptime []cons
     const H = ref.dsp.mp3.hybrid;
     for (hybridTable(), 0..) |v, i| try st.x_mem.put(gpa, at("MP_XHT") + @as(u32, @intCast(i)), @as(u24, @bitCast(v)));
     for (H.cs, H.ca, 0..) |c, a, i| {
-        try st.x_mem.put(gpa, at("MP_XAL") + @as(u32, @intCast(3 * i)), @as(u24, @bitCast(c)));
-        try st.x_mem.put(gpa, at("MP_XAL") + @as(u32, @intCast(3 * i + 1)), @as(u24, @bitCast(a)));
-        try st.x_mem.put(gpa, at("MP_XAL") + @as(u32, @intCast(3 * i + 2)), @as(u24, @bitCast(-a)));
+        try st.x_mem.put(gpa, at("MP_XAL") + @as(u32, @intCast(i)), @as(u24, @bitCast(c)));
+        try st.x_mem.put(gpa, at("MP_XAL") + @as(u32, @intCast(8 + i)), @as(u24, @bitCast(a)));
+        try st.x_mem.put(gpa, at("MP_XAL") + @as(u32, @intCast(16 + i)), @as(u24, @bitCast(-a)));
     }
     const Y = ref.dsp.mp3.synth;
     var xn = at("MP_XN");

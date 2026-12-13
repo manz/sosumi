@@ -752,7 +752,7 @@ done:
 .const MP_XZ   = 0x1128         ; X: scratch: y[36] at +0, y12 at +36, a window's x at +48;
                                 ; reorder's band triple at +0 (<= 198)
 .const MP_XHT  = 0x0F48         ; X: the IMDCTs' tables, Q23, 100 words (dsp/mp3/tables.zig)
-.const MP_XAL  = 0x110E         ; X: alias butterflies [8][cs, ca, -ca], Q23
+.const MP_XAL  = 0x110E         ; X: alias butterflies cs[8], ca[8], -ca[8], Q23
 ; Mode 1's Y (fact 961; specs/mp3.md): the ring's one slot at 0x80..0x97F, tables and state
 ; from 0x980 below the DSP-only window 0x1780..0x187F, which holds the reservoir (MP_RB).
 .const MP_IE   = 0x1146         ; lib/dequant.sm's DQ_IE, here (dq_mant_at)
@@ -2013,7 +2013,14 @@ done:
 }
 
 ; Alias reduction across the first s1 subband boundaries (twin `antialias`): lo = rshr(2 bu cs
-; - 2 bd ca, 24), hi = rshr(2 bd cs + 2 bu ca, 24). Lines at s2. Uses s1..s13, A8..A11, R5.
+; - 2 bd ca, 24), hi = rshr(2 bd cs + 2 bu ca, 24), each a two-tap x03 sum (the first product
+; alone never saturates, so the pair's order does not matter). Lines at s2. A boundary a pass,
+; its eight butterflies eight bundles each: four taps, each reloading its own operand for the next
+; butterfly (-ca A8, bd A11, cs A9, ca A10; X:MP_XAL's cs[8], ca[8], -ca[8]), bu's load at A12
+; beside rshr's asr, and the previous butterfly's lo / hi stored at A13 / A15 beside rshr's
+; subtractions. The streams step 1 (bu, lo down), the last load of a boundary to the next one's
+; first (tables -7, R1; bu +25, R2; bd +11, R3). The loop ends on A11 = R5. Uses s1..s13,
+; A8..A15, R1..R3, R5, R7, p3.
 .macro mp3_alias() {
         alu s12, s1, s0, #OP_ADD
         ptst p3, s0, #LE12, #PTST
@@ -2021,55 +2028,97 @@ done:
         nop()
         nop()
         ldi s12, #17
-        alu s2, s2, s12, #OP_ADD ; the first boundary's lo
-        mp3_put(MP_HSB, 1)      ; boundaries left
-        mp3_put(MP_HSRC, 2)
-ab:     lde e7, #MP_HSRC
-        ldy s2, e7
-        amov(A8, s2)
-        alu s2, s2, s14, #OP_ADD
-        amov(A9, s2)
-        ldi s12, #17
-        alu s2, s2, s12, #OP_ADD
-        mp3_put(MP_HSRC, 2)
-        aimm(A10, MP_XAL)
-        ldi s9, #8
-bf:     x19.xrd s1, #8          ; bu
-        x19.xrd s5, #9          ; bd
-        x19.xrd s4, #10         ; cs
-        x02.ainc #10, #10
-        x19.xrd s6, #10         ; ca
-        x02.ainc #10, #10
-        x19.xrd s7, #10         ; -ca
-        x02.ainc #10, #10
-        alu s8, s1, s0, #OP_ADD
-        alu s10, s5, s0, #OP_ADD
-        x03.tap0 s1, #11, s4, s2, s3 ; 2 bu cs
-        x03.tap s5, #11, s7, s2, s3 ; - 2 bd ca
-        x03.tap0 s10, #11, s4, s11, s13 ; 2 bd cs
-        x03.tap s8, #11, s6, s11, s13 ; + 2 bu ca
-        alu s8, s13, s0, #OP_ADD
-        mp3_rd24(s1, s2, s3)
-        mp3_rd24(s5, s11, s8)
-        stx A8, s1
-        stx A9, s5
-        x02.aa A8, A8, R0, #1, A0, A0 ; A8 - 1
-        x02.ainc #9, #9
-        alu s9, s9, s14, #OP_SUB
-        alu s12, s9, s0, #OP_ADD
-        ptst p3, s0, #EQ12, #PTST
-        jmp #IF_NOT, #3, bf
-        nop()
-        nop()
-        lde e7, #MP_HSB
-        ldy s1, e7
-        alu s1, s1, s14, #OP_SUB
-        mp3_put(MP_HSB, 1)
-        alu s12, s1, s0, #OP_ADD
-        ptst p3, s0, #EQ12, #PTST
-        jmp #IF_NOT, #3, ab
-        nop()
-        nop()
+        alu s3, s2, s12, #OP_ADD ; the first boundary's bu
+        amov(A12, s3)
+        amov(A13, s3)
+        alu s3, s3, s14, #OP_ADD ; its bd
+        amov(A11, s3)
+        amov(A15, s3)
+        ldi s12, #18
+        x18.mpy s4, s0, s1, s12
+        alu s4, s4, s2, #OP_ADD
+        rset_k(R5, s4, 19)      ; A11 after the last boundary (the next one's second bd)
+        aimm_e(4, MP_XAL + 16)  ; A8: -ca
+        aimm_o(4, MP_XAL)       ; A9: cs
+        aimm_e(5, MP_XAL + 8)   ; A10: ca
+        rimm R1, #7
+        rimm R2, #25
+        rimm R3, #11
+        ldi s13, #23
+        pk(s5, A8, s0, s0, s0, 0, s0, s0, 0, 0) ; -ca
+        pk(s2, A11, s0, s0, s0, 0, s0, s0, 0, 0) ; bd
+        pk(s3, A9, s0, s0, s0, 0, s0, s0, 0, 0) ; cs
+        pk(s4, A10, s0, s0, s0, 0, s0, s0, 0, 0) ; ca
+        pkf(s1, A12, s0, s0, s0, 0, s0, s0, 0, 0, 1, R0) ; bu
+bf:
+        x03.tap0a s5, #8, s2, s6, s8, #0, R0 ; 2 bd -ca; the next -ca
+        x03.tap0a s2, #11, s3, s9, s10, #0, R0 ; 2 bd cs; the next bd
+        x03.tapa s3, #9, s1, s6, s8, #0, R0 ; + 2 bu cs; the next cs
+        x03.tapa s4, #10, s1, s9, s10, #0, R0 ; + 2 bu ca; the next ca
+        pkf(s1, A12, s0, s0, s0, 8, s13, s8, 0, 6, 1, R0) ; the next bu; -1 when lo < 0 (mp3_rd24)
+        pk(s0, A0, s0, s0, s0, 11, s6, s8, 5, 0) ; lo
+        pk(s0, A0, s0, s0, s0, 10, s13, s10, 0, 6) ; -1 when lo < 0
+        pk(s0, A0, s0, s0, s0, 12, s9, s10, 5, 0) ; hi
+        x03.tap0a s5, #8, s2, s6, s8, #0, R0 ; 2 bd -ca; the next -ca
+        x03.tap0a s2, #11, s3, s9, s10, #0, R0 ; 2 bd cs; the next bd
+        x03.tapa s3, #9, s1, s6, s8, #0, R0 ; + 2 bu cs; the next cs
+        x03.tapa s4, #10, s1, s9, s10, #0, R0 ; + 2 bu ca; the next ca
+        pkf(s1, A12, s0, s0, s0, 8, s13, s8, 0, 6, 1, R0) ; the next bu; -1 when lo < 0 (mp3_rd24)
+        pksf(11, A13, 11, s6, s8, 5, 1, R0) ; the last lo; lo
+        pk(s0, A0, s0, s0, s0, 10, s13, s10, 0, 6) ; -1 when lo < 0
+        pksf(12, A15, 12, s9, s10, 5, 0, R0) ; the last hi; hi
+        x03.tap0a s5, #8, s2, s6, s8, #0, R0 ; 2 bd -ca; the next -ca
+        x03.tap0a s2, #11, s3, s9, s10, #0, R0 ; 2 bd cs; the next bd
+        x03.tapa s3, #9, s1, s6, s8, #0, R0 ; + 2 bu cs; the next cs
+        x03.tapa s4, #10, s1, s9, s10, #0, R0 ; + 2 bu ca; the next ca
+        pkf(s1, A12, s0, s0, s0, 8, s13, s8, 0, 6, 1, R0) ; the next bu; -1 when lo < 0 (mp3_rd24)
+        pksf(11, A13, 11, s6, s8, 5, 1, R0) ; the last lo; lo
+        pk(s0, A0, s0, s0, s0, 10, s13, s10, 0, 6) ; -1 when lo < 0
+        pksf(12, A15, 12, s9, s10, 5, 0, R0) ; the last hi; hi
+        x03.tap0a s5, #8, s2, s6, s8, #0, R0 ; 2 bd -ca; the next -ca
+        x03.tap0a s2, #11, s3, s9, s10, #0, R0 ; 2 bd cs; the next bd
+        x03.tapa s3, #9, s1, s6, s8, #0, R0 ; + 2 bu cs; the next cs
+        x03.tapa s4, #10, s1, s9, s10, #0, R0 ; + 2 bu ca; the next ca
+        pkf(s1, A12, s0, s0, s0, 8, s13, s8, 0, 6, 1, R0) ; the next bu; -1 when lo < 0 (mp3_rd24)
+        pksf(11, A13, 11, s6, s8, 5, 1, R0) ; the last lo; lo
+        pk(s0, A0, s0, s0, s0, 10, s13, s10, 0, 6) ; -1 when lo < 0
+        pksf(12, A15, 12, s9, s10, 5, 0, R0) ; the last hi; hi
+        x03.tap0a s5, #8, s2, s6, s8, #0, R0 ; 2 bd -ca; the next -ca
+        x03.tap0a s2, #11, s3, s9, s10, #0, R0 ; 2 bd cs; the next bd
+        x03.tapa s3, #9, s1, s6, s8, #0, R0 ; + 2 bu cs; the next cs
+        x03.tapa s4, #10, s1, s9, s10, #0, R0 ; + 2 bu ca; the next ca
+        pkf(s1, A12, s0, s0, s0, 8, s13, s8, 0, 6, 1, R0) ; the next bu; -1 when lo < 0 (mp3_rd24)
+        pksf(11, A13, 11, s6, s8, 5, 1, R0) ; the last lo; lo
+        pk(s0, A0, s0, s0, s0, 10, s13, s10, 0, 6) ; -1 when lo < 0
+        pksf(12, A15, 12, s9, s10, 5, 0, R0) ; the last hi; hi
+        x03.tap0a s5, #8, s2, s6, s8, #0, R0 ; 2 bd -ca; the next -ca
+        x03.tap0a s2, #11, s3, s9, s10, #0, R0 ; 2 bd cs; the next bd
+        x03.tapa s3, #9, s1, s6, s8, #0, R0 ; + 2 bu cs; the next cs
+        x03.tapa s4, #10, s1, s9, s10, #0, R0 ; + 2 bu ca; the next ca
+        pkf(s1, A12, s0, s0, s0, 8, s13, s8, 0, 6, 1, R0) ; the next bu; -1 when lo < 0 (mp3_rd24)
+        pksf(11, A13, 11, s6, s8, 5, 1, R0) ; the last lo; lo
+        pk(s0, A0, s0, s0, s0, 10, s13, s10, 0, 6) ; -1 when lo < 0
+        pksf(12, A15, 12, s9, s10, 5, 0, R0) ; the last hi; hi
+        x03.tap0a s5, #8, s2, s6, s8, #3, R1 ; 2 bd -ca; the next -ca
+        x03.tap0a s2, #11, s3, s9, s10, #2, R3 ; 2 bd cs; the next bd
+        x03.tapa s3, #9, s1, s6, s8, #3, R1 ; + 2 bu cs; the next cs
+        x03.tapa s4, #10, s1, s9, s10, #3, R1 ; + 2 bu ca; the next ca
+        pkf(s1, A12, s0, s0, s0, 8, s13, s8, 0, 6, 2, R2) ; the next bu; -1 when lo < 0 (mp3_rd24)
+        pksf(11, A13, 11, s6, s8, 5, 1, R0) ; the last lo; lo
+        pk(s0, A0, s0, s0, s0, 10, s13, s10, 0, 6) ; -1 when lo < 0
+        pksf(12, A15, 12, s9, s10, 5, 0, R0) ; the last hi; hi
+        x03.tap0a s5, #8, s2, s6, s8, #0, R0 ; 2 bd -ca; the next -ca
+        x03.tap0a s2, #11, s3, s9, s10, #0, R0 ; 2 bd cs; the next bd
+        x03.tapa s3, #9, s1, s6, s8, #0, R0 ; + 2 bu cs; the next cs
+        x03.tapa s4, #10, s1, s9, s10, #0, R0 ; + 2 bu ca; the next ca
+        pkf(s1, A12, s0, s0, s0, 8, s13, s8, 0, 6, 1, R0) ; the next bu; -1 when lo < 0 (mp3_rd24)
+        pksf(11, A13, 11, s6, s8, 5, 1, R0) ; the last lo; lo
+        pk(s0, A0, s0, s0, s0, 10, s13, s10, 0, 6) ; -1 when lo < 0
+        pksf(12, A15, 12, s9, s10, 5, 0, R0) ; the last hi; hi
+        pcond p3, R5, A11, #30  ; more: A11 != R5
+        jmp #3, #3, bf
+        pksf(11, A13, 0, s0, s0, 0, 2, R2) ; (delay slot) lo, then the next boundary's
+        pksf(12, A15, 0, s0, s0, 0, 2, R3) ; (delay slot) hi, then the next boundary's
 done:
 }
 
