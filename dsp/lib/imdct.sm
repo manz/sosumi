@@ -197,33 +197,40 @@ pre:    im_pre5(N2, IN)         ; two points a pass
 ; shift from the outputs the stage before tracked (im_dec), and its loads apply it. Loads are
 ; x03.tap0 into s0's product (a pure X load and step, fact 709); x02.ainc steps the stores.
 
-; Radix 2 over adjacent pairs, N4 / 2 butterflies, 19 bundles each: the loads shift (pk, x02.vc
-; code 7, fact 730), the stores make the sums and |x| in their third slots (pks), x18.or tracks
-; (952), A4 loading and A10 storing in place until A4 reaches R4. Uses s1, s3..s5, s7..s9, s13,
-; A4, A10, R4.
+; Radix 2 over adjacent pairs, N4 / 2 butterflies, 14 bundles each: the loads shift in the
+; multiply slot (rnd(x K), K = 2^(23 - sh) or 2^23 - 1 at sh = 0, as im_r4), the stores take
+; |x| in place in their third slots (code 0 m 7, fact 238), and the next butterfly's loads OR
+; those into s15 (code 31 m 2, fact 628), A4 loading and A10 storing in place until A4 reaches
+; R4. Uses s1, s3..s9, A4, A10, R4.
 .macro im_r2(N4, Z) {
         aimm_e(2, Z)
         aimm_e(5, Z)
         rimm R4, #Z + 2 * N4
-r2:     pk(s1, A4, s0, s0, s0, 0, s0, s0, 0, 0) ; ar
-        pk(s3, A4, s0, s0, s0, 1, s6, s1, 0, 7) ; ai; ar >>= s6
-        pk(s5, A4, s0, s0, s0, 3, s6, s3, 0, 7) ; br; ai >>= s6
-        pk(s7, A4, s0, s0, s0, 5, s6, s5, 0, 7) ; bi; br >>= s6
-        alu s7, s6, s7, #ASRRS  ; bi >>= s6
-        alu s8, s1, s5, #OP_ADD ; ar + br
-        pks(8, A10, 9, s3, s7, 0) ; s9 = ai + bi
-        pks(9, A10, 1, s1, s5, 5) ; s1 = ar - br
-        pks(1, A10, 3, s3, s7, 5) ; s3 = ai - bi
-        pks(3, A10, 13, s0, s8, 7) ; s13 = |ar + br|
-        pk(s0, A0, s0, s0, s0, 4, s0, s9, 7, 0) ; s4 = |ai + bi|
-        x18.or s15, s15, s13
-        pk(s0, A0, s0, s0, s0, 5, s0, s1, 7, 0) ; s5 = |ar - br|
-        x18.or s15, s15, s4
-        pk(s0, A0, s0, s0, s0, 7, s0, s3, 7, 0) ; s7 = |ai - bi|
+        ldi s4, #-23
+        alu s6, s6, s4, #OP_ADD ; sh - 23
+        alu s6, s6, s14, #ASRRS ; K
+        ldi s1, #0              ; the magnitudes the first butterfly ORs, none yet
+        ldi s3, #0
+        ldi s8, #0
+        ldi s9, #0
+r2:     pk(s1, A4, s0, s0, s0, 15, s15, s1, 2, 31) ; ar; s15 |= the butterfly before's |x|
+        pk(s3, A4, s1, s1, s6, 15, s15, s3, 2, 31) ; ai; ar = rnd(ar K)
+        pk(s5, A4, s3, s3, s6, 15, s15, s8, 2, 31) ; br
+        pk(s7, A4, s5, s5, s6, 15, s15, s9, 2, 31) ; bi
+        pk(s0, A0, s7, s7, s6, 8, s1, s5, 0, 0) ; s8 = ar + br
+        alu s9, s3, s7, #OP_ADD ; ai + bi
+        pks(8, A10, 8, s0, s8, 7)
+        alu s1, s1, s5, #OP_SUB ; ar - br
+        pks(9, A10, 9, s0, s9, 7)
+        alu s3, s3, s7, #OP_SUB ; ai - bi
         pcond p3, R4, A4, #30   ; more: A4 != Z + 2 N4
         jmp #3, #3, r2
-        x18.or s15, s15, s5     ; (delay slot)
-        x18.or s15, s15, s7     ; (delay slot)
+        pks(1, A10, 1, s0, s1, 7) ; (delay slot)
+        pks(3, A10, 3, s0, s3, 7) ; (delay slot)
+        x18.or s15, s15, s1     ; the last butterfly's
+        x18.or s15, s15, s3
+        x18.or s15, s15, s8
+        x18.or s15, s15, s9
 }
 
 ; The radix-4 twiddles of the last stage (block size L = N4 / 4) into TW: for j < L the triple
