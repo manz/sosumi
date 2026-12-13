@@ -339,6 +339,7 @@ gw2:    yst(DQ_WB)
 ; last window's run + window length R11), A3 = A2 + R8 its word, R4 = A2 + R10 its end (+ 4 for the table's).
 .macro dq_pass2() {
         lde e5, #DQ_REC
+        lde e4, #DQ_E
         yld(s4, DQ_OB)
         rset_k(R8, s4, DQ_OUT - DQ_SPEC)
         yld(s4, DQ_WIN)
@@ -361,7 +362,7 @@ rec3:   ptst p3, s0, #EQ8, #PTST
         x18.eagu e5, e5, #AGU_INC ; (delay slot)
         ldy s7, e5              ; floor(t / 4) + 2
         x18.eagu e5, e5, #AGU_INC
-        yld(s10, DQ_E)          ; loads first: no Y load just after a store (x17.styr)
+        ldy s10, e4             ; DQ_E (e4 from pass 2's start); loads first: no Y load just after a store (x17.styr)
         x17.styr R6, s6, #0, e6, #0
         ldi s4, #DQ_LMAX        ; (R6 a bundle before its use)
         x02.vc s0, A0, A9, A0, A5, s0, s0, s0, s0, #1, #(10 >> 2), #(10 & 3), s10, s7, #5, #0, #0, #2, R6 ; A9 = DQ_G + b; base = E - 2 - floor(t / 4)

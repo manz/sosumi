@@ -534,7 +534,8 @@ walk:   ldi s3, #DQ_NONE        ; (no Y load within three bundles of a store, he
         lde e7, #AAC_BOOK
         lde e8, #AAC_SF
         lde e10, #CUR + R_GLEN
-        lde e3, #AK_WDK         ; the walk's fixed pointers (e3, e14 and e15: no other AAC stage's)
+        lde e3, #AK_WDK         ; the walk's fixed pointers (e3, e4, e14 and e15: no other AAC stage's)
+        lde e4, #DQ_E
         lde e14, #DQ_MQ
         lde e15, #AK_WBK
         ak_isshort(CUR)
@@ -611,10 +612,9 @@ win1:   ldy s4, e6
 win2:   ptst p3, s0, #EQ4, #PTST
         jmp #3, #3, wdone
         alu s3, s4, s14, #OP_SUB ; (delay slot)
-        nop()                   ; (delay slot)
+        ldy s12, e3             ; (delay slot) AK_WDK, loaded before AK_WW's store
         x17.sty e6, #3, #0      ; AK_WW (e6 from the load)
-        ldy s4, e3              ; AK_WDK
-        ptst p3, s0, #EQ4, #PTST
+        ptst p3, s0, #EQ12, #PTST
         jmp #3, #3, scan        ; the second walk: decoded already
         x02.aa A6, A4, R0, #2, A0, A0 ; (delay slot) A6 = A4 = the window's run
         x18.rag101 s0, R3, A6, R10, #2 ; (delay slot) R3 = its end
@@ -708,7 +708,7 @@ emr:    dq_sh_tail()            ; from Y:[e8]: b (s6), floor(t / 4) + 2 (s7)
         yld(s4, AK_WGL)
         alu s2, s5, s4, #OP_ADD ; the last window's run + window length
         alu s3, s3, s7, #OP_ADD ; e
-        yld(s12, DQ_E)
+        ldy s12, e4             ; DQ_E
         alu s4, s12, s3, #OP_SUB
         ptst p3, s0, #LT4, #PTST
         x17.styi e5, #1, #0, e5 ; M
@@ -718,7 +718,7 @@ emr:    dq_sh_tail()            ; from Y:[e8]: b (s6), floor(t / 4) + 2 (s7)
         jmp #IF_NOT, #3, bnext
         x17.styi e5, #2, #0, e5 ; (delay slot) the last window's run + window length
         x17.styi e5, #5, #1, e5 ; (delay slot) width (s13)
-        yst(DQ_E)
+        x17.sty e4, #3, #0      ; DQ_E
 bnext:  x18.eagu e7, e7, #AGU_INC
         x18.eagu e8, e8, #AGU_INC
         yld(s3, AK_WSFB)
