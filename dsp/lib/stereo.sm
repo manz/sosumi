@@ -404,14 +404,13 @@ msrl:   yld(s3, ST_LL)
         ldi s13, #ST_RUNS - 1
         x17.mve e7, s13
 msrun:  ldy s9, e7              ; start
-        x18.eagu e7, e7, #AGU_INC
+msrun2: x18.eagu e7, e7, #AGU_INC
         ldy s10, e7             ; len
         alu s4, s10, s0, #OP_ADD
         ptst p3, s0, #EQ4, #PTST
         jmp #3, #3, msdone
         x18.eagu e7, e7, #AGU_INC ; (delay slot)
-        nop()
-        ldy s13, e7             ; band
+        ldy s13, e7             ; (delay slot) band
         x18.eagu e7, e7, #AGU_INC
         ldi s4, #ST_KIND - 1
         alu s13, s13, s4, #OP_ADD
@@ -457,9 +456,9 @@ msf:    pk(s2, A4, s0, s0, s0, 1, s11, s1, 0, 7) ; l1; l0'
         pks(8, A7, 10, s3, s4, 5)
         pks(9, A5, 0, s0, s0, 0)
         pks(10, A7, 0, s0, s0, 0)
-        jmp #ALWAYS, #0, msrun
-        nop()
-        nop()
+        jmp #ALWAYS, #0, msrun2
+        ldy s9, e7              ; (delay slot) msrun's first bundle
+        nop()                   ; (delay slot)
         ; not M/S: both channels moved, l and r words interleaved, four pairs a pass in 18
         ; bundles (st_move's pattern: each word moved in the next load's third slot, stored two
         ; bundles on); one pair past the run is read and dropped
@@ -482,9 +481,9 @@ msl:    pk(s5, A4, s0, s0, s0, 4, s12, s3, 0, 7) ; l1; r0'
         jmp #3, #3, msl
         pks(6, A5, 0, s0, s0, 0) ; (delay slot)
         pks(8, A7, 0, s0, s0, 0) ; (delay slot)
-        jmp #ALWAYS, #0, msrun
-        nop()
-        nop()
+        jmp #ALWAYS, #0, msrun2
+        ldy s9, e7              ; (delay slot) msrun's first bundle
+        nop()                   ; (delay slot)
 msdone:
 }
 
@@ -557,14 +556,13 @@ isfd:   alu s5, s10, s0, #OP_ADD
         ldi s13, #ST_RUNS - 1
         x17.mve e7, s13
 isrun:  ldy s9, e7              ; start
-        x18.eagu e7, e7, #AGU_INC
+isrun2: x18.eagu e7, e7, #AGU_INC
         ldy s10, e7             ; len
         alu s4, s10, s0, #OP_ADD
         ptst p3, s0, #EQ4, #PTST
         jmp #3, #3, isdone
         x18.eagu e7, e7, #AGU_INC ; (delay slot)
-        nop()
-        ldy s1, e7              ; band
+        ldy s1, e7              ; (delay slot) band
         x18.eagu e7, e7, #AGU_INC
         ldi s4, #ST_KIND - 1
         alu s13, s1, s4, #OP_ADD
@@ -630,9 +628,9 @@ isl:    pk(s2, A4, s3, s1, s6, 7, s12, s5, 0, 7) ; l(i + 1); P(i); v(i - 1), i e
         jmp #3, #3, isl
         pk(s1, A4, s5, s2, s6, 7, s12, s3, 0, 7) ; (delay slot)
         x02.vs s0, A6, A6, A0, A6, s11, s7, s9, s0, #1, #0, #0, s0, s0, #0, #0, #(13 & 7), #(13 >> 3), #0, R0 ; (delay slot)
-        jmp #ALWAYS, #0, isrun
-        nop()
-        nop()
+        jmp #ALWAYS, #0, isrun2
+        ldy s9, e7              ; (delay slot) isrun's first bundle
+        nop()                   ; (delay slot)
 isdone:
 }
 
