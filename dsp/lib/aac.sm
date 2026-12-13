@@ -565,7 +565,7 @@ band:   yld(s4, AK_WSFB)
         nop()
 bbody:  ldy s2, e7              ; the band's book
         alu s4, s2, s14, #OP_SUB
-        ptst p3, s0, #LT4, #PTST ; ZERO_HCB
+bbody2: ptst p3, s0, #LT4, #PTST ; ZERO_HCB
         jmp #3, #3, bnext
         ldi s4, #11             ; (delay slot)
         alu s4, s4, s2, #OP_SUB ; (delay slot)
@@ -591,12 +591,13 @@ bbody:  ldy s2, e7              ; the band's book
         x17.styr R10, s6, #0, e6, #0
         alu s3, s4, s5, #OP_ADD ; the first window's run (A values stay non-negative)
         amov(A4, s3)
-win:    yld(s4, AK_WW)
+win:    yat(AK_WW)
+win1:   ldy s4, e6
         ptst p3, s0, #EQ4, #PTST
         jmp #3, #3, wdone
         alu s3, s4, s14, #OP_SUB ; (delay slot)
         nop()                   ; (delay slot)
-        yst(AK_WW)
+        x17.sty e6, #3, #0      ; AK_WW (e6 from the load)
         yld(s4, AK_WDK)
         ptst p3, s0, #EQ4, #PTST
         jmp #3, #3, scan        ; the second walk: decoded already
@@ -658,11 +659,10 @@ mx:     x18.max s2, s2, s0
         alu s2, s2, s3, #OP_SUB ; (delay slot)
         x18.max s2, s2, s0
         alu s2, s2, s3, #OP_ADD
-        alu s3, s2, s0, #OP_ADD
-        yst(DQ_MQ)
-        jmp #ALWAYS, #0, win
-        nop()
-        nop()
+        x17.sty e6, #2, #0      ; DQ_MQ (e6 from the scan's load)
+        jmp #ALWAYS, #0, win1
+        nop()                   ; (delay slot)
+        yat(AK_WW)              ; (delay slot) win's first bundle (its load four after the store)
         ; a band with M > 0: its record (M, b, floor(t / 4) + 2, the first window's run, the last
         ; window's run + window length, width) and e = em + 2 + floor(t / 4) into DQ_E's maximum
 wdone:  yld(s1, DQ_MQ)
@@ -702,15 +702,14 @@ wdone:  yld(s1, DQ_MQ)
 bnext:  x18.eagu e7, e7, #AGU_INC
         x18.eagu e8, e8, #AGU_INC
         yld(s3, AK_WSFB)
+        alu s4, s3, s14, #OP_SUB
+        x17.sty e6, #4, #0      ; AK_WSFB (e6 from the load)
         x18.eagu e9, e9, #AGU_INC
         x18.eagu e11, e11, #AGU_INC
-        alu s3, s3, s14, #OP_SUB
-        alu s4, s3, s0, #OP_ADD
-        yst(AK_WSFB)
         ptst p3, s0, #EQ4, #PTST ; bands left: the next band's body, past band's test
-        jmp #IF_NOT, #3, bbody
-        nop()
-        nop()
+        jmp #IF_NOT, #3, bbody2
+        ldy s2, e7              ; (delay slot) bbody's first two
+        alu s4, s2, s14, #OP_SUB ; (delay slot)
 gdone:  ldy s4, e10
         yld(s5, AK_WGI)
         ldi s2, #-7
