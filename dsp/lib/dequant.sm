@@ -286,7 +286,9 @@ wdone:  yld(s1, DQ_MQ)
         x17.styi e5, #4, #0, e5 ; the first window's run
         yld(s4, DQ_CW)          ; past the group's last window
         alu s4, s4, s5, #OP_ADD
-        x17.styi e5, #4, #0, e5 ; the last window's run + window length
+        yld(s12, DQ_WIN)
+        alu s4, s4, s12, #OP_SUB
+        x17.styi e5, #4, #0, e5 ; the last window's run
         x17.styi e5, #2, #0, e5 ; width
         alu s3, s3, s7, #OP_ADD ; e = em + 2 + floor(t / 4)
         yld(s5, DQ_E)
@@ -336,7 +338,7 @@ gw2:    yst(DQ_WB)
 ; largest |q| M is up to DQ_LMAX gets a table of its words for q = -M .. M around X DQ_LC, each
 ; made as the checked loop makes it, and every q of the band is looked up; larger ones take the
 ; checked loop. A window's run: A2 = A6 its first q (A6 then steps by the window length R9 up to the
-; last window's run + window length R11), A3 = A2 + R8 its word, R4 = A2 + R10 its end (+ 4 for the table's).
+; last window's run R11), A3 = A2 + R8 its word, R4 = A2 + R10 its end (+ 4 for the table's).
 .macro dq_pass2() {
         lde e5, #DQ_REC
         lde e4, #DQ_E
@@ -419,14 +421,12 @@ win:    x02.vc s0, A0, A2, A0, A6, s0, s0, s0, s0, #1, #(4 >> 2), #(4 & 3), s9, 
         x18.rag101 s0, R4, A2, R10, #2
         x02.aa A3, A2, R8, #2, A0, A0
         ptst p3, s0, #LT4, #PTST
-        jmp #3, #3, fsx         ; the checked loop: its constants, then the first q at cnext
-        x02.aa A6, A6, R9, #2, A0, A0 ; (delay slot) A6 = the next window's run
-        nop()                   ; (delay slot)
         ; the table's run: q in pairs x, y; R6, R7 = q (x17.styr, a bundle before its use), A9,
         ; A11 = C + q (x02.vc's A slot, beside the load of the word at the old address), the words
         ; stored in order at A3; loads run four q ahead (past the run's end on the last pass: unused)
-        pk(s8, A2, s0, s0, s0, 0, s0, s0, 0, 0) ; q0
-        x17.styr R6, s8, #0, e6, #0
+        jmp #3, #3, wfsx        ; the checked loop: its constants, then the first q at cnext
+        pk(s8, A2, s0, s0, s0, 0, s0, s0, 0, 0) ; (delay slot) q0 (wfsx steps A2 back)
+        x17.styr R6, s8, #0, e6, #0 ; (delay slot)
         pk(s8, A2, s0, s0, s0, 0, s0, s0, 0, 0) ; q1
         x17.styr R7, s8, #0, e6, #0
         x02.aa A9, A10, R6, #2, A0, A0
@@ -454,10 +454,10 @@ lt:     pks(6, A3, 0, s0, s0, 0)
         jmp #3, #3, lt
         x17.styr R7, s8, #0, e6, #0 ; (delay slot)
         x02.vc s6, A9, A9, A0, A10, s0, s0, s0, s0, #1, #0, #0, s0, s0, #0, #0, #0, #2, R6 ; (delay slot)
-cod:    pcond p3, R11, A6, #30  ; more windows: A6 != the last window's run + window length
+cod:    pcond p3, R11, A6, #30  ; more windows: A6 != the last window's run
         jmp #3, #3, win
-        nop()
-        nop()
+        x02.aa A6, A6, R9, #2, A0, A0 ; (delay slot) A6 = the next window's run
+        nop()                   ; (delay slot)
         jmp #ALWAYS, #0, rec3
         ldy s8, e5              ; (delay slot) rec's first two bundles
         x18.eagu e5, e5, #AGU_INC ; (delay slot)
@@ -466,6 +466,9 @@ chk:    ldi s3, #DQ_G
         yst(DQ_GB)
         jmp #ALWAYS, #0, runs
         ldi s8, #0              ; (delay slot) runs' loads three bundles after the store
+        nop()                   ; (delay slot)
+wfsx:   jmp #ALWAYS, #0, fsx    ; a checked window: A2 back past win's slot load
+        x02.aa A2, A2, R0, #1, A0, A0 ; (delay slot) A2 - 1
         nop()                   ; (delay slot)
         ; per q: p3 = (q == 0), set beside its load; p5 = another q follows (the run end in R4)
 co:     jmp #IF_NOT, #3, nz
