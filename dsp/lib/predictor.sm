@@ -255,15 +255,6 @@ adone:  jmp #ALWAYS, #0, SMP
         x19.aagu A11, A10, #5, #0 ; (delay slot) the coefficients from the start
 }
 
-; xv: one x02.vc with every slot named (x17 reference.md x02.vc; mem.sm's pk family): LD <- X:[LA];
-; AD <- AS by FN (0 x + 1, 2 x + R, 3 x - R) and R; MD <- the product's high part, PL <- its low
-; part, by SG (1: rnd(MA MB / 2^23) and 2 MA MB mod 2^24; 4: floor(MA MB / 2^24), both read as
-; 24-bit unsigned in x17's model, and MA MB mod 2^24, handbook 657); s<XD> <- the third slot (CODE 0 the adder, OP 0 a + b, 5 a - b; CODE 7
-; asrrs(XB >> XA); CODE 6 XB >> XA, floor). XD is the register's number, 0 for none.
-.macro xv(LD, LA, AD, AS, FN, R, MD, MA, MB, PL, SG, XD, XA, XB, OP, CODE) {
-        x02.vc LD, LA, AD, A0, AS, MD, MA, MB, PL, #SG, #(XD >> 2), #(XD & 3), XA, XB, #OP, #0, #CODE, #FN, R
-}
-
 ; pred_tail with order 4 exactly (pv4x): the same prediction, then the adaptation branch-free
 ; (Apple's ALAC dp_dec.c unpc_block, numactive == 4, its early exits as masks). D only falls, so
 ; coefficient i moves iff D > 0 before it: with G = -D (|G| < 2^23), mask_i = floor(2 G / 2^24),

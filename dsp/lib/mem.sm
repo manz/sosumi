@@ -161,6 +161,16 @@
         x02.vs s0, SA, SA, A0, SA, MD, MA, MB, s0, #1, #(XD >> 2), #(XD & 3), XA, XB, #OP, #0, #(SN & 7), #(SN >> 3), #FN, R
 }
 
+; xv: one x02.vc with every slot named (x17 reference.md x02.vc; mem.sm's pk family): LD <- X:[LA];
+; AD <- AS by FN (0 x + 1, 2 x + R, 3 x - R) and R; MD <- the product's high part, PL <- its low
+; part, by SG (1: rnd(MA MB / 2^23) and 2 MA MB mod 2^24; 4: floor(MA MB / 2^24), both read as
+; 24-bit unsigned in x17's model, and MA MB mod 2^24, handbook 657); s<XD> <- the third slot
+; (CODE 0 the adder, OP 0 a + b, 5 a - b; CODE 31 logic, OP 2 or, 3 and; CODE 7 asrrs(XB >> XA);
+; CODE 6 XB >> XA, floor). XD is the register's number, 0 for none.
+.macro xv(LD, LA, AD, AS, FN, R, MD, MA, MB, PL, SG, XD, XA, XB, OP, CODE) {
+        x02.vc LD, LA, AD, A0, AS, MD, MA, MB, PL, #SG, #(XD >> 2), #(XD & 3), XA, XB, #OP, #0, #CODE, #FN, R
+}
+
 .macro pks(SN, SA, XD, XA, XB, OP) {
         x02.vs s0, SA, SA, A0, SA, s0, s0, s0, s0, #1, #(XD >> 2), #(XD & 3), XA, XB, #OP, #0, #(SN & 7), #(SN >> 3), #0, R0
 }
