@@ -42,7 +42,7 @@
 .const IM_STG  = IM_Y + 5       ; stages left
 .const IM_J    = IM_Y + 6       ; groups left in the stage
 
-; s10 = the OR of |X[BASE ..]| over COUNT words, a multiple of 4: pk loads with the third slot's
+; s10 = the OR of |X[BASE ..]| over COUNT words, a multiple of 8: pk loads with the third slot's
 ; |b| (x02.vc code 0 op 7, fact 730) and x18.or (952). It has max |x|'s top bit, all im_norm's
 ; tests read (zero, >= 2^22, doublings to 2^21). Reads X:[BASE + COUNT]. Uses s1, s3, s4, s5, s7, A8,
 ; R4, p3.
@@ -53,6 +53,14 @@
         ldi s7, #0
         pk(s1, A8, s0, s0, s0, 3, s0, s7, 7, 0) ; (the first pass's: |0|)
 mm:     x18.or s10, s10, s3
+        pk(s4, A8, s0, s0, s0, 3, s0, s1, 7, 0)
+        x18.or s10, s10, s3
+        pk(s5, A8, s0, s0, s0, 3, s0, s4, 7, 0)
+        x18.or s10, s10, s3
+        pk(s7, A8, s0, s0, s0, 3, s0, s5, 7, 0)
+        x18.or s10, s10, s3
+        pk(s1, A8, s0, s0, s0, 3, s0, s7, 7, 0)
+        x18.or s10, s10, s3
         pk(s4, A8, s0, s0, s0, 3, s0, s1, 7, 0)
         x18.or s10, s10, s3
         pk(s5, A8, s0, s0, s0, 3, s0, s4, 7, 0)
