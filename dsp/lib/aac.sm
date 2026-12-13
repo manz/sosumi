@@ -795,21 +795,25 @@ done:
 ; individual_channel_stream() into CUR and X DQ_SPEC, then its pulses and the dequantiser:
 ; words at X DQ_OUT, the exponent at CUR + R_E. COMMON: AK_CW and AK_PH != 0 (a CPE's shared
 ; ics_info is already in CUR).
-.macro ak_ics(SYN, ESC) {
+; ak_icshead: global_gain, then on to INFO (ics_info) or SECT (its body, ak_icsbody); aac_packet
+; places ak_icsinfo between them, where a CPE's shared ics_info also runs.
+.macro ak_icshead(INFO, SECT) {
         getbitc(s3, 8)
         yst(CUR + R_GG)
         yld(s4, AK_PH)
         ptst p3, s0, #EQ4, #PTST
-        jmp #3, #3, info
+        jmp #3, #3, INFO
         nop()
         nop()
         yld(s4, AK_CW)
         ptst p3, s0, #EQ4, #PTST
-        jmp #IF_NOT, #3, sect
+        jmp #IF_NOT, #3, SECT
         nop()
         nop()
-info:   ak_icsinfo(SYN)
-sect:   yld(s1, CUR + R_GRP)
+}
+
+.macro ak_icsbody(SYN, ESC) {
+        yld(s1, CUR + R_GRP)
         yld(s2, CUR + R_MAX)
         ak_isshort(CUR)
         jmp #3, #3, sshort
@@ -1300,8 +1304,10 @@ ak_cpe: yld(s3, AK_SLOT)
         jmp #3, #3, ak_parse
         nop()
         nop()
-        ak_icsinfo(ak_syn)
-        getbitc(s3, 2)          ; ms_mask_present
+        jmp #ALWAYS, #0, ak_info ; the shared ics_info, back at ak_cwi
+        nop()
+        nop()
+ak_cwi: getbitc(s3, 2)          ; ms_mask_present
         yst(AK_MSP)
         ldi s4, #3
         alu s4, s3, s4, #OP_SUB
@@ -1331,7 +1337,16 @@ ak_msput:
         x18.eagu e8, e8, #AGU_INC ; (delay slot)
 
 ak_parse:
-        ak_ics(ak_syn, ak_esc)
+        ak_icshead(ak_info, ak_sect)
+ak_info:
+        ak_icsinfo(ak_syn)
+        yld(s4, AK_CW)          ; a CPE's common ics_info (only ak_cpe comes with AK_CW 1)
+        ptst p3, s0, #EQ4, #PTST
+        jmp #IF_NOT, #3, ak_cwi
+        nop()
+        nop()
+ak_sect:
+        ak_icsbody(ak_syn, ak_esc)
         yld(s4, AK_PH)
         ptst p3, s0, #EQ4, #PTST
         jmp #3, #3, ak_one
