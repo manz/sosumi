@@ -534,6 +534,9 @@ walk:   ldi s3, #DQ_NONE        ; (no Y load within three bundles of a store, he
         lde e7, #AAC_BOOK
         lde e8, #AAC_SF
         lde e10, #CUR + R_GLEN
+        lde e3, #AK_WDK         ; the walk's fixed pointers (e3, e14 and e15: no other AAC stage's)
+        lde e14, #DQ_MQ
+        lde e15, #AK_WBK
         ak_isshort(CUR)
         ldi s3, #1024
         jmp #IF_NOT, #3, wlen
@@ -596,8 +599,7 @@ bbody2: ptst p3, s0, #LT4, #PTST ; ZERO_HCB
         alu s3, s3, s14, #OP_SUB ; the code's address - 1, as huffman.sm's spectral macros take it
         x12.aset #2, R7         ; A4 = the run (x17.styr a bundle before)
         ldi s13, #0
-        yat(DQ_MQ)
-        x17.sty e6, #5, #1      ; 0 (s13)
+        x17.sty e14, #5, #1     ; DQ_MQ = 0 (s13)
         yat(AK_WTAB)
         x17.styi e6, #3, #0, e6
         alu s4, s12, s0, #OP_ADD ; windows left: the first window's test, without AK_WW's load
@@ -611,12 +613,12 @@ win2:   ptst p3, s0, #EQ4, #PTST
         alu s3, s4, s14, #OP_SUB ; (delay slot)
         nop()                   ; (delay slot)
         x17.sty e6, #3, #0      ; AK_WW (e6 from the load)
-        yld(s4, AK_WDK)
+        ldy s4, e3              ; AK_WDK
         ptst p3, s0, #EQ4, #PTST
         jmp #3, #3, scan        ; the second walk: decoded already
         x02.aa A6, A4, R0, #2, A0, A0 ; (delay slot) A6 = A4 = the window's run
         x18.rag101 s0, R3, A6, R10, #2 ; (delay slot) R3 = its end
-        yld(s2, AK_WBK)         ; the family by two tests, books 7..11 (the commonest) first
+        ldy s2, e15             ; AK_WBK: the family by two tests, books 7..11 (the commonest) first
         ldi s4, #7
         ldi s12, #11
         alu s4, s2, s4, #OP_SUB
@@ -653,7 +655,7 @@ fpu:    ak_tuples_pu(scan)
 scan:   x02.aa A2, A4, R11, #2, A0, A0 ; A2 = the run
         x02.aa A4, A4, R12, #2, A0, A0 ; A4 = the next window's run
         x18.rag101 s0, R4, A2, R10, #2 ; R4 = the run's end
-        yld(s2, DQ_MQ)
+        ldy s2, e14             ; DQ_MQ
         pk(s1, A2, s0, s0, s0, 3, s0, s0, 7, 0) ; q; s3 = 0, so mx's first max and add keep s2
 mx:     relu(s2)
         alu s2, s2, s3, #OP_ADD
@@ -670,7 +672,7 @@ mx:     relu(s2)
         relu(s2)
         alu s2, s2, s3, #OP_ADD
         jmp #ALWAYS, #0, win1
-        x17.sty e6, #2, #0      ; (delay slot) DQ_MQ (e6 from the scan's load)
+        x17.sty e14, #2, #0     ; (delay slot) DQ_MQ
         yat(AK_WW)              ; (delay slot) win's first bundle
 emc:    dq_call()               ; M > 128: em by dq_mant
         jmp #ALWAYS, #0, emr
@@ -678,7 +680,7 @@ emc:    dq_call()               ; M > 128: em by dq_mant
         nop()                   ; (delay slot)
         ; a band with M > 0: its record (M, b, floor(t / 4) + 2, the first window's run, the last
         ; window's run + window length, width) and e = em + 2 + floor(t / 4) into DQ_E's maximum
-wdone:  yld(s1, DQ_MQ)
+wdone:  ldy s1, e14             ; DQ_MQ
         alu s4, s1, s0, #OP_ADD
         ptst p3, s0, #EQ4, #PTST
         jmp #3, #3, bnext
