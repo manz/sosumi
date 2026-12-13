@@ -219,11 +219,17 @@ word:   ldi s4, #4
 done:
 }
 
+; pair(): s2, s3 <- the two 5-bit fields of the value s13 (< 1024), in one x02.vc: the floor
+; multiply by s15 = M = 2^19 + 15 (huff_value1's) gives s13 >> 5, the third slot s13 & s8 (s8 = 31,
+; the loop's; code 31 m 3, fact 628).
+.macro pair() {
+        x02.vc s0, A0, A0, A0, A0, s2, s13, s15, s0, #4, #0, #3, s13, s8, #3, #0, #31, #0, R0
+}
+
 ; Books 5, 6: two signed values, offset 4.
 .macro spec_pair_s() {
         huff_value1()
-        shr(2, s13, 5)
-        x18.and s3, s13, s8     ; the low field (s8 = 31, the loop's)
+        pair()
         ldi s4, #4
         alu s2, s2, s4, #OP_SUB
         spec_putx(2, 3, s3, s4, 5) ; s3 - 4 beside the first store
@@ -233,8 +239,7 @@ done:
 ; Books 7..10: two magnitudes, then a sign bit for each non-zero one.
 .macro spec_pair_u() {
         huff_value1()
-        shr(2, s13, 5)
-        x18.and s3, s13, s8     ; the low field (s8 = 31, the loop's)
+        pair()
         spec_sign(s2, 2, s1)
         spec_sign(s3, 3, s1)
         spec_putn(2)
@@ -244,8 +249,7 @@ done:
 ; Book 11: as 7..10, then escapes for 16s.
 .macro spec_pair_esc(fail) {
         huff_value1()
-        shr(2, s13, 5)
-        x18.and s3, s13, s8     ; the low field (s8 = 31, the loop's)
+        pair()
         spec_sign(s2, 2, s1)
         spec_sign(s3, 3, s1)
         ldi s1, #16             ; spec_esc's 16 (s1 is reloaded with the book before the next codeword)
