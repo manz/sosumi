@@ -672,10 +672,9 @@ mx:     x18.max s2, s2, s0
         alu s2, s2, s3, #OP_SUB ; (delay slot)
         x18.max s2, s2, s0
         alu s2, s2, s3, #OP_ADD
-        x17.sty e6, #2, #0      ; DQ_MQ (e6 from the scan's load)
         jmp #ALWAYS, #0, win1
-        nop()                   ; (delay slot)
-        yat(AK_WW)              ; (delay slot) win's first bundle (its load four after the store)
+        x17.sty e6, #2, #0      ; (delay slot) DQ_MQ (e6 from the scan's load)
+        yat(AK_WW)              ; (delay slot) win's first bundle
         ; a band with M > 0: its record (M, b, floor(t / 4) + 2, the first window's run, the last
         ; window's run + window length, width) and e = em + 2 + floor(t / 4) into DQ_E's maximum
 wdone:  yld(s1, DQ_MQ)

@@ -69,10 +69,9 @@
         x12.aset #4, R7         ; A8
         x19.xrd s4, #8          ; m
         x02.ainc #8, #8
-        x19.xrd s3, #8          ; em
         jmp #ALWAYS, #0, done
         alu s2, s4, s0, #OP_ADD ; (delay slot)
-        nop()                   ; (delay slot)
+        x19.xrd s3, #8          ; (delay slot) em
 big:    ldi s6, #1              ; s
         ldi s7, #256            ; 2^(7 + s)
 more:   alu s12, s1, s7, #OP_SUB
