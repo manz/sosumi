@@ -14,6 +14,15 @@ pub fn build(b: *std.Build) void {
     const ref_t = b.addTest(.{ .root_module = ref_mod });
     test_step.dependOn(&b.addRunArtifact(ref_t).step);
 
+    // Opus: its own module on top of ref's fixed-point helpers
+    const opus_mod = b.addModule("opus", .{
+        .root_source_file = b.path("ref/opus/opus.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{.{ .name = "ref", .module = ref_mod }},
+    });
+    test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = opus_mod })).step);
+
     // the stage libraries in dsp/lib, run in x17's emulator against ref/dsp
     const x17 = b.dependency("x17", .{ .target = target, .optimize = optimize });
     const filter = b.option([]const u8, "test-filter", "Run only the dsp tests whose name contains this");
