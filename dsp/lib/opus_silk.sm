@@ -1,5 +1,730 @@
 ; Twin: dsp/test/silk_twin.zig (ref/opus/silk/decoder.zig, params.zig, core.zig; RFC 6716 4.2).
 ; SILK on sm1, mono: the memory map, the constants and the stages' macros. Needs
-; lib/bitcore.sm, lib/mem.sm, lib/opus_map.sm, lib/opus_rd.sm.
+; lib/bitcore.sm, lib/mem.sm, lib/opus_map.sm, lib/opus_rd.sm; its leaves are
+; lib/opus_silks.sm, after the program's last halt.
+;
+; SILK is main code (its stages call the range decoder's leaves and its own, one level). Across
+; a leaf only s14, s15, the e registers but e6, e7 and the A registers but A3 survive: the
+; stages keep a loop's count in s15, its store pointer in e11, e12, the rest in Y scalars. e2,
+; e3, e5, e9, e10, A4 (cl_pin) and A18..A30, e15 (rd_pin) are left alone.
 
 .const LSR     = 8              ; alu head: b >> a, logical (b as unsigned 24 bits)
+
+; ---- Y: scalars, from SY ----
+.const SY      = 0x1000
+.const SK_RATE = SY + 0         ; in: the internal rate in kHz (8, 12, 16)
+.const SK_PMS  = SY + 1         ; in: the packet's frame in ms (10, 20, 40, 60)
+.const SK_FIRST = SY + 2        ; in: 1 on a packet's first call
+.const SK_FS   = SY + 3         ; fs_khz, 0 after a reset
+.const SK_NSUB = SY + 4         ; nb_subfr
+.const SK_NFPP = SY + 5         ; frames per packet
+.const SK_NFD  = SY + 6         ; frames decoded in this packet
+.const SK_LEN  = SY + 7         ; frame_length
+.const SK_CFG  = SY + 8         ; 16 words by the rate (ST_CFG):
+.const SK_SUBL = SY + 8         ; subfr_length
+.const SK_LTPM = SY + 9         ; ltp_mem_length
+.const SK_ORD  = SY + 10        ; lpc_order
+.const SK_CB1  = SY + 11        ; the NLSF codebook: cb1_icdf - 1, ec_icdf - 1, ec_sel, pred_q8,
+.const SK_ECI  = SY + 12        ; cb1_q8, cb1_wght_q9, delta_min_q15, quant_step_size_q16
+.const SK_SEL  = SY + 13
+.const SK_PRED = SY + 14
+.const SK_CBQ8 = SY + 15
+.const SK_WGHT = SY + 16
+.const SK_DMIN = SY + 17
+.const SK_STEP = SY + 18
+.const SK_LLB  = SY + 19        ; pitch_lag_low_bits_icdf - 1
+.const SK_HALF = SY + 20        ; fs_khz / 2
+.const SK_RDLY = SY + 21        ; the resampler: input_delay, inv_ratio_q16 (h, l)
+.const SK_RIRH = SY + 22
+.const SK_RIRL = SY + 23
+.const SK_CONT = SY + 24        ; 4 words by (8 kHz, 4 subframes) (ST_CTAB): pitch_contour_icdf - 1,
+.const SK_CSZ  = SY + 25        ; the lag codebook's row size and its base - 1
+.const SK_CLAG = SY + 26
+; the parameter state (params.zig State) and the packet's flags
+.const SK_PST  = SY + 32        ; ec_prev_signal_type
+.const SK_PLAG = SY + 33        ; ec_prev_lag_index
+.const SK_LGI  = SY + 34        ; last_gain_index
+.const SK_FFAR = SY + 35        ; first_frame_after_reset
+.const SK_VAD  = SY + 36        ; 3 VAD flags, a zero (never written), 3 LBRR flags
+.const SK_LBRR = SY + 40
+; the frame's indices (params.zig Indices)
+.const SK_TYPE = SY + 48        ; signal_type << 1 | quant_offset_type
+.const SK_GI   = SY + 49        ; gains (4)
+.const SK_LAG  = SY + 53
+.const SK_CTR  = SY + 54        ; contour
+.const SK_PER  = SY + 55
+.const SK_LTPI = SY + 56        ; ltp (4)
+.const SK_LSC  = SY + 60        ; ltp_scale_index
+.const SK_SEED = SY + 61
+.const SK_INTERP = SY + 62      ; nlsf_interp_q2
+.const SK_NI   = SY + 63        ; nlsf (17)
+; work
+.const SK_COND = SY + 80        ; 1: conditionally coded
+.const SK_VADC = SY + 81        ; this frame's VAD flag
+.const SK_MODE = SY + 82        ; 0: an LBRR frame (parsed, dropped), 1: the frame
+.const SK_I    = SY + 83
+.const SK_B    = SY + 84
+.const SK_M    = SY + 85
+.const SK_T    = SY + 86
+.const SK_STAB = SY + 87        ; a sign's two-entry icdf (SY + 88 is its zero, never written)
+.const SK_TI   = SY + 0x60      ; the shell tree, nodes 1..31 (32)
+.const SK_SUM  = SY + 0x80      ; pulses a block (20)
+.const SK_NLS  = SY + 0x94      ; LSB counts (20)
+.const SK_PUL  = SY + 0xA8      ; the pulses (320)
+.const SY_END  = SY + 0x1E8
+
+; ---- Y: tables (dsp/silk_stage.zig), icdfs one byte a word ----
+.const ST      = SY + 0x1E8
+.const ST_GAIN   = ST + 0    ; gain_icdf (3 x 8)
+.const ST_DGAIN  = ST + 24   ; delta_gain_icdf
+.const ST_U8     = ST + 65   ; uniform8_icdf
+.const ST_U6     = ST + 73   ; uniform6_icdf
+.const ST_U4     = ST + 79   ; uniform4_icdf
+.const ST_TVAD   = ST + 83   ; type_offset_vad_icdf
+.const ST_TNV    = ST + 87   ; type_offset_no_vad_icdf
+.const ST_INTERP = ST + 89   ; nlsf_interp_icdf
+.const ST_EXT    = ST + 94   ; nlsf_ext_icdf
+.const ST_LAGI   = ST + 101  ; pitch_lag_icdf
+.const ST_PDEL   = ST + 133  ; pitch_delta_icdf
+.const ST_CONT   = ST + 154  ; pitch_contour_icdf
+.const ST_CONTNB = ST + 188  ; pitch_contour_nb_icdf
+.const ST_CONT10 = ST + 199  ; pitch_contour_10ms_icdf
+.const ST_CONT10NB = ST + 211 ; pitch_contour_10ms_nb_icdf
+.const ST_PER    = ST + 214  ; ltp_per_index_icdf
+.const ST_LTPG   = ST + 217  ; ltp_gain_icdf_0, _1, _2
+.const ST_LSCI   = ST + 273  ; ltp_scale_icdf
+.const ST_LBRR2  = ST + 276  ; lbrr_flags_2_icdf
+.const ST_LBRR3  = ST + 279  ; lbrr_flags_3_icdf
+.const ST_RATE   = ST + 286  ; rate_levels_icdf
+.const ST_PPB    = ST + 304  ; pulses_per_block_icdf
+.const ST_SH0    = ST + 484  ; shell_table0
+.const ST_SH1    = ST + 636  ; shell_table1
+.const ST_SH2    = ST + 788  ; shell_table2
+.const ST_SH3    = ST + 940  ; shell_table3
+.const ST_SOFF   = ST + 1092 ; shell_offsets
+.const ST_SIGN   = ST + 1109 ; sign_icdf
+.const ST_LSB    = ST + 1151 ; lsb_icdf
+.const ST_SHORD  = ST + 1153 ; the shell tree's internal nodes in decoding order: n, its table - 1
+.const ST_NB_CB1 = ST + 1183 ; nb_cb1_icdf
+.const ST_NB_ECI = ST + 1247 ; nb_cb2_icdf
+.const ST_NB_SEL = ST + 1319 ; nb_cb2_select
+.const ST_NB_PRED = ST + 1479 ; nb_pred_q8
+.const ST_WB_CB1 = ST + 1497 ; wb_cb1_icdf
+.const ST_WB_ECI = ST + 1561 ; wb_cb2_icdf
+.const ST_WB_SEL = ST + 1633 ; wb_cb2_select
+.const ST_WB_PRED = ST + 1889 ; wb_pred_q8
+.const ST_CFG    = ST + 1919 ; by rate (8, 12, 16 kHz) the 16 words of SK_CFG
+.const ST_CTAB   = ST + 1967 ; by 2 (8 kHz) + (4 subframes) the 4 words of SK_CONT
+.const SKT_END    = ST + 1983
+
+; s = Y:[addr], Y:[addr] = s. Use e6.
+.macro yget(dst, addr) {
+        lde e6, #addr
+        ldy dst, e6
+}
+
+.macro yput(addr, src) {
+        lde e6, #addr
+        stk e6, src
+}
+
+; dst = Y:[R + 1] (R a register holding the address less 1); e7 = R + 1.
+.macro yidx(dst, R) {
+        ealu e7, R, #1, #5
+        ldy dst, e7
+}
+
+; s1 = ec_dec_icdf on the constant table T, or on the table at R + 1 (ftb 8).
+.macro icdf_k(T) {
+        callx(rd_icdf_sub)
+        ldi s6, #T - 1          ; (delay slot)
+        ldi s7, #8              ; (delay slot)
+}
+
+.macro icdf_r(R) {
+        callx(rd_icdf_sub)
+        alu s6, R, s0, #OP_ADD  ; (delay slot)
+        ldi s7, #8              ; (delay slot)
+}
+
+; Loop tail: s15 -= 1, back to L while it is positive. Uses s4.
+.macro sk_next(L) {
+        alu s15, s15, s14, #OP_SUB
+        alu s4, s15, s0, #OP_ADD
+        ptst p3, s0, #LE4, #PTST
+        jmp #IF_NOT, #3, L
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+}
+
+; Copies s15 (>= 1) Y words from the address in s2 + 1 on to E on. Uses s2, s3, s4, e7.
+.macro sk_ycopy(E) {
+lp:     yidx(s3, s2)
+        x17.styi E, #3, #0, E
+        alu s2, s2, s14, #OP_ADD
+        sk_next(lp)
+}
+
+; silk_ResetDecoder for the channel (decoder.zig `reset`): the parameter state as
+; init_decoder.c leaves it; the rest follows from fs_khz = 0 at the next call. Uses s3, e6.
+.macro silk_reset() {
+        ldi s3, #0
+        yput(SK_FS, s3)
+        yput(SK_NFD, s3)
+        yput(SK_PST, s3)
+        yput(SK_PLAG, s3)
+        ldi s3, #10
+        yput(SK_LGI, s3)
+        ldi s3, #1
+        yput(SK_FFAR, s3)
+}
+
+; The call's set-up (decoder.zig `decode` to the header; decoder_set_fs.c): on a packet's first
+; call, the frames per packet and subframes from SK_PMS and the rate's configuration from
+; SK_RATE; on a change of rate, the state silk_decoder_set_fs resets.
+.macro silk_setup() {
+        yget(s4, SK_FIRST)
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, sks_nf
+        ldi s3, #0              ; (delay slot)
+        nop()                   ; (delay slot)
+        yput(SK_NFD, s3)
+sks_nf: yget(s4, SK_NFD)
+        ptst p3, s0, #EQ4, #PTST
+        jmp #IF_NOT, #3, sks_end
+        yget(s1, SK_PMS)        ; (delay slots)
+        ldi s2, #13
+        x18.mpy s2, s3, s1, s2
+        ldi s3, #8
+        alu s2, s3, s2, #ASR    ; r = (ms 13) >> 8: 0, 1, 2, 3
+        alu s3, s2, s14, #OP_SUB
+        ldi s4, #23
+        alu s3, s4, s3, #ASR    ; -1 when r = 0 (10 ms)
+        alu s1, s2, s3, #OP_SUB
+        yput(SK_NFPP, s1)
+        alu s3, s3, s3, #OP_ADD
+        ldi s5, #4
+        alu s5, s5, s3, #OP_ADD ; 4 or 2 subframes
+        yput(SK_NSUB, s5)
+        ; the contour row: ST_CTAB + 4 (2 (fs = 8) + (nsub = 4))
+        yget(s1, SK_RATE)
+        ldi s2, #16
+        alu s2, s2, s1, #OP_SUB
+        ldi s3, #3
+        alu s2, s3, s2, #ASR    ; (16 - fs) >> 3: 1 at 8 kHz
+        alu s2, s2, s2, #OP_ADD
+        ldi s3, #2
+        alu s5, s3, s5, #ASR
+        alu s2, s2, s5, #OP_ADD
+        ldi s3, #-2
+        alu s2, s3, s2, #ASR
+        ldi s3, #ST_CTAB - 1
+        alu s2, s3, s2, #OP_ADD
+        lde e11, #SK_CONT
+        ldi s15, #4
+        sk_ycopy(e11)
+        ; the rate's configuration: ST_CFG + 16 ((fs >> 2) - 2) = ST_CFG - 32 + 4 fs
+        yget(s1, SK_RATE)
+        ldi s2, #-2
+        alu s2, s2, s1, #ASR
+        ldi s3, #ST_CFG - 33
+        alu s2, s3, s2, #OP_ADD
+        lde e11, #SK_CFG
+        ldi s15, #16
+        sk_ycopy(e11)
+        ; frame_length = nsub subfr_length
+        yget(s1, SK_NSUB)
+        yget(s2, SK_SUBL)
+        x18.mpy s1, s3, s1, s2
+        yput(SK_LEN, s1)
+        ; a new rate: the state silk_decoder_set_fs resets
+        yget(s1, SK_RATE)
+        yget(s2, SK_FS)
+        alu s4, s1, s2, #OP_SUB
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, sks_end
+        yput(SK_FS, s1)         ; (delay slots)
+        ldi s3, #1
+        yput(SK_FFAR, s3)
+        ldi s3, #10
+        yput(SK_LGI, s3)
+        sk_newrate()
+sks_end:
+}
+
+; The state a new rate clears beyond the parameters' (out_buf, the LPC state, the
+; resampler): with the synthesis.
+.macro sk_newrate() {
+}
+
+; The packet's header (decoder.zig `decode`, n_frames_decoded = 0): VAD flags, the LBRR flag
+; and flags, then each LBRR frame parsed by the frame's own index and pulse code and dropped;
+; then the frame's indices and pulses (params.zig decodeIndices, decodePulses).
+.macro silk_entropy() {
+        yget(s4, SK_NFD)
+        ptst p3, s0, #EQ4, #PTST
+        jmp #IF_NOT, #3, ske_main
+        yget(s15, SK_NFPP)      ; (delay slots)
+        lde e11, #SK_VAD
+ske_v:  callx(rd_logp_sub)
+        ldi s6, #1              ; (delay slot)
+        nop()                   ; (delay slot)
+        x17.styi e11, #1, #0, e11
+        sk_next(ske_v)
+        ; LBRR flags, cleared first
+        ldi s3, #0
+        lde e11, #SK_LBRR
+        x17.styi e11, #3, #0, e11
+        x17.styi e11, #3, #0, e11
+        x17.styi e11, #3, #0, e11
+        callx(rd_logp_sub)
+        ldi s6, #1              ; (delay slot)
+        nop()                   ; (delay slot)
+        alu s4, s1, s0, #OP_ADD
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, ske_lb
+        yget(s4, SK_NFPP)       ; (delay slots)
+        alu s4, s4, s14, #OP_SUB
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, ske_lb
+        yput(SK_LBRR, s1)       ; (delay slots) one frame: the flag itself
+        ; sym = icdf(nfpp = 2 ? lbrr_flags_2 : lbrr_flags_3) + 1, its bits the flags
+        alu s4, s4, s14, #OP_SUB ; nfpp - 2
+        alu s5, s4, s4, #OP_ADD
+        alu s4, s4, s5, #OP_ADD ; 3 (nfpp - 2)
+        ldi s6, #ST_LBRR2 - 1
+        callx(rd_icdf_sub)
+        alu s6, s6, s4, #OP_ADD ; (delay slot)
+        ldi s7, #8              ; (delay slot)
+        alu s1, s1, s14, #OP_ADD
+        lde e11, #SK_LBRR
+        ldi s15, #3
+ske_lf: alu s3, s14, s1, #ASR
+        alu s2, s3, s3, #OP_ADD
+        alu s2, s1, s2, #OP_SUB ; the bit
+        x17.styi e11, #2, #0, e11
+        alu s1, s3, s0, #OP_ADD
+        sk_next(ske_lf)
+        ; each LBRR frame, conditional on the one before
+ske_lb: ldi s3, #0
+        yput(SK_I, s3)
+        yput(SK_MODE, s3)
+        ldi s3, #1
+        yput(SK_VADC, s3)
+ske_ll: yget(s1, SK_I)
+        yget(s2, SK_NFPP)
+        alu s4, s1, s2, #OP_SUB
+        ptst p3, s0, #LT4, #PTST
+        jmp #IF_NOT, #3, ske_main
+        ldi s2, #SK_LBRR - 2    ; (delay slots)
+        alu s2, s2, s1, #OP_ADD
+        yidx(s3, s2)            ; the flag before (the zero at SK_LBRR - 1 for the first)
+        yput(SK_COND, s3)
+        alu s2, s2, s14, #OP_ADD
+        yidx(s4, s2)
+        alu s1, s1, s14, #OP_ADD
+        yput(SK_I, s1)
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, ske_ll
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        jmp #ALWAYS, #0, ske_ix
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+ske_main:
+        yget(s1, SK_NFD)
+        alu s4, s1, s0, #OP_ADD
+        ldi s3, #0
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, ske_m0
+        ldi s2, #SK_VAD - 1     ; (delay slots)
+        alu s2, s2, s1, #OP_ADD
+        ldi s3, #1
+ske_m0: yput(SK_COND, s3)
+        yidx(s3, s2)
+        yput(SK_VADC, s3)
+        ldi s3, #1
+        yput(SK_MODE, s3)
+ske_ix: sk_indices()
+        sk_pulses()
+        yget(s4, SK_MODE)
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, ske_ll
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+}
+
+; params.zig decodeIndices (silk/decode_indices.c), on SK_VADC and SK_COND.
+.macro sk_indices() {
+        ; the frame type: icdf(vad ? type_offset_vad : type_offset_no_vad) + 2 vad
+        yget(s1, SK_VADC)
+        alu s1, s1, s1, #OP_ADD
+        alu s2, s1, s1, #OP_ADD
+        ldi s6, #ST_TNV - 1
+        callx(rd_icdf_sub)
+        alu s6, s6, s2, #OP_SUB ; (delay slot)
+        ldi s7, #8              ; (delay slot)
+        yget(s2, SK_VADC)
+        alu s1, s1, s2, #OP_ADD
+        alu s1, s1, s2, #OP_ADD
+        yput(SK_TYPE, s1)
+        ; gains[0]: a delta when conditional, else gain_icdf[type >> 1] << 3 + uniform8
+        yget(s4, SK_COND)
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, ski_ga
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        icdf_k(ST_DGAIN)
+        jmp #ALWAYS, #0, ski_gd
+        yput(SK_GI, s1)         ; (delay slots)
+ski_ga: alu s3, s14, s1, #ASR
+        ldi s2, #-3
+        alu s3, s2, s3, #ASR    ; (type >> 1) << 3
+        ldi s6, #ST_GAIN - 1
+        callx(rd_icdf_sub)
+        alu s6, s6, s3, #OP_ADD ; (delay slot)
+        ldi s7, #8              ; (delay slot)
+        ldi s2, #-3
+        alu s1, s2, s1, #ASR
+        yput(SK_GI, s1)
+        icdf_k(ST_U8)
+        yget(s2, SK_GI)
+        alu s1, s1, s2, #OP_ADD
+        yput(SK_GI, s1)
+ski_gd: lde e11, #SK_GI + 1
+        yget(s15, SK_NSUB)
+        alu s15, s15, s14, #OP_SUB
+ski_gl: icdf_k(ST_DGAIN)
+        x17.styi e11, #1, #0, e11
+        sk_next(ski_gl)
+        ; NLSF stage 1: cb1_icdf[(type >> 2) 32]
+        yget(s1, SK_TYPE)
+        ldi s2, #2
+        alu s1, s2, s1, #ASR
+        ldi s2, #-5
+        alu s1, s2, s1, #ASR
+        yget(s2, SK_CB1)
+        alu s2, s2, s1, #OP_ADD
+        icdf_r(s2)
+        yput(SK_NI, s1)
+        ; its ec_sel row less 1: SK_SEL + cb1 order / 2 - 1, kept in SK_T
+        yget(s2, SK_ORD)
+        x18.mpy s1, s3, s1, s2
+        alu s1, s14, s1, #ASR
+        yget(s2, SK_SEL)
+        alu s1, s1, s2, #OP_ADD
+        alu s1, s1, s14, #OP_SUB
+        yput(SK_T, s1)
+        ; stage 2: each residual from ec_icdf + 9 ((sel >> (1 + 4 (i & 1))) & 7), extended at
+        ; 0 and 8 by nlsf_ext_icdf
+        lde e11, #SK_NI + 1
+        ldi s15, #0
+ski_nl: yget(s2, SK_T)
+        alu s3, s14, s15, #ASR
+        alu s2, s2, s3, #OP_ADD
+        yidx(s1, s2)            ; the selector byte
+        alu s3, s3, s3, #OP_ADD
+        alu s3, s15, s3, #OP_SUB ; i & 1
+        alu s3, s3, s3, #OP_ADD
+        alu s3, s3, s3, #OP_ADD
+        alu s3, s3, s14, #OP_ADD ; 1 + 4 (i & 1)
+        alu s1, s3, s1, #ASR
+        ldi s3, #7
+        x18.and s1, s1, s3
+        ldi s3, #-3
+        alu s3, s3, s1, #ASR
+        alu s1, s1, s3, #OP_ADD ; 9 x
+        yget(s2, SK_ECI)
+        alu s2, s2, s1, #OP_ADD
+        icdf_r(s2)
+        alu s4, s1, s0, #OP_ADD
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, ski_n0
+        ldi s3, #8              ; (delay slot)
+        alu s4, s1, s3, #OP_SUB ; (delay slot)
+        ptst p3, s0, #EQ4, #PTST
+        jmp #IF_NOT, #3, ski_ns
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        icdf_k(ST_EXT)
+        jmp #ALWAYS, #0, ski_ns
+        ldi s3, #8              ; (delay slot)
+        alu s1, s3, s1, #OP_ADD ; (delay slot)
+ski_n0: icdf_k(ST_EXT)
+        alu s1, s0, s1, #OP_SUB
+ski_ns: ldi s3, #4
+        alu s1, s1, s3, #OP_SUB
+        x17.styi e11, #1, #0, e11
+        alu s15, s15, s14, #OP_ADD
+        yget(s2, SK_ORD)
+        alu s4, s15, s2, #OP_SUB
+        ptst p3, s0, #LT4, #PTST
+        jmp #3, #3, ski_nl
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        ; nlsf_interp_q2: decoded with 4 subframes, else 4
+        yget(s4, SK_NSUB)
+        ldi s1, #4
+        alu s4, s4, s1, #OP_SUB
+        ptst p3, s0, #EQ4, #PTST
+        jmp #IF_NOT, #3, ski_in
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        icdf_k(ST_INTERP)
+ski_in: yput(SK_INTERP, s1)
+        ; voiced: the lag, contour, periodicity, LTP filters and scale
+        yget(s1, SK_TYPE)
+        ldi s2, #2
+        alu s4, s2, s1, #ASR    ; nonzero for voiced
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, ski_uv
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        ; a delta lag when conditional after a voiced frame, kept when nonzero
+        yget(s1, SK_COND)
+        yget(s2, SK_PST)
+        alu s2, s14, s2, #ASR   ; 1 when voiced
+        x18.and s4, s1, s2
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, ski_la
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        icdf_k(ST_PDEL)
+        alu s4, s1, s0, #OP_ADD
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, ski_la
+        yget(s2, SK_PLAG)       ; (delay slots)
+        alu s1, s1, s2, #OP_ADD
+        ldi s2, #9
+        jmp #ALWAYS, #0, ski_lg
+        alu s1, s1, s2, #OP_SUB ; (delay slot)
+        nop()                   ; (delay slot)
+ski_la: icdf_k(ST_LAGI)
+        yget(s2, SK_HALF)
+        x18.mpy s1, s3, s1, s2
+        yput(SK_LAG, s1)
+        yget(s2, SK_LLB)
+        icdf_r(s2)
+        yget(s2, SK_LAG)
+        alu s1, s1, s2, #OP_ADD
+ski_lg: yput(SK_LAG, s1)
+        yput(SK_PLAG, s1)
+        yget(s2, SK_CONT)
+        icdf_r(s2)
+        yput(SK_CTR, s1)
+        icdf_k(ST_PER)
+        yput(SK_PER, s1)
+        lde e11, #SK_LTPI
+        yget(s15, SK_NSUB)
+ski_lt: yget(s1, SK_PER)
+        alu s2, s14, s1, #ASR
+        alu s1, s1, s2, #OP_ADD
+        ldi s2, #-3
+        alu s1, s2, s1, #ASR    ; 8 (per + (per >> 1)): 0, 8, 24
+        ldi s2, #ST_LTPG - 1
+        alu s2, s2, s1, #OP_ADD
+        icdf_r(s2)
+        x17.styi e11, #1, #0, e11
+        sk_next(ski_lt)
+        ldi s1, #0
+        yget(s4, SK_COND)
+        ptst p3, s0, #EQ4, #PTST
+        jmp #IF_NOT, #3, ski_ls
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        icdf_k(ST_LSCI)
+ski_ls: yput(SK_LSC, s1)
+ski_uv: yget(s1, SK_TYPE)
+        alu s1, s14, s1, #ASR
+        yput(SK_PST, s1)
+        icdf_k(ST_U4)
+        yput(SK_SEED, s1)
+}
+
+; params.zig decodePulses (silk/decode_pulses.c, shell_coder.c, code_signs.c) into Y:SK_PUL,
+; whole blocks of 16.
+.macro sk_pulses() {
+        ; the rate level: rate_levels_icdf[9 (type >> 2)]
+        yget(s1, SK_TYPE)
+        ldi s2, #2
+        alu s1, s2, s1, #ASR
+        ldi s2, #-3
+        alu s2, s2, s1, #ASR
+        alu s1, s1, s2, #OP_ADD
+        ldi s2, #ST_RATE - 1
+        alu s2, s2, s1, #OP_ADD
+        icdf_r(s2)
+        yput(SK_T, s1)
+        ; the blocks: (frame_length + 15) >> 4, each's sum and LSB count
+        yget(s1, SK_LEN)
+        ldi s2, #15
+        alu s1, s1, s2, #OP_ADD
+        ldi s2, #4
+        alu s1, s2, s1, #ASR
+        yput(SK_B, s1)
+        alu s15, s1, s0, #OP_ADD
+        lde e11, #SK_SUM
+        lde e12, #SK_NLS
+skp_b:  yget(s1, SK_T)
+        ldi s3, #-4
+        alu s2, s3, s1, #ASR
+        alu s1, s1, s1, #OP_ADD
+        alu s1, s1, s2, #OP_ADD ; 18 rate
+        ldi s2, #ST_PPB - 1
+        alu s2, s2, s1, #OP_ADD
+        ldi s3, #0
+        yput(SK_M, s3)
+skp_17: icdf_r(s2)
+        ldi s2, #17
+        alu s4, s1, s2, #OP_SUB
+        ptst p3, s0, #EQ4, #PTST
+        jmp #IF_NOT, #3, skp_bs
+        yget(s3, SK_M)          ; (delay slots)
+        alu s3, s3, s14, #OP_ADD
+        yput(SK_M, s3)
+        ldi s2, #10
+        alu s4, s3, s2, #OP_SUB
+        ldi s2, #ST_PPB + 161
+        ptst p3, s0, #EQ4, #PTST
+        jmp #IF_NOT, #3, skp_17
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        jmp #ALWAYS, #0, skp_17
+        alu s2, s2, s14, #OP_ADD ; (delay slot)
+        nop()                   ; (delay slot)
+skp_bs: x17.styi e11, #1, #0, e11
+        x17.styi e12, #3, #0, e12
+        sk_next(skp_b)
+        ; the shell trees, block by block: node 1 the block's sum, then each internal node n's
+        ; split into 2n, 2n + 1 in decoding order; the leaves 16..31 are the block's pulses
+        lde e12, #SK_PUL
+        ldi s1, #SK_SUM - 1
+        yput(SK_I, s1)
+skp_t:  yget(s1, SK_I)
+        yidx(s3, s1)
+        alu s1, s1, s14, #OP_ADD
+        yput(SK_I, s1)
+        yput(SK_TI + 1, s3)
+        ldi s1, #ST_SHORD - 1
+        yput(SK_M, s1)
+        ldi s15, #15
+skp_n:  yget(s1, SK_M)
+        yidx(s2, s1)            ; n
+        alu s1, s1, s14, #OP_ADD
+        yidx(s5, s1)            ; its table - 1
+        alu s1, s1, s14, #OP_ADD
+        yput(SK_M, s1)
+        yput(SK_T, s2)
+        ldi s3, #SK_TI - 1
+        alu s3, s3, s2, #OP_ADD
+        yidx(s4, s3)            ; p
+        ptst p3, s0, #LE4, #PTST
+        jmp #3, #3, skp_nz
+        ldi s1, #0              ; (delay slot)
+        nop()                   ; (delay slot)
+        ldi s6, #ST_SOFF - 1
+        alu s6, s6, s4, #OP_ADD
+        yidx(s6, s6)
+        alu s5, s5, s6, #OP_ADD
+        icdf_r(s5)
+skp_nz: yget(s2, SK_T)
+        ldi s3, #SK_TI - 1
+        alu s4, s3, s2, #OP_ADD
+        yidx(s4, s4)            ; p
+        alu s4, s4, s1, #OP_SUB ; p - c
+        alu s3, s3, s2, #OP_ADD
+        alu s3, s3, s2, #OP_ADD
+        ealu e7, s3, #1, #5     ; TI + 2n
+        x17.styi e7, #1, #0, e7
+        stk e7, s4
+        sk_next(skp_n)
+        ldi s2, #SK_TI + 15
+        ldi s15, #16
+        sk_ycopy(e12)
+        yget(s1, SK_I)
+        ldi s2, #SK_SUM - 1
+        alu s1, s1, s2, #OP_SUB
+        yget(s2, SK_B)
+        alu s4, s1, s2, #OP_SUB
+        ptst p3, s0, #LT4, #PTST
+        jmp #3, #3, skp_t
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        ; the LSBs: each pulse of a block with n LSBs, q = 2 q + bit, n times
+        ldi s15, #0
+skp_l:  ldi s1, #4
+        alu s1, s1, s15, #ASR
+        ldi s2, #SK_NLS - 1
+        alu s2, s2, s1, #OP_ADD
+        yidx(s4, s2)
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, skp_ln
+        yput(SK_M, s4)          ; (delay slots)
+skp_lb: icdf_k(ST_LSB)
+        ldi s2, #SK_PUL - 1
+        alu s2, s2, s15, #OP_ADD
+        yidx(s3, s2)
+        alu s3, s3, s3, #OP_ADD
+        alu s3, s3, s1, #OP_ADD
+        stk e7, s3
+        yget(s4, SK_M)
+        alu s4, s4, s14, #OP_SUB
+        yput(SK_M, s4)
+        ptst p3, s0, #LE4, #PTST
+        jmp #IF_NOT, #3, skp_lb
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+skp_ln: alu s15, s15, s14, #OP_ADD
+        yget(s1, SK_B)
+        ldi s2, #-4
+        alu s1, s2, s1, #ASR
+        alu s4, s15, s1, #OP_SUB
+        ptst p3, s0, #LT4, #PTST
+        jmp #3, #3, skp_l
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        ; the signs: a pulse q > 0 of block b is negated on a zero from
+        ; {sign_icdf[7 type + min(sum_b, 6)], 0} (type = 2 signal_type + quant_offset_type)
+        ldi s15, #0
+skp_s:  ldi s2, #SK_PUL - 1
+        alu s2, s2, s15, #OP_ADD
+        yidx(s4, s2)
+        ptst p3, s0, #LE4, #PTST
+        jmp #3, #3, skp_sn
+        ldi s1, #4              ; (delay slot)
+        alu s1, s1, s15, #ASR   ; (delay slot)
+        ldi s2, #SK_SUM - 1
+        alu s2, s2, s1, #OP_ADD
+        yidx(s1, s2)
+        ldi s2, #6
+        alu s3, s1, s2, #OP_SUB
+        relu(s3)
+        alu s1, s1, s3, #OP_SUB ; min(sum, 6)
+        yget(s2, SK_TYPE)
+        ldi s3, #-3
+        alu s3, s3, s2, #ASR
+        alu s2, s3, s2, #OP_SUB ; 7 type
+        alu s1, s1, s2, #OP_ADD
+        ldi s2, #ST_SIGN - 1
+        alu s2, s2, s1, #OP_ADD
+        yidx(s3, s2)
+        yput(SK_STAB, s3)
+        icdf_k(SK_STAB)
+        alu s4, s1, s0, #OP_ADD
+        ptst p3, s0, #EQ4, #PTST
+        jmp #IF_NOT, #3, skp_sn
+        ldi s2, #SK_PUL - 1     ; (delay slots)
+        alu s2, s2, s15, #OP_ADD
+        yidx(s3, s2)
+        alu s3, s0, s3, #OP_SUB
+        stk e7, s3
+skp_sn: alu s15, s15, s14, #OP_ADD
+        yget(s1, SK_B)
+        ldi s2, #-4
+        alu s1, s2, s1, #ASR
+        alu s4, s15, s1, #OP_SUB
+        ptst p3, s0, #LT4, #PTST
+        jmp #3, #3, skp_s
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+}
