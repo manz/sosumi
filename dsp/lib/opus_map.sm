@@ -1,6 +1,6 @@
 ; The Opus program's memory map and conventions (specs/opus.md, "sm1 program").
-; Mode 3's maps (fact 960, 961): X 0..0x20FF (24-bit), Y 0..0x227F (16-bit), the Y window
-; 0x2400..0x267F (16-bit through DSP stores, no .ydata), the host's Y:0xFD80..0xFDFF.
+; The mono map (`.map` lines, facts 1185, 1188): X 0..0x247F (24-bit words in 4-byte cells), Y
+; 0..0x25FF (16-bit, read sign-extended), the host's Y:0xFD80..0xFDFF.
 ;
 ; Registers: s0 reads 0; s14 = 1 everywhere (lib/bitcore.sm's constant); s15 belongs to the
 ; main code: no leaf touches it. Leaves (called with x00.ctl, one level, never nested) may use
@@ -139,8 +139,9 @@
 .const YT3     = 0x0F70
 .const YT_PVQR = YT3            ; PVQ U's rows 3..14: X:PVQU - 2 + 2 (pvq_u_row[a] - 525), at a
 
-.const PKT     = 0x2400        ; the packet, two bytes a word, big-endian (the Y window)
+.const PKT     = 0x2380         ; the packet, two bytes a word, big-endian, to Y's top
 .const PKT_MAX = 1280           ; bytes
+.const HOST_LEN = 0xFD86        ; the packet's length in bytes, the host's store before the arm
 
 ; Y:[addr] = s3: lde, then the one-syllable store (st1, reference.md `st1`, facts 61, 101;
 ; own-st1, own-stk), where mem.sm's yst takes x17.sty's three. Uses e6.

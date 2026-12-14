@@ -5,6 +5,30 @@ const h = @import("harness.zig");
 const map = @import("map.zig");
 const aac = @import("aac_player.zig");
 const opus = @import("opus");
+const memmap = @import("asm").memmap;
+
+/// The mono podcast map (specs/opus.md, "Host contract"; facts 1185, 1188): X 0..0x247F in
+/// 4-byte cells, Y 0..0x25FF in 2-byte cells from the host's ring base.
+pub const map_lines = [_][]const u8{
+    "x address=0000-1fff base=0x10000",
+    "x address=2000-247f base=0x1d000",
+    "y address=0000-25ff",
+};
+
+/// The descriptor table of `map_lines`, as x17 compiles them.
+pub fn monoTable() memmap.Table {
+    var regs: [map_lines.len]memmap.Region = undefined;
+    for (map_lines, 0..) |l, i| regs[i] = switch (memmap.parseLine(l)) {
+        .ok => |r| r,
+        .err => unreachable,
+    };
+    var m: memmap.Map = undefined;
+    if (memmap.compile(&regs, 0, &m)) |_| unreachable;
+    return m.table;
+}
+
+/// The host's store before each arm: the packet's length in bytes (specs/opus.md).
+pub const host_len = 0xFD86;
 
 /// The libraries the decoder pass includes, in order.
 pub const libs = [_][]const u8{ "bitcore", "stream", "mem", "ring", "opus_map", "opus_rd", "opus_celt", "opus_side", "opus_alloc", "opus_fine", "opus" };
@@ -81,6 +105,7 @@ pub fn imageSource(gpa: std.mem.Allocator, w: *std.Io.Writer, lib: []const u8) !
     defer st.deinit(gpa);
     try stage(&st, gpa);
     try w.writeAll("; opus_packet's image (dsp/opus_player.zig imageSource)\n");
-    try aac.initPass(gpa, w, &st, 1, map.at("OPUS_ON"), 3);
+    for (map_lines) |l| try w.print(".map {s}\n", .{l});
+    try aac.initPass(gpa, w, &st, 1, map.at("OPUS_ON"), null);
     try program(w, lib);
 }

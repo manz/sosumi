@@ -3,9 +3,10 @@
 ; then one output slot. Needs lib/bitcore.sm, lib/stream.sm, lib/mem.sm, lib/ring.sm,
 ; lib/opus_map.sm.
 ;
-; Per packet (opusdec --dump): two bytes of big-endian length, then the packet. Every byte is
-; read, even past PKT_MAX (the stream runs on into the next packet). A packet the program does
-; not decode yet, or cannot, is silence of its length; its OPK_ST says why.
+; Per packet: the host stores its length in bytes at Y:0xFD86 (HOST_LEN) before the arm, and
+; the stream carries the packet. Every byte is read, even past PKT_MAX (the stream runs on into
+; the next packet). A packet the program does not decode yet, or cannot, is silence of its
+; length; its OPK_ST says why.
 
 .const ST_OK    = 0
 .const ST_LONG  = 1             ; longer than PKT_MAX
@@ -29,14 +30,10 @@
         x18.and dst, dst, s4
 }
 
-; The length, then the bytes, two a word, into Y:PKT; past PKT_MAX they are read and dropped.
-; s1 = the length after. Uses s2..s6, e7, A1, A15.
+; The host's length, then the bytes, two a word, into Y:PKT; past PKT_MAX they are read and
+; dropped. s1 = the length after. Uses s2..s6, e6, e7, A1, A15.
 .macro pk_read() {
-        sbyte(s1)
-        sbyte(s2)
-        ldi s3, #-8
-        alu s1, s3, s1, #ASR
-        alu s1, s1, s2, #OP_ADD
+        yld(s1, HOST_LEN)
         alu s3, s1, s0, #OP_ADD
         ys(OPK_LEN)
         ldi s3, #ST_OK

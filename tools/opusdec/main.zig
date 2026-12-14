@@ -10,9 +10,8 @@
 //! test vectors are stored, decodes to stereo (--mono: mono) and checks every packet's final
 //! range. --count prints the per-frame operation counts of ref/opus/count.zig by mode and
 //! frame size. --dump writes packets from..from + count (all by default) for the sm1 program,
-//! in `x17 play -p`'s framing (per packet a little-endian u32 length, then the bytes): each
-//! packet's bytes are its length as two big-endian bytes, then the packet (specs/opus.md, "sm1
-//! program"), since the host passes no length the program can read (questions.md Q37).
+//! in `x17 play -p`'s framing (per packet a little-endian u32 length, then the packet); the host
+//! stores each packet's length at Y:0xFD86 before the arm (specs/opus.md, "Host contract").
 const std = @import("std");
 const opus = @import("opus");
 const mp4 = @import("ref").mp4;
@@ -147,9 +146,8 @@ const Dump = struct {
     fn add(self: *Dump, gpa: std.mem.Allocator, i: usize, data: []const u8) !void {
         if (self.path == null or i < self.from or i - self.from >= self.count) return;
         var n: [4]u8 = undefined;
-        std.mem.writeInt(u32, &n, @intCast(data.len + 2), .little);
+        std.mem.writeInt(u32, &n, @intCast(data.len), .little);
         try self.out.appendSlice(gpa, &n);
-        try self.out.appendSlice(gpa, &.{ @intCast(data.len >> 8 & 0xFF), @intCast(data.len & 0xFF) });
         try self.out.appendSlice(gpa, data);
     }
 };

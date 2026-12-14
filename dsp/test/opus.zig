@@ -15,13 +15,11 @@ fn assembleProgram(gpa: std.mem.Allocator) ![]u32 {
     return h.assemble(gpa, src.written());
 }
 
-/// Runs one packet (its two length bytes, then `data`) and returns the slot's length in words.
+/// Runs one packet (its length at Y:0xFD86, then `data` on the stream) and returns the slot's
+/// length in words.
 fn run(gpa: std.mem.Allocator, st: *h.emu.State, prog: []const u32, data: []const u8) !u32 {
-    var b: std.ArrayList(u8) = .empty;
-    defer b.deinit(gpa);
-    try b.appendSlice(gpa, &.{ @intCast(data.len >> 8), @intCast(data.len & 0xFF) });
-    try b.appendSlice(gpa, data);
-    try h.stagePacket(gpa, st, b.items);
+    try st.hostPutY(gpa, player.host_len, @intCast(data.len));
+    try h.stagePacket(gpa, st, data);
     _ = try h.emu.runFrom(gpa, st, prog, 0, 1 << 24);
     try testing.expect(st.halted);
     return st.getY(map.at("RING_E") + 1) orelse 0xDEAD;
@@ -31,7 +29,7 @@ test "opus_packet stores the packet and gives one slot of its length" {
     const gpa = testing.allocator;
     const prog = try assembleProgram(gpa);
     defer gpa.free(prog);
-    var st: h.emu.State = .{};
+    var st: h.emu.State = .{ .map = player.monoTable() };
     defer st.deinit(gpa);
     try player.stage(&st, gpa);
     try h.putY(&st, gpa, map.at("OPUS_ON"), 0);

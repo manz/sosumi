@@ -155,7 +155,7 @@ test "opus_packet runs a mono CELT frame to its fine energies" {
     defer gpa.destroy(s);
     const c = try gpa.create(twin.Celt);
     defer gpa.destroy(c);
-    var st: h.emu.State = .{};
+    var st: h.emu.State = .{ .map = player.monoTable() };
     defer st.deinit(gpa);
     try player.stage(&st, gpa);
     try h.putY(&st, gpa, map.at("OPUS_ON"), 0);
@@ -166,11 +166,8 @@ test "opus_packet runs a mono CELT frame to its fine energies" {
         s.* = .{};
         twin.frame(c, &d, f.pkt.len - 1, 960, s);
         try twin.stageCelt(&st, gpa, &f.before);
-        var b: std.ArrayList(u8) = .empty;
-        defer b.deinit(gpa);
-        try b.appendSlice(gpa, &.{ @intCast(f.pkt.len >> 8), @intCast(f.pkt.len & 0xFF) });
-        try b.appendSlice(gpa, f.pkt);
-        try h.stagePacket(gpa, &st, b.items);
+        try st.hostPutY(gpa, player.host_len, @intCast(f.pkt.len));
+        try h.stagePacket(gpa, &st, f.pkt);
         const n = try h.emu.runFrom(gpa, &st, prog, 0, 1 << 24);
         try testing.expect(st.halted);
         worst = @max(worst, n);
