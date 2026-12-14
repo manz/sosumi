@@ -21,4 +21,5 @@ test {
     _ = @import("test/opus_rd.zig");
     _ = @import("test/opus.zig");
     _ = @import("test/opus_celt.zig");
+    _ = @import("test/opus_twin.zig");
 }
