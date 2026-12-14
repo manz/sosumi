@@ -41,7 +41,7 @@ fn body(comptime s: Stage) []const u8 {
         .imdct => "        syn_imdct()\n        syn_clamp()\n",
         .post => "        syn_post()\n",
         .deemph => "        syn_deemph()\n",
-        .frame => "",
+        .frame => "        celt_synth()\n",
     };
 }
 
@@ -135,4 +135,8 @@ test "syn_post combs decode_mem as the oracle" {
 
 test "syn_deemph de-emphasises into the slot as the oracle" {
     try run(.deemph);
+}
+
+test "celt_synth synthesises the frame as the oracle" {
+    try run(.frame);
 }

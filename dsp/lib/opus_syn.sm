@@ -372,6 +372,19 @@ cln:    alu s3, s1, s2, #OP_ADD
 cskip:
 }
 
+; The frame's synthesis, mono 20 ms (decoder.zig `synthesis`, the two comb calls, `deemphasis`).
+; In: X:XS the denormalised coefficients, Y:SV_E their exponent, Y:CL_TRANS, Y:CL_PFP, CL_PFG,
+; CL_PFT (this frame's post-filter); state X:DM, X:SX_DEM, Y:PF. Out: Y:OUT, 960 words.
+; Restores cl_pin's A4 at the end.
+.macro celt_synth() {
+        syn_shift()
+        syn_imdct()
+        syn_clamp()
+        syn_post()
+        syn_deemph()
+        x03.agu A4, A0, #XC_TOTB, #0, A0
+}
+
 ; The post-filter: this frame's parameters into PF_P2, comb call 0 (decode_mem[1088, 1208), old to
 ; current), call 1 ([1208, 2048), current to this frame's), then old = current = this frame's.
 .macro syn_post() {
