@@ -312,7 +312,7 @@ alac_pbok:
         yld(s3, PK_CB)
         x17.sty e9, #3, #0      ; max_bits = chan_bits
         aimm_e(3, MIX)
-        rice_decompress(RICE, MIX) ; A6 = MIX
+        rice_decompress(RICE, MIX, CSCR + 56) ; A6 = MIX
         rice_slots(RICE)
         ldy s3, e10
         alu s4, s3, s14, #OP_SUB

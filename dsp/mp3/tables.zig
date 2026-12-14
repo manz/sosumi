@@ -303,9 +303,9 @@ pub fn put(st: anytype, gpa: std.mem.Allocator, comptime at: fn (comptime []cons
     const H = ref.dsp.mp3.hybrid;
     for (hybridTable(), 0..) |v, i| try st.x_mem.put(gpa, at("MP_XHT") + @as(u32, @intCast(i)), @as(u24, @bitCast(v)));
     for (H.cs, H.ca, 0..) |c, a, i| {
-        try st.x_mem.put(gpa, at("MP_XAL") + @as(u32, @intCast(3 * i)), @as(u24, @bitCast(c)));
-        try st.x_mem.put(gpa, at("MP_XAL") + @as(u32, @intCast(3 * i + 1)), @as(u24, @bitCast(a)));
-        try st.x_mem.put(gpa, at("MP_XAL") + @as(u32, @intCast(3 * i + 2)), @as(u24, @bitCast(-a)));
+        try st.x_mem.put(gpa, at("MP_XAL") + @as(u32, @intCast(i)), @as(u24, @bitCast(c)));
+        try st.x_mem.put(gpa, at("MP_XAL") + @as(u32, @intCast(8 + i)), @as(u24, @bitCast(a)));
+        try st.x_mem.put(gpa, at("MP_XAL") + @as(u32, @intCast(16 + i)), @as(u24, @bitCast(-a)));
     }
     const Y = ref.dsp.mp3.synth;
     var xn = at("MP_XN");
@@ -320,16 +320,10 @@ pub fn put(st: anytype, gpa: std.mem.Allocator, comptime at: fn (comptime []cons
         };
     }
     std.debug.assert(xn == at("MP_XN") + 384);
-    // D paired for mp3_wpair, per age a: d[32a], then for j = 1..15 d[32a + j] and
-    // d[32a + 32 - j] negated for even a (V[32 - j] = -V[j] there, V[64 - j] = V[32 + j] odd),
-    // then d[32a + 16]
-    for (0..512) |i| {
-        const a = i / 32;
-        const c = i % 32;
-        const v: i24 = if (c == 0) Y.d[32 * a] else if (c == 31) Y.d[32 * a + 16] else if (c & 1 == 1)
-            Y.d[32 * a + (c + 1) / 2]
-        else if (a & 1 == 0) -Y.d[32 * a + 32 - c / 2] else Y.d[32 * a + 32 - c / 2];
-        try st.x_mem.put(gpa, at("MP_XD") + @as(u32, @intCast(i)), @as(u24, @bitCast(v)));
+    // the window for mp3_wpair: d[32 (a mod 16) + c], c = 0..16, a = 0..31
+    for (0..544) |i| {
+        const v: i24 = Y.d[32 * (i / 17 % 16) + i % 17];
+        try st.x_mem.put(gpa, at("MP_XT") + @as(u32, @intCast(i)), @as(u24, @bitCast(v)));
     }
 }
 

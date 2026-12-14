@@ -61,15 +61,17 @@
 .const AK_WTAB  = AK + 22
 .const AK_WBK   = AK + 23
 .const AK_WO    = AK + 24       ; swb_offset[sfb]
-.const AK_WNT   = AK + 25       ; tuples per window
+.const AK_WNT   = AK + 25       ; the band's width
 .const AK_WW    = AK + 26
-.const AK_WN    = AK + 27
+.const AK_WGL   = AK + 27       ; walk: (the group's length - 1) * 128, its last window past its first
 .const AK_IMI   = AK + 28       ; short IMDCT: the next window's words
-.const AK_IMO   = AK + 29       ; (free)
+.const AK_IMO   = AK + 29       ; the long IMDCT's words: DQ_OUT, or PN_L for a pair's left
 .const AK_IMW   = AK + 30       ; windows left
 .const AK_PNR   = AK + 31       ; the shared PNS core's way back (ak_pnc)
 .const AK_TNB   = AK + 32       ; tns_data's n_filt, length and order widths, 3 words
 .const AK_OSL   = AK + 35       ; the output slot, 0 or 1
+.const AK_WSK   = AK + 36       ; walk: 0 in a pulse frame's first walk (a second walk follows)
+.const AK_WDK   = AK + 37       ; walk: 0 skips the decoding (the scan-only second walk)
 .const AK_BOOKS = AK + 0x40     ; 12 words
 .const SWB_L    = 0x2DC0
 .const SWB_S    = 0x2E00
@@ -114,54 +116,58 @@
 .const XSAVE  = XSTT + 0x31
 .const IMS_IN  = 0x0100         ; the short IMDCT's 128 words in (Z and its 256 out at WORK)
 
-; Y[DST ..] = Y[SRC ..], N >= 1 words, eight bundles a word: ldy loads (x17 reference.md ldy),
-; x18.eagu steps e8 (AGU_INC), x17.styi stores and steps e7 (658), nothing in the back edge's
-; slots. No x19.ld: the first x19.ld after ak_walk hangs on silicon and drags Y down by
-; dst - src, where this form completes (specs/questions.md Q21, diag6). Uses s3, s4, e7, e8, p3.
+; Y[DST ..] = Y[SRC ..], N a multiple of 4 words, through mem.sm's ycp_sub (yc_sub, dqsub.sm).
+; Uses s3, s4, e7, e8, p3.
 .macro ak_ycopy(DST, SRC, N) {
         lde e8, #SRC
         lde e7, #DST
-        ldi s4, #N
-cp:     ldy s3, e8
-        x18.eagu e8, e8, #AGU_INC
-        x17.styi e7, #3, #0, e7
-        alu s4, s4, s14, #OP_SUB
-        ptst p3, s0, #EQ4, #PTST
-        jmp #IF_NOT, #3, cp
-        nop()
-        nop()
-}
-
-; X[A8 ..] = X[A4 ..], s6 words (s6 > 0), three bundles a word: x03's counted loop (x17
-; handbook §10 "Counted loop", reference.md x03.rep: stores s3, all 24 bits (708), at X:[A8]
-; and steps A8 each pass, e11 counting through p3; N >= 2, so one word is stored apart) with
-; x03.tap0's X load in its first slot (s3 <- X:[A4], A4 += 1, after its product; the last load
-; is a dummy). Uses s3, s12, s13, e11, p3.
-.macro ak_xrep() {
-        x19.xrd s3, #4          ; the first word
-        x02.ainc #4, #4
-        alu s12, s6, s14, #OP_SUB
-        alu s12, s12, s14, #OP_SUB ; N - 2
-        x17.mve e11, s12        ; e11 = N - 1
-        alu s12, s0, s14, #OP_SUB
-        ptst p3, s0, #LT12, #PTST ; p3 = 1
-        x03.rep p3
-        x03.tap0 s3, #4, s0, s12, s13 ; (delay slot) the next word
+        x00.ctl #(yc_sub - dsp_entry), #4
+        ldi s4, #N / 4          ; (delay slot)
         nop()                   ; (delay slot)
 }
 
-; X[DST ..] = X[s5 ..], s6 words (s6 > 0). Uses s3, s12, s13, e11, p3, A4, A8 and amov's registers.
-.macro ak_xcopyd(DST) {
-        amov_e(2, s5)
-        aimm_e(4, DST)
-        ak_xrep()
+; Y[DST ..] = Y[SRC ..] for a record's head (R_HEAD words, what the channel tail reads): its first
+; R_TREC words, then the TNS block only when R_TNS is set. Uses s3, s4, e7, e8, p3.
+.macro ak_hcopy(DST, SRC) {
+        ak_ycopy(DST, SRC, R_TREC)
+        yld(s4, SRC + R_TNS)
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, nt
+        nop()
+        nop()
+        ak_ycopy(DST + R_TREC, SRC + R_TREC, 128)
+nt:
 }
 
-; X[s4 ..] = X[s5 ..], s6 words (s6 > 0). Uses s3, s12, s13, e11, p3, A4, A8 and amov's registers.
-.macro ak_xcopyr() {
+; Y[DST ..] = Y[SRC ..] for a record's used parts: the header, the TNS block only when R_TNS is
+; set, and the books and scale factors up to R_NB (the books' -1 included), four words a pass.
+; Nothing reads a record past those. Uses s2, s3, s4, s5, e7, e8, p3.
+.macro ak_rcopy(DST, SRC) {
+        ak_hcopy(DST, SRC)
+        yld(s3, SRC + R_NB)
+        ldi s4, #4
+        alu s3, s3, s4, #OP_ADD
+        ldi s2, #2
+        alu s5, s2, s3, #ASR    ; floor((R_NB + 4) / 4) passes: R_NB + 1 words or more
+        lde e8, #SRC + R_BOOK
+        lde e7, #DST + R_BOOK
+        x00.ctl #(yc_sub - dsp_entry), #4
+        alu s4, s5, s0, #OP_ADD ; (delay slot)
+        nop()                   ; (delay slot)
+        lde e8, #SRC + R_SF
+        lde e7, #DST + R_SF
+        x00.ctl #(yc_sub - dsp_entry), #4
+        alu s4, s5, s0, #OP_ADD ; (delay slot)
+        nop()                   ; (delay slot)
+}
+
+; X[DST ..] = X[s5 ..], N words, N a multiple of 8 (mem.sm xcp). Uses xcp's registers,
+; s13, e6 and R7.
+.macro ak_xcopyd(DST, N) {
         amov_e(2, s5)
-        amov_e(4, s4)
-        ak_xrep()
+        aimm_e(4, DST)
+        rset_k(R4, s5, N + 2)   ; A4 after the last pass
+        xcp()
 }
 
 ; X[DST ..] = X[SRC ..], N words, one at a time (the small tables). Uses s1, s3, s4, A4, A8.
@@ -181,12 +187,14 @@ xc:     x19.xrd s1, #4
         nop()
 }
 
-; X[DST ..] = X[SRC ..], N >= 2 words, on the counted loop.
+; X[DST ..] = X[SRC ..], N words, N a multiple of 8 (mem.sm xcp).
 .macro ak_xcopyf(DST, SRC, N) {
-        ldi s5, #SRC
-        ldi s6, #N
-        ak_xcopyd(DST)
+        aimm_e(2, SRC)
+        aimm_e(4, DST)
+        rimm R4, #SRC + N + 2   ; A4 after the last pass
+        xcp()
 }
+
 
 ; p3 = the record's window_sequence is eight_short. Uses s3, s4, s13, e6.
 .macro ak_isshort(REC) {
@@ -268,15 +276,15 @@ done:   alu s4, s5, s0, #OP_ADD
 ; ics_info() into CUR. A reserved bit, prediction, or max_sfb past the rate's bands jumps
 ; to FAIL. Uses s1 .. s5 and getbits's registers.
 .macro ak_icsinfo(FAIL) {
-        getbits(s3, 1)
+        getbitc(s3, 1)
         alu s4, s3, s0, #OP_ADD
         ptst p3, s0, #EQ4, #PTST
         jmp #IF_NOT, #3, FAIL
         nop()
         nop()
-        getbits(s3, 2)
+        getbitc(s3, 2)
         yst(CUR + R_WS)
-        getbits(s3, 1)
+        getbitc(s3, 1)
         yst(CUR + R_SH)
         ldi s3, #1
         yst(CUR + R_GLEN)
@@ -284,7 +292,7 @@ done:   alu s4, s5, s0, #OP_ADD
         jmp #3, #3, short
         nop()
         nop()
-        getbits(s3, 6)
+        getbitc(s3, 6)
         yst(CUR + R_MAX)
         yld(s5, AK_NSWBL)
         alu s4, s3, s5, #OP_SUB
@@ -294,7 +302,7 @@ done:   alu s4, s5, s0, #OP_ADD
         nop()
         ldi s3, #1
         yst(CUR + R_GRP)
-        getbits(s3, 1)          ; predictor_data_present
+        getbitc(s3, 1)          ; predictor_data_present
         alu s4, s3, s0, #OP_ADD
         ptst p3, s0, #EQ4, #PTST
         jmp #IF_NOT, #3, FAIL
@@ -303,7 +311,7 @@ done:   alu s4, s5, s0, #OP_ADD
         jmp #ALWAYS, #0, done
         nop()
         nop()
-short:  getbits(s3, 4)
+short:  getbitc(s3, 4)
         yst(CUR + R_MAX)
         yld(s5, AK_NSWBS)
         alu s4, s3, s5, #OP_SUB
@@ -314,7 +322,7 @@ short:  getbits(s3, 4)
         ; scale_factor_grouping: a set bit joins window i + 1 to the current group
         ldi s1, #1              ; groups
         ldi s2, #7
-grp:    getbits(s5, 1)
+grp:    getbitc(s5, 1)
         alu s4, s5, s0, #OP_ADD
         ptst p3, s0, #EQ4, #PTST
         jmp #3, #3, newg
@@ -361,8 +369,7 @@ nb:     alu s3, s3, s2, #OP_ADD
 .macro ak_tnsparse() {
         ldi s13, #CUR + R_TREC - 1
         x17.mve e8, s13
-win:    yld(s11, AK_TNB)
-        getbits_s(s3)           ; n_filt
+win:    getbity(s3, AK_TNB)           ; n_filt
         x17.sty e8, #3, #0
         x18.eagu e8, e8, #AGU_INC
         alu s2, s3, s0, #OP_ADD
@@ -371,7 +378,7 @@ win:    yld(s11, AK_TNB)
         jmp #3, #3, wnext
         nop()
         nop()
-        getbits(s5, 1)          ; coef_res
+        getbitc(s5, 1)          ; coef_res
         alu s3, s5, s0, #OP_ADD
         x17.sty e8, #3, #0
         x18.eagu e8, e8, #AGU_INC
@@ -381,12 +388,10 @@ filt:   alu s4, s2, s0, #OP_ADD
         nop()
         nop()
         alu s2, s2, s14, #OP_SUB
-        yld(s11, AK_TNB + 1)
-        getbits_s(s3)           ; length
+        getbity(s3, AK_TNB + 1)           ; length
         x17.sty e8, #3, #0
         x18.eagu e8, e8, #AGU_INC
-        yld(s11, AK_TNB + 2)
-        getbits_s(s3)           ; order
+        getbity(s3, AK_TNB + 2)           ; order
         x17.sty e8, #3, #0
         x18.eagu e8, e8, #AGU_INC
         alu s7, s3, s0, #OP_ADD
@@ -395,10 +400,10 @@ filt:   alu s4, s2, s0, #OP_ADD
         jmp #3, #3, filt
         nop()
         nop()
-        getbits(s3, 1)          ; direction
+        getbitc(s3, 1)          ; direction
         x17.sty e8, #3, #0
         x18.eagu e8, e8, #AGU_INC
-        getbits(s8, 1)          ; coef_compress
+        getbitc(s8, 1)          ; coef_compress
         ldi s4, #3
         alu s4, s4, s5, #OP_ADD
         alu s8, s4, s8, #OP_SUB ; coefficient bits
@@ -408,8 +413,7 @@ coef:   alu s4, s7, s0, #OP_ADD
         nop()
         nop()
         alu s7, s7, s14, #OP_SUB
-        alu s11, s8, s0, #OP_ADD
-        getbits_s(s3)
+        getbitr(s3, s8)
         alu s12, s0, s8, #OP_SUB
         alu s12, s12, s14, #ASRRS ; 2^bits (fact 774)
         alu s4, s3, s3, #OP_ADD
@@ -432,219 +436,325 @@ wnext:  alu s1, s1, s14, #OP_SUB
         nop()
 }
 
-; One family's tuples for the current window: AK_WN codewords from the code at AK_WTAB.
+; One family's tuples for the current window from the code at AK_WTAB, until the stores' A6
+; reaches R3 (the band's end in this window; a band holds at least one tuple). The root step's
+; peek for each next codeword rides the codeword's last store and the loop's delay slot
+; (huffman.sm huff_peek, spec_last). The walk's dispatch sets e12 = AK_WTAB, s1 = its word,
+; s4 = HUFF_ROOT, s8 = 31 (s11 = 3 for books 1, 2).
 .macro ak_tuples_qs(NEXT) {
-more:   yld(s4, AK_WN)
-        ptst p3, s0, #EQ4, #PTST
-        jmp #3, #3, NEXT
-        alu s3, s4, s14, #OP_SUB ; (delay slot)
-        nop()
-        yst(AK_WN)
-        yld(s1, AK_WTAB)
-        ldi s11, #HUFF_ROOT
+        huff_peek()
+more:
         spec_quad_s()
-        jmp #ALWAYS, #0, more
+        pcond p3, R3, A6, #30   ; more: A6 != the window's band end
+        jmp #3, #3, more
+        ldy s1, e12             ; (delay slot)
+        alu s5, s7, s9, #ASR    ; (delay slot) the next root peek (its sh beside the last store)
+        jmp #ALWAYS, #0, NEXT
         nop()
         nop()
 }
 
 .macro ak_tuples_qu(NEXT) {
-more:   yld(s4, AK_WN)
-        ptst p3, s0, #EQ4, #PTST
-        jmp #3, #3, NEXT
-        alu s3, s4, s14, #OP_SUB ; (delay slot)
-        nop()
-        yst(AK_WN)
-        yld(s1, AK_WTAB)
-        ldi s11, #HUFF_ROOT
+        ldi s11, #-2            ; spec_sign_t's -2, kept across codewords
+        huff_peek()
+more:
         spec_quad_u()
-        jmp #ALWAYS, #0, more
+        pcond p3, R3, A6, #30   ; more: A6 != the window's band end
+        jmp #3, #3, more
+        ldy s1, e12             ; (delay slot)
+        alu s5, s7, s9, #ASR    ; (delay slot) the next root peek (its sh beside the last store)
+        jmp #ALWAYS, #0, NEXT
         nop()
         nop()
 }
 
 .macro ak_tuples_ps(NEXT) {
-more:   yld(s4, AK_WN)
-        ptst p3, s0, #EQ4, #PTST
-        jmp #3, #3, NEXT
-        alu s3, s4, s14, #OP_SUB ; (delay slot)
-        nop()
-        yst(AK_WN)
-        yld(s1, AK_WTAB)
-        ldi s11, #HUFF_ROOT
+        ldi s11, #4             ; spec_pair_s's offset, kept across codewords
+        huff_peek()
+more:
         spec_pair_s()
-        jmp #ALWAYS, #0, more
+        pcond p3, R3, A6, #30   ; more: A6 != the window's band end
+        jmp #3, #3, more
+        ldy s1, e12             ; (delay slot)
+        alu s5, s7, s9, #ASR    ; (delay slot) the next root peek (its sh beside the last store)
+        jmp #ALWAYS, #0, NEXT
         nop()
         nop()
 }
 
 .macro ak_tuples_pu(NEXT) {
-more:   yld(s4, AK_WN)
-        ptst p3, s0, #EQ4, #PTST
-        jmp #3, #3, NEXT
-        alu s3, s4, s14, #OP_SUB ; (delay slot)
-        nop()
-        yst(AK_WN)
-        yld(s1, AK_WTAB)
-        ldi s11, #HUFF_ROOT
+        ldi s11, #-2            ; spec_sign_t's -2, kept across codewords
+        huff_peek()
+more:
         spec_pair_u()
-        jmp #ALWAYS, #0, more
+        pcond p3, R3, A6, #30   ; more: A6 != the window's band end
+        jmp #3, #3, more
+        ldy s1, e12             ; (delay slot)
+        alu s5, s7, s9, #ASR    ; (delay slot) the next root peek (its sh beside the last store)
+        jmp #ALWAYS, #0, NEXT
         nop()
         nop()
 }
 
 .macro ak_tuples_esc(NEXT, FAIL) {
-more:   yld(s4, AK_WN)
-        ptst p3, s0, #EQ4, #PTST
-        jmp #3, #3, NEXT
-        alu s3, s4, s14, #OP_SUB ; (delay slot)
-        nop()
-        yst(AK_WN)
-        yld(s1, AK_WTAB)
-        ldi s11, #HUFF_ROOT
+        ldi s11, #-2            ; spec_sign_t's -2 (spec_esc restores it)
+more:
+        huff_peek()
         spec_pair_esc(FAIL)
-        jmp #ALWAYS, #0, more
+        pcond p3, R3, A6, #30   ; more: A6 != the window's band end
+        jmp #3, #3, more
+        ldy s1, e12             ; (delay slot)
+        ldi s4, #HUFF_ROOT      ; (delay slot)
+        jmp #ALWAYS, #0, NEXT
         nop()
         nop()
 }
 
 ; spectral_data() for CUR into X DQ_SPEC, window-major (w * 128 + k); zero, noise and
-; intensity bands stay 0. An escape past 8 ones jumps to FAIL.
+; intensity bands are left as they were (nothing reads them: pass 2 runs only the records'
+; bands, and DQ_OUT is cleared). An escape past 8 ones jumps to FAIL. Each band's windows are decoded,
+; then scanned for the band's largest |q| M (dequant.sm's pass 1, here while the walk is at the
+; band): a band with M > 0 gets a DQ_REC record and moves DQ_E, M = 0 ends the list. With
+; pulse_data the first walk only decodes; the pulses are added, and the walk runs again only to
+; scan (p6 skips the decoding, p4 the scanning). Walk state: e7 books, e8 scale factors, e9 and
+; e11 the band's swb_offset bounds, e10 the group's length, e5 the records; A4 the window's run,
+; R3 its end (A6 the tuples' stores), R10 the band's width, R12 the window length, R11 = 0.
+; s15 holds M = 2^19 + 15 (huffman.sm huff_m, set before the scale factors), 16 again past the walk and on FAIL's way out.
 .macro ak_walk(FAIL) {
-        xzero(DQ_SPEC, 1024)
-        ldi s3, #0
-        yst(AK_WGI)
-        yst(AK_WFW)
-        ldi s3, #AAC_BOOK
-        yst(AK_WI)
+        ; the walk's two modes live in Y and are retested into p3 at each jump (Q35: a predicate
+        ; other than p3 / p5 held across loops does not take on silicon)
+        yld(s4, CUR + R_PUL)
+        alu s3, s4, s14, #OP_SUB
+        yst(AK_WSK)             ; 0: pulses, so a second walk follows
+        alu s3, s14, s0, #OP_ADD
+        yst(AK_WDK)             ; 1: decode
+walk:   ldi s3, #DQ_NONE        ; (no Y load within three bundles of a store, here and below)
+        yst(DQ_E)
+        lde e5, #DQ_REC
+        lde e7, #AAC_BOOK
+        lde e8, #AAC_SF
+        lde e10, #CUR + R_GLEN
+        lde e3, #AK_WDK         ; the walk's fixed pointers (e3, e4, e14 and e15: no other AAC stage's)
+        lde e4, #DQ_E
+        lde e14, #DQ_MQ
+        lde e15, #AK_WBK
         ak_isshort(CUR)
-        ldi s3, #SWB_L
-        jmp #IF_NOT, #3, offl
-        nop()
-        nop()
-        ldi s3, #SWB_S
-offl:   yst(AK_WOFF)
-grp:    yld(s3, AK_WGI)
-        yld(s5, CUR + R_GRP)
-        alu s4, s3, s5, #OP_SUB
-        ptst p3, s0, #EQ4, #PTST
-        jmp #3, #3, done
-        ldi s13, #CUR + R_GLEN - 1 ; (delay slot)
-        alu s13, s13, s3, #OP_ADD ; (delay slot)
-        x17.mve e6, s13
-        ldy s5, e6              ; group_len[g]
-        yld(s3, AK_WFW)
-        alu s3, s3, s5, #OP_ADD
-        yst(AK_WWE)
+        ldi s3, #1024
+        jmp #IF_NOT, #3, wlen
+        ldi s5, #SWB_L          ; (delay slot)
+        nop()                   ; (delay slot)
+        ldi s3, #128
+        ldi s5, #SWB_S
+wlen:   yld(s4, CUR + R_GRP)
+        yst(DQ_WIN)
+        x17.styr R12, s3, #0, e6, #0
+        alu s3, s5, s0, #OP_ADD
+        yst(AK_WOFF)
+        ldi s3, #DQ_SPEC
+        yst(AK_WFW)             ; the group's first window's base
+        alu s3, s4, s0, #OP_ADD
+        yst(AK_WGI)             ; groups left
         ldi s3, #0
-        yst(AK_WSFB)
-band:   yld(s3, AK_WSFB)
-        yld(s5, CUR + R_MAX)
-        alu s4, s3, s5, #OP_SUB
-        ptst p3, s0, #EQ4, #PTST
-        jmp #3, #3, gnext
+        x17.styr R11, s3, #0, e6, #0
         nop()
-        nop()
-        yld(s13, AK_WI)
+grp:    yld(s13, AK_WOFF)
+        yld(s3, CUR + R_MAX)
+        ldy s4, e10             ; the group's length
+        alu s4, s4, s14, #OP_SUB
+        ldi s12, #-7
+        alu s4, s12, s4, #ASRRS ; (len - 1) * 128 (long: len 1)
+        yst(AK_WSFB)            ; bands left
+        yat(AK_WGL)
+        x17.sty e6, #4, #0
         alu s13, s13, s14, #OP_SUB
-        x17.mve e6, s13
-        ldy s2, e6              ; the band's book
-        yld(s3, AK_WI)
-        alu s3, s3, s14, #OP_ADD
-        yst(AK_WI)
+        x17.mve e9, s13         ; swb_offset[0] (x17.mve adds one)
+        x18.eagu e11, e9, #AGU_INC
+band:   yld(s4, AK_WSFB)
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, gdone
+        nop()
+        nop()
+bbody:  ldy s2, e7              ; the band's book
         alu s4, s2, s14, #OP_SUB
-        ptst p3, s0, #LT4, #PTST ; ZERO_HCB
+bbody2: ptst p3, s0, #LT4, #PTST ; ZERO_HCB
         jmp #3, #3, bnext
         ldi s4, #11             ; (delay slot)
         alu s4, s4, s2, #OP_SUB ; (delay slot)
         ptst p3, s0, #LT4, #PTST ; noise or intensity
         jmp #3, #3, bnext
-        nop()
-        nop()
-        ldi s13, #AK_BOOKS - 1
-        alu s13, s13, s2, #OP_ADD
-        x17.mve e6, s13
+        ldi s13, #AK_BOOKS - 1  ; (delay slot)
+        alu s13, s13, s2, #OP_ADD ; (delay slot)
+        x17.mve e6, s13         ; loads before stores: no Y load within three bundles of a store
         ldy s3, e6
-        yst(AK_WTAB)
-        alu s3, s2, s0, #OP_ADD
-        yst(AK_WBK)
-        yld(s3, AK_WOFF)
-        yld(s5, AK_WSFB)
-        alu s13, s3, s5, #OP_ADD
-        alu s13, s13, s14, #OP_SUB
-        x17.mve e6, s13
-        ldy s6, e6              ; swb_offset[sfb]
-        x18.eagu e6, e6, #AGU_INC
-        ldy s7, e6              ; swb_offset[sfb + 1]
-        alu s3, s6, s0, #OP_ADD
-        yst(AK_WO)
-        alu s3, s7, s6, #OP_SUB ; the band's width
-        ldi s5, #1              ; pairs
-        ldi s4, #5
+        ldy s5, e9              ; swb_offset[sfb]
+        ldy s6, e11             ; swb_offset[sfb + 1]
+        ldy s12, e10            ; windows
+        yld(s4, AK_WFW)
+        alu s6, s6, s5, #OP_SUB ; the band's width
+        x17.styr R10, s6, #0, e6, #0
+        alu s7, s4, s5, #OP_ADD ; the first window's run (A values stay non-negative)
+        x17.styr R7, s7, #0, e6, #0
+        alu s3, s3, s14, #OP_SUB ; the code's address - 1, as huffman.sm's spectral macros take it
+        x12.aset #2, R7         ; A4 = the run (x17.styr a bundle before)
+        ldi s13, #0
+        x17.sty e14, #5, #1     ; DQ_MQ = 0 (s13)
+        yat(AK_WTAB)
+        x17.styi e6, #3, #0, e6
+        alu s4, s12, s0, #OP_ADD ; windows left: the first window's test, without AK_WW's load
+        jmp #ALWAYS, #0, win2
+        x17.sty e6, #2, #0      ; (delay slot) AK_WBK (AK_WTAB + 1)
+        lde e6, #AK_WW          ; (delay slot) for the loop's store
+win:    yat(AK_WW)
+win1:   ldy s4, e6
+win2:   ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, wdone
+        alu s3, s4, s14, #OP_SUB ; (delay slot)
+        ldy s12, e3             ; (delay slot) AK_WDK, loaded before AK_WW's store
+        x17.sty e6, #3, #0      ; AK_WW (e6 from the load)
+        ptst p3, s0, #EQ12, #PTST
+        jmp #3, #3, scan        ; the second walk: decoded already
+        x02.aa A6, A4, R0, #2, A0, A0 ; (delay slot) A6 = A4 = the window's run
+        x18.rag101 s0, R3, A6, R10, #2 ; (delay slot) R3 = its end
+        ldy s2, e15             ; AK_WBK: the family by two tests, books 7..11 (the commonest) first
+        ldi s4, #7
+        ldi s12, #11
         alu s4, s2, s4, #OP_SUB
-        ptst p3, s0, #LT4, #PTST
-        jmp #IF_NOT, #3, pairs
-        nop()
-        nop()
-        ldi s5, #2              ; quads
-pairs:  alu s3, s5, s3, #ASRRS ; tuples (the width is a multiple of 4)
-        yst(AK_WNT)
-        yld(s3, AK_WFW)
-        yst(AK_WW)
-win:    yld(s3, AK_WW)
-        yld(s5, AK_WWE)
-        alu s4, s3, s5, #OP_SUB
+        alu s12, s2, s12, #OP_SUB
+        ptst p3, s0, #LT4, #PTST ; books 1..6
+        jmp #3, #3, flow
+        lde e12, #AK_WTAB       ; (delay slot) e12: the table's word, reread past each codeword
+        ldy s1, e12             ; (delay slot)
+        ptst p3, s0, #LT12, #PTST
+        jmp #3, #3, fpu
+        ldi s4, #HUFF_ROOT      ; (delay slot) s4: the root width, kept across codewords
+        ldi s8, #31             ; (delay slot) the fields' mask, kept across codewords
+        ak_tuples_esc(scan, FAIL)
+flow:   ldi s12, #3
+        ldi s8, #5
+        alu s12, s2, s12, #OP_SUB
+        alu s8, s2, s8, #OP_SUB
+        ptst p3, s0, #LT12, #PTST
+        jmp #3, #3, fqs
+        ldi s4, #HUFF_ROOT      ; (delay slot)
+        ldi s11, #3             ; (delay slot) spec_quad_s's field mask, kept across codewords
+        ptst p3, s0, #LT8, #PTST
+        jmp #3, #3, fqu
+        ldi s4, #HUFF_ROOT      ; (delay slot)
+        ldi s8, #31             ; (delay slot) the fields' mask
+        ak_tuples_ps(scan)
+fqs:    ak_tuples_qs(scan)
+fqu:    ak_tuples_qu(scan)
+fpu:    ak_tuples_pu(scan)
+        ; the run's largest |q| into DQ_MQ (bands are multiples of 4; the last pass loads one q
+        ; past the run, unused): s2 = smax(s2, |q|), |q| from the loads' third slot (s3)
+        ; (a pulse frame's first walk scans too: its records and DQ_E are dropped, the second walk
+        ; starting them again)
+scan:   x02.aa A2, A4, R11, #2, A0, A0 ; A2 = the run
+        x02.aa A4, A4, R12, #2, A0, A0 ; A4 = the next window's run
+        x18.rag101 s0, R4, A2, R10, #2 ; R4 = the run's end
+        ldy s2, e14             ; DQ_MQ
+        pk(s1, A2, s0, s0, s0, 3, s0, s0, 7, 0) ; q; s3 = 0, so mx's first max and add keep s2
+mx:     relu(s2)
+        alu s2, s2, s3, #OP_ADD
+        pk(s4, A2, s0, s0, s0, 3, s0, s1, 7, 0)
+        smax(s2, s3)
+        pk(s5, A2, s0, s0, s0, 3, s0, s4, 7, 0)
+        smax(s2, s3)
+        pk(s7, A2, s0, s0, s0, 3, s0, s5, 7, 0)
+        smax(s2, s3)
+        pcond p3, R4, A2, #30   ; more: A2 != the end
+        jmp #3, #3, mx
+        pk(s1, A2, s0, s0, s0, 3, s0, s7, 7, 0) ; (delay slot) the next q; s3 = |s7|
+        alu s2, s2, s3, #OP_SUB ; (delay slot)
+        relu(s2)
+        alu s2, s2, s3, #OP_ADD
+        jmp #ALWAYS, #0, win1
+        x17.sty e14, #2, #0     ; (delay slot) DQ_MQ
+        yat(AK_WW)              ; (delay slot) win's first bundle
+emc:    dq_call()               ; M > 128: em by dq_mant
+        jmp #ALWAYS, #0, emr
+        ldy s6, e8              ; (delay slot) dq_sh's load
+        nop()                   ; (delay slot)
+        ; a band with M > 0: its record (M, b, floor(t / 4) + 2, the first window's run, the last
+        ; window's run + window length, width) and e = em + 2 + floor(t / 4) into DQ_E's maximum
+wdone:  ldy s1, e14             ; DQ_MQ
+        alu s4, s1, s0, #OP_ADD
         ptst p3, s0, #EQ4, #PTST
         jmp #3, #3, bnext
-        ldi s4, #-7             ; (delay slot)
-        alu s3, s4, s3, #ASRRS  ; (delay slot) w * 128
-        yld(s5, AK_WO)
-        alu s3, s3, s5, #OP_ADD
-        amov_e(3, s3)
-        yld(s3, AK_WNT)
-        yst(AK_WN)
-        yld(s2, AK_WBK)
-        ldi s4, #3
-        alu s4, s2, s4, #OP_SUB
+        ldy s11, e9             ; (delay slot) swb_offset[sfb] (s11 and e12 outlive dq_sub)
+        lde e12, #AK_WFW        ; (delay slot)
+        ; every load before the record's stores: on silicon a Y load within three bundles of a
+        ; store costs far more than x17 counts. em (s3): X[DQ_D + 2 M + 1] up to M = 128, as
+        ; dq_mant reads it, past that dq_mant itself
+        ldi s12, #128
+        alu s12, s12, s1, #OP_SUB
+        ptst p3, s0, #LT12, #PTST
+        jmp #3, #3, emc
+        ldi s4, #DQ_D + 1       ; (delay slot)
+        alu s4, s4, s1, #OP_ADD ; (delay slot)
+        alu s4, s4, s1, #OP_ADD
+        x17.styr R7, s4, #0, e6, #0
+        ldy s6, e8              ; dq_sh's load (R7 a bundle before its use)
+        x12.aset #4, R7         ; A8
+        x19.xrd s3, #8          ; em
+emr:    dq_sh_tail()            ; from Y:[e8]: b (s6), floor(t / 4) + 2 (s7)
+        ldy s13, e11
+        alu s13, s13, s11, #OP_SUB ; width
+        ldy s4, e12
+        alu s5, s11, s4, #OP_ADD ; the first window's run
+        yld(s4, AK_WGL)
+        alu s2, s5, s4, #OP_ADD ; the last window's run
+        alu s3, s3, s7, #OP_ADD ; e
+        ldy s12, e4             ; DQ_E
+        alu s4, s12, s3, #OP_SUB
         ptst p3, s0, #LT4, #PTST
-        jmp #3, #3, fqs
-        ldi s4, #5              ; (delay slot)
-        alu s4, s2, s4, #OP_SUB ; (delay slot)
-        ptst p3, s0, #LT4, #PTST
-        jmp #3, #3, fqu
-        ldi s4, #7              ; (delay slot)
-        alu s4, s2, s4, #OP_SUB ; (delay slot)
-        ptst p3, s0, #LT4, #PTST
-        jmp #3, #3, fps
-        ldi s4, #11             ; (delay slot)
-        alu s4, s2, s4, #OP_SUB ; (delay slot)
-        ptst p3, s0, #LT4, #PTST
-        jmp #3, #3, fpu
-        nop()
-        nop()
-        ak_tuples_esc(wnext, FAIL)
-fqs:    ak_tuples_qs(wnext)
-fqu:    ak_tuples_qu(wnext)
-fps:    ak_tuples_ps(wnext)
-fpu:    ak_tuples_pu(wnext)
-wnext:  yld(s3, AK_WW)
-        alu s3, s3, s14, #OP_ADD
-        yst(AK_WW)
-        jmp #ALWAYS, #0, win
-        nop()
-        nop()
-bnext:  yld(s3, AK_WSFB)
-        alu s3, s3, s14, #OP_ADD
-        yst(AK_WSFB)
-        jmp #ALWAYS, #0, band
-        nop()
-        nop()
-gnext:  yld(s3, AK_WWE)
+        x17.styi e5, #1, #0, e5 ; M
+        x17.styi e5, #6, #0, e5 ; b
+        x17.styi e5, #7, #0, e5 ; floor(t / 4) + 2
+        x17.styi e5, #5, #0, e5 ; the first window's run
+        jmp #IF_NOT, #3, bnext
+        x17.styi e5, #2, #0, e5 ; (delay slot) the last window's run
+        x17.styi e5, #5, #1, e5 ; (delay slot) width (s13)
+        x17.sty e4, #3, #0      ; DQ_E
+bnext:  x18.eagu e7, e7, #AGU_INC
+        x18.eagu e8, e8, #AGU_INC
+        yld(s3, AK_WSFB)
+        alu s4, s3, s14, #OP_SUB
+        x17.sty e6, #4, #0      ; AK_WSFB (e6 from the load)
+        x18.eagu e9, e9, #AGU_INC
+        x18.eagu e11, e11, #AGU_INC
+        ptst p3, s0, #EQ4, #PTST ; bands left: the next band's body, past band's test
+        jmp #IF_NOT, #3, bbody2
+        ldy s2, e7              ; (delay slot) bbody's first two
+        alu s4, s2, s14, #OP_SUB ; (delay slot)
+gdone:  ldy s4, e10
+        yld(s5, AK_WGI)
+        ldi s2, #-7
+        alu s4, s2, s4, #ASRRS  ; group_len * 128
+        yld(s3, AK_WFW)
+        alu s3, s3, s4, #OP_ADD
         yst(AK_WFW)
-        yld(s3, AK_WGI)
-        alu s3, s3, s14, #OP_ADD
+        x18.eagu e10, e10, #AGU_INC
+        alu s3, s5, s14, #OP_SUB
         yst(AK_WGI)
-        jmp #ALWAYS, #0, grp
+        alu s4, s3, s0, #OP_ADD
+        ptst p3, s0, #EQ4, #PTST
+        jmp #IF_NOT, #3, grp
+        nop()
+        nop()
+        ldi s3, #0
+        x17.sty e5, #3, #0      ; M = 0: the last record
+        yld(s4, AK_WSK)
+        ptst p3, s0, #EQ4, #PTST
+        jmp #IF_NOT, #3, done
+        ldi s15, #16            ; (delay slot) the constant back (the scan-only second walk decodes nothing)
+        nop()
+        ak_pulse()
+        alu s3, s14, s0, #OP_ADD
+        yst(AK_WSK)             ; scan
+        ldi s3, #0
+        yst(AK_WDK)             ; skip the decoding
+        jmp #ALWAYS, #0, walk
         nop()
         nop()
 done:
@@ -697,21 +807,25 @@ done:
 ; individual_channel_stream() into CUR and X DQ_SPEC, then its pulses and the dequantiser:
 ; words at X DQ_OUT, the exponent at CUR + R_E. COMMON: AK_CW and AK_PH != 0 (a CPE's shared
 ; ics_info is already in CUR).
-.macro ak_ics(SYN, ESC) {
-        getbits(s3, 8)
+; ak_icshead: global_gain, then on to INFO (ics_info) or SECT (its body, ak_icsbody); aac_packet
+; places ak_icsinfo between them, where a CPE's shared ics_info also runs.
+.macro ak_icshead(INFO, SECT) {
+        getbitc(s3, 8)
         yst(CUR + R_GG)
         yld(s4, AK_PH)
         ptst p3, s0, #EQ4, #PTST
-        jmp #3, #3, info
+        jmp #3, #3, INFO
         nop()
         nop()
         yld(s4, AK_CW)
         ptst p3, s0, #EQ4, #PTST
-        jmp #IF_NOT, #3, sect
+        jmp #IF_NOT, #3, SECT
         nop()
         nop()
-info:   ak_icsinfo(SYN)
-sect:   yld(s1, CUR + R_GRP)
+}
+
+.macro ak_icsbody(SYN, ESC) {
+        yld(s1, CUR + R_GRP)
         yld(s2, CUR + R_MAX)
         ak_isshort(CUR)
         jmp #3, #3, sshort
@@ -722,9 +836,10 @@ sect:   yld(s1, CUR + R_GRP)
         nop()
         nop()
 sshort: aac_sections(3, 7, SYN)
-sfac:   yld(s1, CUR + R_GG)
+sfac:   huff_m(s3)              ; s15 = M for the scale factors and ak_walk (16 again past the walk)
+        yld(s1, CUR + R_GG)
         aac_scalefactors(HUFF0, SYN)
-        getbits(s3, 1)          ; pulse_data_present
+        getbitc(s3, 1)          ; pulse_data_present
         yst(CUR + R_PUL)
         alu s4, s3, s0, #OP_ADD
         ptst p3, s0, #EQ4, #PTST
@@ -735,20 +850,20 @@ sfac:   yld(s1, CUR + R_GG)
         jmp #3, #3, SYN
         nop()
         nop()
-        getbits(s3, 2)
+        getbitc(s3, 2)
         alu s3, s3, s14, #OP_ADD
         yst(CUR + R_PCNT)
         alu s1, s3, s0, #OP_ADD
-        getbits(s3, 6)
+        getbitc(s3, 6)
         yst(CUR + R_PST)
         ldi s13, #CUR + R_POFF - 1
         x17.mve e8, s13
         ldi s13, #CUR + R_PAMP - 1
         x17.mve e7, s13
-pulse:  getbits(s3, 5)
+pulse:  getbitc(s3, 5)
         x17.sty e8, #3, #0
         x18.eagu e8, e8, #AGU_INC
-        getbits(s3, 4)
+        getbitc(s3, 4)
         x17.sty e7, #3, #0
         x18.eagu e7, e7, #AGU_INC
         alu s1, s1, s14, #OP_SUB
@@ -757,7 +872,7 @@ pulse:  getbits(s3, 5)
         jmp #IF_NOT, #3, pulse
         nop()
         nop()
-tns:    getbits(s3, 1)          ; tns_data_present
+tns:    getbitc(s3, 1)          ; tns_data_present
         yst(CUR + R_TNS)
         alu s4, s3, s0, #OP_ADD
         ptst p3, s0, #EQ4, #PTST
@@ -781,32 +896,38 @@ twid:   yst(AK_TNB)
         alu s3, s6, s0, #OP_ADD
         yst(AK_TNB + 2)
         ak_tnsparse()
-gain:   getbits(s3, 1)          ; gain_control_data_present
+gain:   getbitc(s3, 1)          ; gain_control_data_present
         alu s4, s3, s0, #OP_ADD
         ptst p3, s0, #EQ4, #PTST
         jmp #IF_NOT, #3, SYN
         nop()
         nop()
-        ak_walk(ESC)
-        ak_ycopy(CUR + R_BOOK, AAC_BOOK, 129)
-        ak_ycopy(CUR + R_SF, AAC_SF, 128)
+        ak_walk(ESC)            ; the band lists are already CUR's (AAC_BOOK, AAC_SF)
         ak_rsave()
-        ak_pulse()
-        yld(s3, CUR + R_GRP)
-        yst(DQ_GRP)
-        yld(s3, CUR + R_MAX)
-        yst(DQ_MAX)
-        ak_win(DQ_WIN, CUR)
-        ak_ycopy(DQ_GLEN, CUR + R_GLEN, 8)
-        ak_offs(DQ_OFF, CUR)
-        dq_channel()
+        ldi s3, #0              ; the words at DQ_OUT, but a pair's left with no noise band
+        yld(s4, AK_PH)          ; straight to ST_L: no copy (ak_left)
+        alu s4, s4, s14, #OP_SUB
+        ptst p3, s0, #EQ4, #PTST
+        jmp #IF_NOT, #3, dqo
+        nop()
+        nop()
+        ak_hasbook(CUR, 13, 13)
+        ldi s3, #ST_L - DQ_OUT
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, dqo
+        nop()
+        nop()
+        ldi s3, #0
+dqo:    yst(DQ_OB)
+        dq_finish()             ; pass 1 ran in ak_walk
         yld(s3, DQ_E)
         yst(CUR + R_E)
 }
 
-; PNS for REC (mode 0), or for STR as a pair's right with STL its left (mode 1). Skipped when
-; REC has no noise band. The generator lives at XRNG between calls.
-.macro ak_pns(REC, MODE, ID, SKIP, CORE) {
+; PNS for REC (Y:[PN_MODE] 0), or for STR as a pair's right with STL its left (1), the core
+; leaving by Y:[AK_PNR] (ak_pnscore); both slots set by the caller. Skipped when REC has no
+; noise band. The generator lives at XRNG between calls.
+.macro ak_pns(REC, SKIP, CORE) {
         ak_hasbook(REC, 13, 13)
         ptst p3, s0, #EQ4, #PTST
         jmp #3, #3, SKIP
@@ -819,8 +940,6 @@ gain:   getbits(s3, 1)          ; gain_control_data_present
         yld(s3, REC + R_MAX)
         yst(PN_MAX)
         ak_win(PN_WIN, REC)
-        ldi s3, #MODE
-        yst(PN_MODE)
         ldi s3, #0
         yst(PN_MSP)
         yld(s3, REC + R_E)
@@ -831,17 +950,16 @@ gain:   getbits(s3, 1)          ; gain_control_data_present
         ak_offs(PN_OFF, REC)
         ak_ycopy(PN_BOOK, REC + R_BOOK, 128)
         ak_ycopy(PN_SF, REC + R_SF, 128)
-        ldi s4, #MODE
+        yld(s4, PN_MODE)
         ptst p3, s0, #EQ4, #PTST
         jmp #3, #3, tabs
         nop()
         nop()
         yld(s3, AK_MSP)
         yst(PN_MSP)
-tabs:   ldi s3, #ID
-        jmp #ALWAYS, #0, CORE
-        yat(AK_PNR)             ; (delay slot)
-        x17.sty e6, #3, #0      ; (delay slot)
+tabs:   jmp #ALWAYS, #0, CORE
+        nop()
+        nop()
 }
 
 ; After the core: REC's exponent back.
@@ -985,7 +1103,7 @@ done:
         jmp #ALWAYS, #0, done
         nop()
         nop()
-wl:     win_long(WORK)
+wl:     win_long(WORK, DQ_OUT)
         jmp #ALWAYS, #0, done
         nop()
         nop()
@@ -1018,25 +1136,27 @@ done:
         ak_halves()
         ak_isshort(FIN)
         jmp #3, #3, ishort
-        nop()
-        nop()
-        imdct(1024, 512, 10, 9, DQ_OUT, WORK, WORK, SINE + 1023, SINE, 2, SINE4, REVL, ESLOT)
+        yld(s4, FIN + R_WS)     ; (delay slots) only_long ...
+        yld(s3, WIN_R)
+        x18.or s4, s4, s3
+        yld(s3, WIN_F)
+        x18.or s3, s4, s3       ; ... with both shapes sine: 0, the fold fused (win_long)
+        yst(IM_NOFU)
+        imdct(1024, 512, 10, 9, DQ_OUT, WORK, WORK, SINE + 1023, SINE, 2, SINE4, REVL, ESLOT, AK_IMO)
         ak_slot()
         ak_window()
+        ldi s3, #DQ_OUT
         jmp #ALWAYS, #0, shape
-        nop()
-        nop()
+        yat(AK_IMO)             ; (delay slot)
+        x17.sty e6, #3, #0      ; (delay slot) AK_IMO = DQ_OUT again
         ; eight short windows through one short IMDCT on fixed slots: window w's 128 words in,
         ; its 256 samples out at WORK, windowed into WORK + 448 + 128 w (one exponent, ESLOT)
 ishort: win_sinit(WORK)
-        ldi s3, #DQ_OUT
-        yst(AK_IMI)
         ldi s3, #8
         yst(AK_IMW)
-sloop:  yld(s5, AK_IMI)
-        ldi s6, #128
-        ak_xcopyd(IMS_IN)
-        imdct_even(128, 64, 7, 6, IMS_IN, WORK, WORK, SINE4 + 510, SINE4 + 2, 8, SINE4, REVS, ESLOT)
+        yld(s3, AK_IMO)
+        yst(AK_IMI)
+sloop:  imdct_even(128, 64, 7, 6, IMS_IN, WORK, WORK, SINE4 + 510, SINE4 + 2, 8, SINE4, REVS, ESLOT, AK_IMI)
         win_sone(WORK)
         yld(s3, AK_IMI)
         ldi s4, #128
@@ -1052,6 +1172,8 @@ sloop:  yld(s5, AK_IMI)
         nop()
         ak_slot()
         win_send(WORK)
+        ldi s3, #DQ_OUT
+        yst(AK_IMO)             ; DQ_OUT again
 shape:  yld(s3, AK_FSL)
         ldi s13, #AK_SHP - 1
         alu s13, s13, s3, #OP_ADD
@@ -1079,9 +1201,11 @@ stereo: ldi s7, #RING_SLOT      ; length: 1024 frames x 2 channels
         ldi s3, #0
         yst(AK_ST)
         yst(AK_SLOT)
+        ldi s3, #DQ_OUT
+        yst(AK_IMO)
 
 ak_elem:
-        getbits(s3, 3)          ; id_syn_ele
+        getbitc(s3, 3)          ; id_syn_ele
         ldi s4, #7
         alu s4, s3, s4, #OP_SUB
         ptst p3, s0, #EQ4, #PTST
@@ -1092,7 +1216,7 @@ ak_elem:
         jmp #3, #3, ak_fil
         nop()
         nop()
-        getbits(s5, 4)          ; element_instance_tag
+        getbitc(s5, 4)          ; element_instance_tag
         alu s4, s3, s0, #OP_ADD
         ptst p3, s0, #EQ4, #PTST
         jmp #3, #3, ak_sce
@@ -1115,14 +1239,14 @@ ak_elem:
         nop()
         nop()
 
-ak_fil: getbits(s1, 4)          ; count
+ak_fil: getbitc(s1, 4)          ; count
         ldi s4, #15
         alu s4, s1, s4, #OP_SUB
         ptst p3, s0, #EQ4, #PTST
         jmp #IF_NOT, #3, ak_skip
         nop()
         nop()
-        getbits(s3, 8)
+        getbitc(s3, 8)
         alu s1, s1, s3, #OP_ADD
         alu s1, s1, s14, #OP_SUB
 ak_skip:
@@ -1137,15 +1261,15 @@ ak_skip:
         nop()
         nop()
 
-ak_dse: getbits(s2, 1)          ; data_byte_align_flag
-        getbits(s1, 8)
+ak_dse: getbitc(s2, 1)          ; data_byte_align_flag
+        getbitc(s1, 8)
         ldi s4, #255
         alu s4, s1, s4, #OP_SUB
         ptst p3, s0, #EQ4, #PTST
         jmp #IF_NOT, #3, ak_dsea
         nop()
         nop()
-        getbits(s3, 8)
+        getbitc(s3, 8)
         alu s1, s1, s3, #OP_ADD
 ak_dsea:
         alu s4, s2, s0, #OP_ADD
@@ -1153,8 +1277,8 @@ ak_dsea:
         jmp #3, #3, ak_skip
         nop()
         nop()
-        field(s5, s11, s10, 3, 4) ; the unit starts word-aligned: avail mod 8 bits to the byte
-        getbits_s(s3)
+        field(s5, s11, s10, 3, 5, 11) ; the unit starts word-aligned: avail mod 8 bits to the byte
+        getbitk(s3)
         jmp #ALWAYS, #0, ak_skip
         nop()
         nop()
@@ -1183,7 +1307,7 @@ ak_cpe: yld(s3, AK_SLOT)
         nop()
         ldi s3, #1
         yst(AK_PH)
-        getbits(s3, 1)          ; common_window
+        getbitc(s3, 1)          ; common_window
         yst(AK_CW)
         ldi s3, #0
         yst(AK_MSP)
@@ -1192,8 +1316,10 @@ ak_cpe: yld(s3, AK_SLOT)
         jmp #3, #3, ak_parse
         nop()
         nop()
-        ak_icsinfo(ak_syn)
-        getbits(s3, 2)          ; ms_mask_present
+        jmp #ALWAYS, #0, ak_info ; the shared ics_info, back at ak_cwi
+        nop()
+        nop()
+ak_cwi: getbitc(s3, 2)          ; ms_mask_present
         yst(AK_MSP)
         ldi s4, #3
         alu s4, s3, s4, #OP_SUB
@@ -1218,14 +1344,21 @@ ak_msu: alu s4, s1, s0, #OP_ADD
         nop()
         getbits(s3, 1)
 ak_msput:
-        x17.sty e8, #3, #0
-        x18.eagu e8, e8, #AGU_INC
         jmp #ALWAYS, #0, ak_msu
-        nop()
-        nop()
+        x17.sty e8, #3, #0      ; (delay slot)
+        x18.eagu e8, e8, #AGU_INC ; (delay slot)
 
 ak_parse:
-        ak_ics(ak_syn, ak_esc)
+        ak_icshead(ak_info, ak_sect)
+ak_info:
+        ak_icsinfo(ak_syn)
+        yld(s4, AK_CW)          ; a CPE's common ics_info (only ak_cpe comes with AK_CW 1)
+        ptst p3, s0, #EQ4, #PTST
+        jmp #IF_NOT, #3, ak_cwi
+        nop()
+        nop()
+ak_sect:
+        ak_icsbody(ak_syn, ak_esc)
         yld(s4, AK_PH)
         ptst p3, s0, #EQ4, #PTST
         jmp #3, #3, ak_one
@@ -1253,16 +1386,13 @@ ak_parse:
         nop()
 ak_st:  ak_stereo()
 ak_nost:                        ; the right at PN_W = ST_R, the left at PN_L = ST_L
-        yld(s4, AK_CW)
-        ptst p3, s0, #EQ4, #PTST
-        jmp #3, #3, ak_pnr0
-        nop()
-        nop()
-        ak_pns(STR, 1, 1, ak_pnr, ak_pnc)
-ak_pnr0:
-        ak_pns(STR, 0, 1, ak_pnr, ak_pnc)
+        yld(s3, AK_CW)          ; mode 1 with a common window, else 0
+        yst(PN_MODE)
+        ldi s3, #1
+        yst(AK_PNR)
+        ak_pns(STR, ak_pnr, ak_pnc)
 ak_pr1: ak_pnsret(STR)
-ak_pnr: ak_ycopy(FIN, STR, R_HEAD)
+ak_pnr: ak_hcopy(FIN, STR)
         yld(s3, AK_SLOT)
         alu s3, s3, s14, #OP_ADD
         yst(AK_FSL)
@@ -1273,11 +1403,20 @@ ak_pnr: ak_ycopy(FIN, STR, R_HEAD)
         nop()
 
 ak_left:                        ; a pair's left: its PNS, its words to ST_L, parse the right
-        ak_ycopy(STL, CUR, R_SIZE)
-        ak_pns(STL, 0, 0, ak_pd0, ak_pnc)
+        ak_rcopy(STL, CUR)
+        yld(s4, DQ_OB)          ; already at ST_L: no noise band
+        ptst p3, s0, #EQ4, #PTST
+        jmp #IF_NOT, #3, ak_pd1
+        nop()
+        nop()
+        ldi s3, #0
+        yst(PN_MODE)
+        jmp #ALWAYS, #0, ak_pnl
+        yat(AK_PNR)             ; (delay slot)
+        x17.sty e6, #3, #0      ; (delay slot)
 ak_pr0: ak_pnsret(STL)
 ak_pd0: ak_xcopyf(ST_L, DQ_OUT, 1024)
-        ak_rload()
+ak_pd1: ak_rload()
         ldi s3, #2
         yst(AK_PH)
         jmp #ALWAYS, #0, ak_parse
@@ -1296,7 +1435,7 @@ ak_many:
         nop()
 ak_esc: ldi s3, #3
         jmp #ALWAYS, #0, ak_fail
-        nop()
+        ldi s15, #16            ; (delay slot) out of ak_walk: the constant back
         nop()
 ak_syn: ldi s3, #2
 ak_fail:
@@ -1307,11 +1446,23 @@ ak_end: jmp #ALWAYS, #0, ak_out
 
 ak_pnc: ak_pnscore(ak_pr0, ak_pr1, ak_pr2)
 
-ak_one: ak_ycopy(STL, CUR, R_SIZE)
-        ak_pns(STL, 0, 2, ak_pd2, ak_pnc)
+ak_one: ak_rcopy(STL, CUR)
+        ldi s3, #0
+        yst(PN_MODE)
+        ldi s3, #2
+        yst(AK_PNR)
+ak_pnl: ak_pns(STL, ak_pls, ak_pnc) ; a pair's left (AK_PNR 0) or a lone channel (2)
+ak_pls: yld(s4, AK_PNR)         ; no noise band: on past the core's return
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, ak_pd0
+        nop()
+        nop()
+        jmp #ALWAYS, #0, ak_pd2
+        nop()
+        nop()
 ak_pr2: ak_pnsret(STL)
 ak_pd2:
-        ak_ycopy(FIN, STL, R_HEAD)
+        ak_hcopy(FIN, STL)
         yld(s3, AK_SLOT)
         yst(AK_FSL)
         ldi s3, #0
@@ -1324,8 +1475,16 @@ ak_fin: ak_finish()
         jmp #IF_NOT, #3, ak_done
         nop()
         nop()
-        ak_xcopyf(DQ_OUT, PN_L, 1024) ; the left's tail
-        ak_ycopy(FIN, STL, R_HEAD)
+        yld(s4, STL + R_TNS)    ; the left's tail: the IMDCT reads it at PN_L, unless TNS
+        ldi s3, #PN_L           ; (which works at DQ_OUT) runs on it
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, ak_lnt
+        yat(AK_IMO)             ; (delay slot)
+        x17.sty e6, #3, #0      ; (delay slot)
+        ak_xcopyf(DQ_OUT, PN_L, 1024)
+        ldi s3, #DQ_OUT
+        yst(AK_IMO)
+ak_lnt: ak_hcopy(FIN, STL)
         yld(s3, AK_SLOT)
         yst(AK_FSL)
         ldi s3, #2

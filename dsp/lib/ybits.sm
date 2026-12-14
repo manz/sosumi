@@ -22,6 +22,7 @@
         ldi s10, #0
         ldi s14, #1
         ldi s15, #16
+        huff_m(s12)             ; s15 = M, huff_value's (bitcore.sm): no MP3 code reads s15 = 16
         ldi s12, #0
         ptst p2, s0, #LT12, #PTST ; p2 = 0: the always-false predicate
 }
@@ -40,7 +41,7 @@
         alu dst, dst, s10, #OP_SUB
 }
 
-.macro refill() {
+.macro refill_body() {
         ldi s13, #-8
         alu s9, s13, s9, #ASR   ; cache << 8 (fact 774)
         ldy s6, e11             ; q
@@ -58,8 +59,17 @@
         ldi s12, #0xFF
         x18.and s13, s13, s12
         alu s9, s9, s13, #OP_ADD
+}
+
+; refill()'s last two bundles, which a jump's delay slots can take.
+.macro refill_end() {
         ldi s13, #8
         alu s10, s10, s13, #OP_ADD ; avail += 8
+}
+
+.macro refill() {
+        refill_body()
+        refill_end()
 }
 
 ; dst = floor(c / 2^sh), sh = avail - k, as lib/bits.sm. dst is not s6, s9, s10 or s12.
@@ -69,10 +79,9 @@ need:   alu s12, s10, s11, #OP_SUB ; sh = avail - k
         jmp #IF_NOT, #3, have
         nop()
         nop()
-        refill()
+        refill_body()
         jmp #ALWAYS, #0, need
-        nop()
-        nop()
+        refill_end()            ; (delay slots)
 have:   alu dst, s12, s9, #ASR  ; dst = floor(c / 2^sh)
         alu s6, s0, s12, #OP_SUB ; -sh
         alu s6, s6, dst, #ASR   ; dst << sh

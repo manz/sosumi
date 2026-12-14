@@ -9,83 +9,159 @@
 ; (0 marks a prefix no codeword has; complete codes have none, and this routine does not test
 ; for it.)
 ;
-; huff_decode(dst): s1 = the code's Y address, s11 = its root width (1..8). dst = the value.
-; Uses the bit reader's registers (lib/bits.sm) and s2, s3, s4, s5, s7, s8; s1 and s11 are
-; clobbered. hi = floor(e / 32) by the alu head's asr (fact 774). ldy sign-extends
-; (reference.md `ldy`, own-ldysx), so every entry must stay below 0x8000: values and bases below 1024.
+; huff_decode(dst): s1 = the code's Y address, s11 = its root width (1..8), s15 = M (huff_m).
+; dst = the value. Uses the bit reader's registers (lib/bits.sm) and s2, s3, s5, s7; s1 and s11
+; are clobbered. ldy sign-extends (reference.md `ldy`, own-ldysx), so every entry must stay
+; below 0x8000: values and bases below 1024.
+;
+; M = 2^19 + 15: one x02.vc multiplies e by M in the floor sign mode (sgn 4: high =
+; floor(e M / 2^24) = e >> 5, plo = e M mod 2^24, handbook 657) and masks e & M = e & 15 in its
+; third slot (code 31 m 3, fact 628). e < 2^15 keeps 15 e below 2^19, so plo = (e & 31) 2^19 +
+; 15 e is negative exactly when f >= 16, a pointer; e & 15 is a leaf's f (<= 8) or a pointer's w'.
 
 ; Every code's root table width (ref/dsp/aac/huffman.zig root_width): 6 keeps the codes in 2910
 ; words of Y (8 took 4544), codewords past 6 bits taking a second step.
 .const HUFF_ROOT = 6
 
+
 .macro huff_decode(dst) {
+        huff_value()
+        alu dst, s13, s0, #OP_ADD ; the value
+}
+
+; huff_value(): huff_decode leaving the value in s13 (its last copy saved).
+.macro huff_value() {
         alu s1, s1, s14, #OP_SUB ; s1, s3 sit one below the table: x17.mve adds 1
-        ldi s4, #5
         alu s3, s1, s0, #OP_ADD ; start of the code - 1
-        ldi s8, #-5
 ; The peek takes w bits from the cache, zeros past its avail, so the reader never asks the
 ; stream for bits past the code (a byte beyond the access unit would wait for the next packet,
 ; fact 784). The entry holds only when the bits it rests on were cached: a leaf's f <= avail,
 ; a pointer's w <= avail; otherwise a byte is refilled and the peek taken again.
 step:   alu s7, s10, s11, #OP_SUB ; sh = avail - w, negative when fewer are cached
         alu s5, s7, s9, #ASR    ; t = floor(c / 2^sh), or c << -sh zero-padded (fact 774)
-        alu s6, s0, s7, #OP_SUB ; -sh
         alu s13, s1, s5, #OP_ADD ; entry address - 1
         x17.mve e6, s13         ; e6 = entry address
         ldy s2, e6              ; e
-        alu s13, s4, s2, #ASR   ; hi = floor(e / 32)
-        alu s12, s8, s13, #ASR  ; hi << 5
-        alu s2, s2, s12, #OP_SUB ; f
-        alu s12, s2, s15, #OP_SUB ; f - 16
-        ptst p3, s0, #LT12, #PTST ; p3 = leaf
-        jmp #3, #3, leaf
-        nop()
-        nop()
-        alu s12, s7, s0, #OP_ADD
+        x02.vc s0, A0, A0, A0, A0, s13, s2, s15, s12, #4, #0, #2, s2, s15, #3, #0, #31, #0, R0 ; hi = e >> 5; s12 < 0 for a pointer; f = e & 15
+        ptst p3, s0, #LT12, #PTST ; p3 = pointer
+        jmp #3, #3, ptr
+        alu s12, s10, s2, #OP_SUB ; (delay slot) leaf: avail - f
+        ptst p3, s0, #LT12, #PTST ; (delay slot) leaf: f past the cached bits
+        jmp #IF_NOT, #3, take   ; f within the cached bits (else the zero padding chose it)
+        alu s6, s12, s9, #ASR   ; (delay slot) the codeword, floor(c / 2^(avail - f))
+        x02.vc s0, A0, A0, A0, A0, s0, s0, s0, s0, #1, #1, #2, s12, s6, #0, #8, #7, #0, R0 ; (delay slot) << (avail - f): code 7 by its negation (w5[5], 627, 628)
+fill:   refill_body()           ; (the leaf's and the pointer's)
+        jmp #ALWAYS, #0, step
+        refill_end()            ; (delay slots)
+ptr:    alu s12, s7, s0, #OP_ADD
         ptst p3, s0, #LT12, #PTST ; pointer with sh < 0: w bits not all cached
-        jmp #IF_NOT, #3, ptr
-        nop()
-        nop()
-        refill()
+        jmp #3, #3, fill
+        alu s6, s0, s7, #OP_SUB ; (delay slot) -sh
+        alu s12, s6, s5, #ASR   ; (delay slot) pointer: consume w bits, t << sh
+        alu s1, s3, s13, #OP_ADD ; pointer: next table
+        alu s10, s7, s0, #OP_ADD ; avail = sh
         jmp #ALWAYS, #0, step
-        nop()
-        nop()
-ptr:    alu s1, s3, s13, #OP_ADD ; pointer: next table
-        alu s11, s2, s15, #OP_SUB ; pointer: its width, f - 16
-        alu s12, s6, s5, #ASR   ; pointer: consume w bits, t << sh
-        alu s9, s9, s12, #OP_SUB ;          cache keeps the low sh bits
-        alu s10, s7, s0, #OP_ADD ;          avail = sh
+        alu s11, s2, s0, #OP_ADD ; (delay slot) pointer: its width w'
+        alu s9, s9, s12, #OP_SUB ; (delay slot) the cache keeps the low sh bits
+take:   alu s9, s9, s6, #OP_SUB ; consume f bits: the cache keeps the low avail - f
+        alu s10, s12, s0, #OP_ADD ; avail - f
+}
+
+; huff_value1(): huff_value with s1 = the code's Y address - 1 already, and that word at Y:[e12]:
+; a pointer step rereads it there instead of keeping it in s3 (the spectral loops, aac.sm).
+; s15 = M on entry (huff_m), the step's multiply as huff_value's. The caller has the root step's peek done: s7 = sh =
+; avail - HUFF_ROOT, s5 = t = floor(c / 2^sh) (the spectral loops, beside the last store and in
+; the loop's delay slot); a pointer step's sh is the last sh - w'. s11 is unused.
+.macro huff_value1(C) {
+; The peek takes w bits from the cache, zeros past its avail, so the reader never asks the
+; stream for bits past the code (a byte beyond the access unit would wait for the next packet,
+; fact 784). The entry holds only when the bits it rests on were cached: a leaf's f <= avail,
+; a pointer's w <= avail; otherwise a byte is refilled and the peek taken again.
+; A codeword with avail <= 3 takes its byte first: the caller's s12 tests that (ptst C). The
+; byte is there: the codeword has a bit, and the raw_data_block's ID_END (3 bits, ISO/IEC
+; 14496-3 4.4.2.1) follows the last channel's spectral data, so at least one bit is past the
+; cache, in a byte the access unit holds (fact 784).
+        ptst p3, s0, #C, #PTST
+        jmp #3, #3, fill        ; avail <= 3: a byte first
+step:   alu s13, s1, s5, #OP_ADD ; (delay slot) entry address - 1
+        x17.mve e6, s13         ; (delay slot) e6 = entry address
+        ldy s2, e6              ; e
+        x02.vc s0, A0, A0, A0, A0, s13, s2, s15, s12, #4, #0, #2, s2, s15, #3, #0, #31, #0, R0 ; hi = e >> 5; s12 < 0 for a pointer; f = e & 15
+        ptst p3, s0, #LT12, #PTST ; p3 = pointer
+        jmp #3, #3, ptr
+        alu s12, s10, s2, #OP_SUB ; (delay slot) leaf: avail - f
+        ptst p3, s0, #LT12, #PTST ; (delay slot) leaf: f past the cached bits
+        jmp #IF_NOT, #3, take   ; f within the cached bits (else the zero padding chose it)
+        alu s6, s12, s9, #ASR   ; (delay slot) the codeword, floor(c / 2^(avail - f))
+        x02.vc s0, A0, A0, A0, A0, s0, s12, s14, s10, #4, #1, #2, s12, s6, #0, #8, #7, #0, R0 ; (delay slot) << (avail - f): code 7 by its negation (w5[5], 627, 628); avail = avail - f, plo (sgn 4, handbook 657)
+        alu s10, s10, s2, #OP_ADD ; f past the cached bits: avail back
+fill:   x16.getb #7, #7         ; (the leaf's, the pointer's, the first one's) A15 <- the next 8 stream bits (783)
+        ldi s13, #-8
+        alu s9, s13, s9, #ASR   ; cache << 8 (fact 774)
+        x02.asrc s12, A15       ; the byte + 1, two bundles after the read (789; A1 clobbered, 795)
+        alu s10, s10, s13, #OP_SUB ; avail + 8
+        alu s7, s7, s13, #OP_SUB ; sh + 8
+        alu s12, s12, s14, #OP_SUB ; the byte
         jmp #ALWAYS, #0, step
-        nop()
-        nop()
-leaf:   alu s12, s10, s2, #OP_SUB ; avail - f
-        ptst p3, s0, #LT12, #PTST ; f past the cached bits: the zero padding chose it
-        jmp #IF_NOT, #3, take
-        nop()
-        nop()
-        refill()
+        alu s9, s9, s12, #OP_ADD ; (delay slot)
+        alu s5, s7, s9, #ASR    ; (delay slot) the peek again
+ptr:    alu s12, s7, s0, #OP_ADD
+        ptst p3, s0, #LT12, #PTST ; pointer with sh < 0: w bits not all cached
+        jmp #3, #3, fill
+        alu s6, s0, s7, #OP_SUB ; (delay slot) -sh
+        alu s12, s6, s5, #ASR   ; (delay slot) pointer: consume w bits, t << sh
+pgo:    ldy s3, e12             ; pointer: the code's start - 1
+        alu s1, s3, s13, #OP_ADD ; the next table
+        alu s10, s7, s0, #OP_ADD ; avail = sh
+        alu s7, s7, s2, #OP_SUB ; sh - w': the subtable's sh, negative when fewer are cached
         jmp #ALWAYS, #0, step
-        nop()
-        nop()
-take:   alu s11, s2, s0, #OP_ADD ; consume f bits
-        alu s2, s13, s0, #OP_ADD ; keep the value past getbits_s
-        getbits_s(s13)
-        alu dst, s2, s0, #OP_ADD
+        alu s9, s9, s12, #OP_SUB ; (delay slot) the cache keeps the low sh bits
+        alu s5, s7, s9, #ASR    ; (delay slot) t = floor(c / 2^sh), or c << -sh zero-padded (fact 774)
+take:
+}
+
+; take1(): huff_value1's codeword consumed: the cache keeps the low avail - f bits (s6 = the
+; codeword << (avail - f); avail is set already).
+.macro take1() {
+        alu s9, s9, s6, #OP_SUB
+}
+
+; huff_peek(): the root step's peek for huff_value1 (s4 = HUFF_ROOT, the loops'), and spec_last(N),
+; the codeword's last store with the next codeword's sh beside it (x02.vs's third slot, code 0
+; m 5: s7 = s10 - s4; fact 1167).
+.macro huff_peek() {
+        alu s7, s10, s4, #OP_SUB
+        alu s5, s7, s9, #ASR
+}
+
+.macro spec_last(N) {
+        spec_putx(N, 7, s10, s4, 5)
 }
 
 ; Spectral codewords (ref/dsp/aac/huffman.zig `decodeSpectral`): one macro per book
 ; family, since the field width, offset, sign bits and escapes are fixed per book. Each takes
-; s1 = the book's Y address and s11 = its root width, decodes one codeword and stores its values
+; s1 = the book's Y address - 1 and the root peek (huff_peek), decodes one codeword and stores its values
 ; in order to X:[A6], A6 advancing. The leaf holds the values plus offset, the last lowest:
 ; 2-bit fields for 4-tuples, 5-bit for pairs. floor(v / 2^f) = rshr(v - 2^(f-1), f), v >= 0.
 
-; field(hi, lo, v, f, m): hi = floor(v / 2^f), lo = v - hi * 2^f (m unused). Uses s4, s13.
-.macro field(hi, lo, v, f, m) {
-        ldi s4, #f
-        alu hi, s4, v, #ASR     ; floor(v / 2^f) (fact 774)
-        ldi s4, #-f
-        alu s13, s4, hi, #ASR   ; hi << f
-        alu lo, v, s13, #OP_SUB
+; field(hi, lo, v, f, HN, LN): hi = floor(v / 2^f), lo = v - hi * 2^f, v >= 0; HN, LN the
+; registers' numbers. The shifts are x02's third-slot adder by #f (code 3 floor right, code 0
+; left: x17 emulator x02X3Value, facts 182, 549). Uses s4.
+.macro field(hi, lo, v, f, HN, LN) {
+        x02.vc s0, A0, A0, A0, A0, s0, s0, s0, s0, #1, #(HN >> 2), #(HN & 3), v, s0, #0, #f, #3, #0, R0 ; hi = v >> f
+        x02.vc s0, A0, A0, A0, A0, s0, s0, s0, s0, #1, #1, #0, hi, s0, #0, #f, #0, #0, R0 ; s4 = hi << f
+        alu lo, v, s4, #OP_SUB
+}
+
+; shr(HN, v, f): s<HN> = v >> f, x02's third slot (code 3 floor right, as field).
+.macro shr(HN, v, f) {
+        x02.vc s0, A0, A0, A0, A0, s0, s0, s0, s0, #1, #(HN >> 2), #(HN & 3), v, s0, #0, #f, #3, #0, R0
+}
+
+; spec_putx(N, XD, XA, XB, OP): spec_putn with the third slot's adder, s<XD> = XA op XB (the store
+; reads s<N> first).
+.macro spec_putx(N, XD, XA, XB, OP) {
+        x02.vs s0, A6, A6, A0, A6, s0, s0, s0, s0, #1, #(XD >> 2), #(XD & 3), XA, XB, #OP, #0, #(N & 7), #(N >> 3), #0, R0
 }
 
 ; spec_put(x): X:[A6] <- x, A6 + 1.
@@ -94,33 +170,81 @@ take:   alu s11, s2, s0, #OP_ADD ; consume f bits
         x02.ainc #6, #6
 }
 
-; spec_sign(x): a non-zero x reads one sign bit; 1 negates it. Uses s4, s8.
-.macro spec_sign(x) {
-        alu s4, x, s0, #OP_ADD
+; spec_putn(N): X:[A6] <- s<N>, A6 + 1, in one bundle (mem.sm's pks written out: x02.vs's store
+; and A step, the third slot idle).
+.macro spec_putn(N) {
+        x02.vs s0, A6, A6, A0, A6, s0, s0, s0, s0, #1, #0, #0, s0, s0, #0, #0, #(N & 7), #(N >> 3), #0, R0
+}
+
+; spec_sign(x, XN, T): a non-zero x (s<XN>) reads one sign bit b (getbits_s's steps for k = 1) and
+; becomes x + x (-2b), branch-free. The products are x02.vc's plo, (a b) mod 2^24 in sign mode 4
+; (handbook 657): -2b beside b << sh, x (-2b) beside the cache's consumption (third slot code 0
+; m 5), and avail = sh as sh 1 beside x's add. Uses T (not x), s6, s11, s12, s13.
+.macro spec_sign(x, XN, T) {
+        alu s12, x, s0, #OP_ADD
+        ptst p3, s0, #EQ12, #PTST ; zero: no sign bit
+        jmp #3, #3, done
+        ldi s11, #-2            ; (delay slot)
+        alu s12, s10, s14, #OP_SUB ; (delay slot) sh = avail - 1
+        sign_bit(x, XN, T)
+done:
+}
+
+; sign_bit(x, XN, T): spec_sign's read for a non-zero x, sh = avail - 1 in s12, s11 = -2.
+.macro sign_bit(x, XN, T) {
+need:   ptst p3, s0, #LT12, #PTST ; p3 = no bit cached
+        jmp #IF_NOT, #3, have
+        alu s13, s12, s9, #ASR  ; (delay slot) b = floor(c / 2^sh) (fact 774)
+        x02.vc s0, A0, A0, A0, A0, s0, s13, s11, T, #4, #1, #2, s12, s13, #0, #8, #7, #0, R0 ; (delay slot) s6 = b << sh (as getbits_s); T = -2b
+        refill_body()
+        ldi s13, #8
+        jmp #ALWAYS, #0, need
+        alu s10, s10, s13, #OP_ADD ; (delay slot) avail += 8
+        alu s12, s10, s14, #OP_SUB ; (delay slot) sh again
+have:   x02.vc s0, A0, A0, A0, A0, s0, x, T, T, #4, #2, #1, s9, s6, #5, #0, #0, #0, R0 ; s9 - (b << sh); T = -2b x
+        x02.vc s0, A0, A0, A0, A0, s0, s12, s14, s10, #4, #(XN >> 2), #(XN & 3), x, T, #0, #0, #0, #0, R0 ; x - 2b x; avail = sh
+}
+
+; spec_sign_t(x, XN, T): spec_sign with s11 = -2 already and huff_value1's take (take1) in its
+; first delay slot, before the sign bit's read.
+.macro spec_sign_t(x, XN, T) {
+        alu s12, x, s0, #OP_ADD
+        ptst p3, s0, #EQ12, #PTST ; zero: no sign bit
+        jmp #3, #3, done
+        alu s9, s9, s6, #OP_SUB ; (delay slot) take1
+        alu s12, s10, s14, #OP_SUB ; (delay slot) sh = avail - 1
+        sign_bit(x, XN, T)
+done:
+}
+
+; spec_sign_t4(T): spec_sign_t on x = s4, tested in place (ptst reads s4).
+.macro spec_sign_t4(T) {
         ptst p3, s0, #EQ4, #PTST ; zero: no sign bit
         jmp #3, #3, done
-        nop()
-        nop()
-        getbits(s8, 1)
-        ptst p3, s0, #EQ8, #PTST
+        alu s9, s9, s6, #OP_SUB ; (delay slot) take1
+        alu s12, s10, s14, #OP_SUB ; (delay slot) sh = avail - 1
+        sign_bit(s4, 4, T)
+done:
+}
+
+; spec_sign_r(x, XN, T): spec_sign with s11 = -2 already, s4 = HUFF_ROOT back in its first delay slot.
+.macro spec_sign_r(x, XN, T) {
+        alu s12, x, s0, #OP_ADD
+        ptst p3, s0, #EQ12, #PTST ; zero: no sign bit
         jmp #3, #3, done
-        nop()
-        nop()
-        alu x, s0, x, #OP_SUB
+        ldi s4, #HUFF_ROOT      ; (delay slot)
+        alu s12, s10, s14, #OP_SUB ; (delay slot) sh = avail - 1
+        sign_bit(x, XN, T)
 done:
 }
 
 ; spec_esc(x, fail): |x| = 16 reads escape_prefix (N ones, a zero; N > 8 jumps to fail) and an
-; (N + 4)-bit word; x = sign(x) (2^(N+4) + word). Uses s4, s5, s7, s8 and readn's registers.
+; (N + 4)-bit word; x = sign(x) (2^(N+4) + word). |x| <= 16, so |x| = 16 iff (x + 16) & 31 = 0:
+; s1 holds 16 and s8 31 (the caller's; s15 is huff_value1's M). Uses s4, s5, s7, s8 and readn's
+; registers.
 .macro spec_esc(x, fail) {
-        alu s4, x, s0, #OP_ADD
-        ptst p3, s0, #LT4, #PTST
-        alu s5, x, s0, #OP_ADD  ; |x|
-        jmp #IF_NOT, #3, pos
-        nop()
-        nop()
-        alu s5, s0, x, #OP_SUB
-pos:    alu s4, s5, s15, #OP_SUB ; |x| - 16
+        alu s4, x, s1, #OP_ADD  ; x + 16
+        x18.and s4, s4, s8      ; 0 iff |x| = 16 (reference.md x18.and)
         ptst p3, s0, #EQ4, #PTST
         jmp #IF_NOT, #3, done
         ldi s7, #0              ; (delay slot) N = 0
@@ -147,6 +271,8 @@ word:   ldi s4, #4
         alu s5, s0, s4, #OP_SUB
         alu s5, s5, s14, #ASRRS ; 2^(N+4)
         alu s5, s5, s8, #OP_ADD ; + word
+        ldi s8, #31             ; the callers' mask back
+        ldi s11, #-2            ; and spec_sign_t's -2 (readn took s11)
         alu s4, x, s0, #OP_ADD
         ptst p3, s0, #LT4, #PTST
         alu x, s5, s0, #OP_ADD
@@ -157,69 +283,90 @@ word:   ldi s4, #4
 done:
 }
 
-; Books 5, 6: two signed values, offset 4.
+; pair(): s2, s3 <- the two 5-bit fields of the value s13 (< 1024), in one x02.vc: the floor
+; multiply by s15 = M = 2^19 + 15 (huff_value1's) gives s13 >> 5, the third slot s13 & s8 (s8 = 31,
+; the loop's; code 31 m 3, fact 628).
+.macro pair() {
+        x02.vc s0, A0, A0, A0, A0, s2, s13, s15, s0, #4, #0, #3, s13, s8, #3, #0, #31, #0, R0
+}
+
+; Books 5, 6: two signed values, offset 4 (s11 = 4, the loop's: huff_value1 leaves s11 alone).
 .macro spec_pair_s() {
-        huff_decode(s1)
-        field(s2, s3, s1, 5, 16)
-        ldi s4, #4
-        alu s2, s2, s4, #OP_SUB
-        alu s3, s3, s4, #OP_SUB
-        spec_put(s2)
-        spec_put(s3)
+        alu s12, s10, s11, #OP_SUB ; avail - 4
+        huff_value1(LT12)
+        take1()
+        pair()
+        alu s2, s2, s11, #OP_SUB
+        spec_putx(2, 3, s3, s11, 5) ; s3 - 4 beside the first store
+        spec_last(3)
 }
 
 ; Books 7..10: two magnitudes, then a sign bit for each non-zero one.
 .macro spec_pair_u() {
-        huff_decode(s1)
-        field(s2, s3, s1, 5, 16)
-        spec_sign(s2)
-        spec_sign(s3)
-        spec_put(s2)
-        spec_put(s3)
+        shr(12, s10, 2)         ; 0 iff avail <= 3
+        huff_value1(EQ12)
+        x02.vc s0, A0, A0, A0, A0, s4, s13, s15, s0, #4, #0, #3, s13, s8, #3, #0, #31, #0, R0 ; pair() with the first field in s4
+        spec_sign_t4(s1)
+        spec_putn(4)
+        spec_sign_r(s3, 3, s1)
+        spec_last(3)
 }
 
 ; Book 11: as 7..10, then escapes for 16s.
 .macro spec_pair_esc(fail) {
-        huff_decode(s1)
-        field(s2, s3, s1, 5, 16)
-        spec_sign(s2)
-        spec_sign(s3)
+        shr(12, s10, 2)         ; 0 iff avail <= 3
+        huff_value1(EQ12)
+        pair()
+        ldi s5, #0x210          ; bit 4 of each field: a magnitude is 16 iff it is set (both <= 16)
+        x18.and s4, s13, s5     ; 0: no escape in the pair (reference.md x18.and)
+        spec_sign_t(s2, 2, s1)
+        spec_sign(s3, 3, s1)
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, put
+        ldi s1, #16             ; (delay slot) spec_esc's 16 (s1 is reloaded with the book before the next codeword)
+        nop()                   ; (delay slot)
         spec_esc(s2, fail)
         spec_esc(s3, fail)
-        spec_put(s2)
-        spec_put(s3)
+put:    spec_putn(2)
+        spec_putn(3)
 }
 
-; quad: s2, s3, s5, s7 <- the four 2-bit fields of s1, first value first. Uses s8.
-.macro quad() {
-        huff_decode(s1)
-        field(s8, s7, s1, 2, 2)
-        field(s1, s5, s8, 2, 2)
-        field(s2, s3, s1, 2, 2)
+; quad: s2, s3, s5, s7 <- the four 2-bit fields of the value, first value first: shifts and
+; x18.and masks (reference.md x18.and) by M = 3. Uses s1.
+.macro quad(M) {
+        x18.and s7, s13, M
+        shr(1, s13, 2)
+        x18.and s5, s1, M
+        shr(1, s13, 4)
+        x18.and s3, s1, M
+        shr(2, s13, 6)
 }
 
-; Books 1, 2: four signed values, offset 1.
+; Books 1, 2: four signed values, offset 1. s11 = 3 (the loop's: these books read no sign bits).
 .macro spec_quad_s() {
-        quad()
+        alu s12, s10, s11, #OP_SUB ; avail - 3 (s11 = 3)
+        huff_value1(LE12)
+        take1()
+        quad(s11)
         alu s2, s2, s14, #OP_SUB
-        alu s3, s3, s14, #OP_SUB
-        alu s5, s5, s14, #OP_SUB
-        alu s7, s7, s14, #OP_SUB
-        spec_put(s2)
-        spec_put(s3)
-        spec_put(s5)
-        spec_put(s7)
+        spec_putx(2, 3, s3, s14, 5) ; each next value's offset beside a store
+        spec_putx(3, 5, s5, s14, 5)
+        spec_putx(5, 7, s7, s14, 5)
+        spec_last(7)
 }
 
 ; Books 3, 4: four magnitudes, then sign bits.
 .macro spec_quad_u() {
-        quad()
-        spec_sign(s2)
-        spec_sign(s3)
-        spec_sign(s5)
-        spec_sign(s7)
-        spec_put(s2)
-        spec_put(s3)
-        spec_put(s5)
-        spec_put(s7)
+        shr(12, s10, 2)         ; 0 iff avail <= 3
+        huff_value1(EQ12)
+        ldi s12, #3
+        quad(s12)
+        spec_sign_t(s2, 2, s1)
+        spec_sign(s3, 3, s1)
+        spec_sign(s5, 5, s1)
+        spec_sign(s7, 7, s1)
+        spec_putn(2)
+        spec_putn(3)
+        spec_putn(5)
+        spec_last(7)
 }

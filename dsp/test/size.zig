@@ -25,6 +25,8 @@ test "aac_packet fits program memory" {
         \\        aac_packet()
         \\        x17.halt
         \\.include "lib/winsubs.sm"
+        \\.include "lib/stsubs.sm"
+        \\.include "lib/dqsub.sm"
         \\
     );
     defer gpa.free(prog);

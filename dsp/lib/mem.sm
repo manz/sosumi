@@ -35,8 +35,14 @@
 
 .macro smax(D, X) {
         alu D, D, X, #OP_SUB
-        x18.max D, D, s0
+        relu(D)
         alu D, D, X, #OP_ADD
+}
+
+; D = max(0, D) in one syllable: alu.m op 0x28, m 5, n 0 (handbook, alu.m max(0, b)); x18.max D,
+; D, s0's value in a quarter of its size.
+.macro relu(D) {
+        alu.m D, s0, D, #0x28, #5, #0
 }
 
 ; e6 = addr: one lde (reference.md `lde`, own-entry: k = 2, 3, 5..15 load e<k> <- #imm16).
@@ -121,6 +127,11 @@
 ;   513, 730), beside the third slot's adder as pk's CODE 0. SN and XD are register numbers.
 ;pkf / pksf: pk / pks with the A step's agu_xr fn and R (x02 A slot, facts 157, 403, 738):
 ;   fn 0 x + 1, 1 x - 1, 2 x + R, 3 x - R.
+; pkfl: pkf with the low product's destination PL (2 MA MB mod 2^24 under sgn #1).
+.macro pkfl(LD, LA, MD, MA, MB, PL, XD, XA, XB, OP, CODE, FN, R) {
+        x02.vc LD, LA, LA, A0, LA, MD, MA, MB, PL, #1, #(XD >> 2), #(XD & 3), XA, XB, #OP, #0, #CODE, #FN, R
+}
+
 .macro pkf(LD, LA, MD, MA, MB, XD, XA, XB, OP, CODE, FN, R) {
         x02.vc LD, LA, LA, A0, LA, MD, MA, MB, s0, #1, #(XD >> 2), #(XD & 3), XA, XB, #OP, #0, #CODE, #FN, R
 }
@@ -140,22 +151,116 @@
         x02.vs s0, SA, SA, A0, SA, s0, s0, s0, s0, #1, #(XD >> 2), #(XD & 3), XA, XB, #OP, #0, #(SN & 7), #(SN >> 3), #FN, R
 }
 
+; pksm: pks with the multiply slot, MD = rnd(MA MB) beside the store (x02.vs, fact 1166).
+.macro pksm(SN, SA, MD, MA, MB, XD, XA, XB, OP) {
+        x02.vs s0, SA, SA, A0, SA, MD, MA, MB, s0, #1, #(XD >> 2), #(XD & 3), XA, XB, #OP, #0, #(SN & 7), #(SN >> 3), #0, R0
+}
+
+; pksmf: pksm with the A step's agu_xr fn and R, as pksf.
+.macro pksmf(SN, SA, MD, MA, MB, XD, XA, XB, OP, FN, R) {
+        x02.vs s0, SA, SA, A0, SA, MD, MA, MB, s0, #1, #(XD >> 2), #(XD & 3), XA, XB, #OP, #0, #(SN & 7), #(SN >> 3), #FN, R
+}
+
+; xv: one x02.vc with every slot named (x17 reference.md x02.vc; mem.sm's pk family): LD <- X:[LA];
+; AD <- AS by FN (0 x + 1, 2 x + R, 3 x - R) and R; MD <- the product's high part, PL <- its low
+; part, by SG (1: rnd(MA MB / 2^23) and 2 MA MB mod 2^24; 4: floor(MA MB / 2^24), both read as
+; 24-bit unsigned in x17's model, and MA MB mod 2^24, handbook 657); s<XD> <- the third slot
+; (CODE 0 the adder, OP 0 a + b, 5 a - b; CODE 31 logic, OP 2 or, 3 and; CODE 7 asrrs(XB >> XA);
+; CODE 6 XB >> XA, floor). XD is the register's number, 0 for none.
+.macro xv(LD, LA, AD, AS, FN, R, MD, MA, MB, PL, SG, XD, XA, XB, OP, CODE) {
+        x02.vc LD, LA, AD, A0, AS, MD, MA, MB, PL, #SG, #(XD >> 2), #(XD & 3), XA, XB, #OP, #0, #CODE, #FN, R
+}
+
 .macro pks(SN, SA, XD, XA, XB, OP) {
         x02.vs s0, SA, SA, A0, SA, s0, s0, s0, s0, #1, #(XD >> 2), #(XD & 3), XA, XB, #OP, #0, #(SN & 7), #(SN >> 3), #0, R0
 }
 
-; X[B .. B + COUNT) = 0, COUNT even and >= 4: x03.rep's counted loop storing s3 at A8 (x17
-; reference.md x03.rep, facts 263, 675) over the first half, a pks at A9 in its delay slot over
-; the second. Uses s3, s12, e11, p3, A8, A9.
-.macro xzero(B, COUNT) {
-        aimm_e(4, B)
-        aimm_o(4, B + COUNT / 2)
+; X[A8 ..] = X[A4 ..] until A4 = R4 - 2: loads two words ahead of the stores (pk at A4, pks at
+; A8, s1, s3, s5, s7 in turn), eight a pass, 2.25 bundles a word; the last pass reads two words
+; past the end, unused. Uses s1, s3, s5, s7, A4, A8, p3.
+.macro xcp() {
+        pk(s1, A4, s0, s0, s0, 0, s0, s0, 0, 0) ; word 0
+        pk(s3, A4, s0, s0, s0, 0, s0, s0, 0, 0) ; word 1
+cp:
+        pk(s5, A4, s0, s0, s0, 0, s0, s0, 0, 0) ; word 2 of the pass's (+ 8j)
+        pks(1, A8, 0, s0, s0, 0) ; word 0
+        pk(s7, A4, s0, s0, s0, 0, s0, s0, 0, 0) ; word 3 of the pass's (+ 8j)
+        pks(3, A8, 0, s0, s0, 0) ; word 1
+        pk(s1, A4, s0, s0, s0, 0, s0, s0, 0, 0) ; word 4 of the pass's (+ 8j)
+        pks(5, A8, 0, s0, s0, 0) ; word 2
+        pk(s3, A4, s0, s0, s0, 0, s0, s0, 0, 0) ; word 5 of the pass's (+ 8j)
+        pks(7, A8, 0, s0, s0, 0) ; word 3
+        pk(s5, A4, s0, s0, s0, 0, s0, s0, 0, 0) ; word 6 of the pass's (+ 8j)
+        pks(1, A8, 0, s0, s0, 0) ; word 4
+        pk(s7, A4, s0, s0, s0, 0, s0, s0, 0, 0) ; word 7 of the pass's (+ 8j)
+        pks(3, A8, 0, s0, s0, 0) ; word 5
+        pk(s1, A4, s0, s0, s0, 0, s0, s0, 0, 0) ; word 8 of the pass's (+ 8j)
+        pk(s3, A4, s0, s0, s0, 0, s0, s0, 0, 0) ; word 9 of the pass's (+ 8j)
+        pcond p3, R4, A4, #30   ; more: A4 != R4
+        jmp #3, #3, cp
+        pks(5, A8, 0, s0, s0, 0) ; (delay slot) word 6
+        pks(7, A8, 0, s0, s0, 0) ; (delay slot) word 7
+}
+
+; xzero at the base in `src` (not s7, s13): A8, A9 by amov. Uses s3, s7, s12, s13, e6, e11, p3,
+; R7, A8, A9.
+.macro xzero_r(src, COUNT) {
+        amov_e(4, src)
+        ldi s12, #(COUNT - 1) / 3
+        alu s12, src, s12, #OP_ADD
+        amov(A9, s12)
         ldi s3, #0
-        ldi s12, #COUNT / 2 - 2
-        x17.mve e11, s12        ; e11 = COUNT / 2 - 1
+        ldi s12, #(COUNT - 1) / 3 - 2
+        x17.mve e11, s12        ; e11 = P - 1
         alu s12, s0, s14, #OP_SUB
         ptst p3, s0, #LT12, #PTST ; p3 = 1
         x03.rep p3
         pks(3, A9, 0, s0, s0, 0) ; (delay slot)
+        pks(3, A9, 0, s0, s0, 0) ; (delay slot)
+        pks(3, A9, 0, s0, s0, 0) ; the last word
+}
+
+; X[B .. B + COUNT) = 0, COUNT = 3P + 1 with P >= 2: x03.rep's counted loop storing s3 at A8
+; (x17 reference.md x03.rep, facts 263, 675) over the first P words, a pks at A9 in each of its
+; two delay slots over the next 2P, and one more pks for the last word. Uses s3, s12, e11, p3,
+; A8, A9.
+.macro xzero(B, COUNT) {
+        aimm_e(4, B)
+        aimm_o(4, B + (COUNT - 1) / 3)
+        ldi s3, #0
+        ldi s12, #(COUNT - 1) / 3 - 2
+        x17.mve e11, s12        ; e11 = P - 1
+        alu s12, s0, s14, #OP_SUB
+        ptst p3, s0, #LT12, #PTST ; p3 = 1
+        x03.rep p3
+        pks(3, A9, 0, s0, s0, 0) ; (delay slot)
+        pks(3, A9, 0, s0, s0, 0) ; (delay slot)
+        pks(3, A9, 0, s0, s0, 0) ; the last word
+}
+
+; ycp_sub(): Y[e7 ..] = Y[e8 ..], 4 s4 words, four to a pass (15 bundles), as a subroutine (x00.ctl
+; #4 calls, #5 returns): ldy loads (reference.md ldy), x18.eagu steps e8, x17.styi stores and steps
+; e7 (658); each store a bundle behind its load, the pass's last step and store in the back
+; edge's delay slots (661). No x19.ld: the first x19.ld after aac.sm's ak_walk hangs on silicon
+; and drags Y down by dst - src, where this form completes (specs/questions.md Q21, diag6). Uses
+; s3, s4, e7, e8, p3.
+.macro ycp_sub() {
+cp:     ldy s3, e8
+        x18.eagu e8, e8, #AGU_INC
+        x17.styi e7, #3, #0, e7
+        ldy s3, e8
+        x18.eagu e8, e8, #AGU_INC
+        x17.styi e7, #3, #0, e7
+        ldy s3, e8
+        x18.eagu e8, e8, #AGU_INC
+        x17.styi e7, #3, #0, e7
+        ldy s3, e8
+        alu s4, s4, s14, #OP_SUB
+        ptst p3, s0, #EQ4, #PTST
+        jmp #IF_NOT, #3, cp
+        x18.eagu e8, e8, #AGU_INC ; (delay slot)
+        x17.styi e7, #3, #0, e7 ; (delay slot)
+        x00.ctl #0, #5          ; ret
+        nop()                   ; (delay slot)
         nop()                   ; (delay slot)
 }

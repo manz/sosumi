@@ -95,6 +95,9 @@ test "the stages read the records' fields in place" {
     try testing.expectEqual(map.at("STL") + map.at("R_BOOK"), map.at("ST_LB"));
     try testing.expectEqual(map.at("STR") + map.at("R_BOOK"), map.at("ST_RB"));
     try testing.expectEqual(map.at("STR") + map.at("R_SF"), map.at("ST_RS"));
+    // sections.sm writes the band lists straight into the record being parsed
+    try testing.expectEqual(map.at("CUR") + map.at("R_BOOK"), map.at("AAC_BOOK"));
+    try testing.expectEqual(map.at("CUR") + map.at("R_SF"), map.at("AAC_SF"));
     try testing.expectEqual(map.at("PAIR_MSU"), map.at("PN_MSU"));
     try testing.expectEqual(map.at("PAIR_MSU"), map.at("ST_MSU"));
     // the stage blocks end below the KBD tables

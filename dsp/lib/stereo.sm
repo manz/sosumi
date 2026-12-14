@@ -34,6 +34,7 @@
 .const ST_AMS  = ST_Y + 9       ; some band uses M/S
 .const ST_AIS  = ST_Y + 10      ; some band is intensity
 .const ST_TO   = ST_Y + 11      ; the exponent being found
+.const ST_END  = ST_Y + 12      ; the last window's last coded word, up to a multiple of 8
 .const ST_GLEN = ST_Y + 0x10    ; 8 words
 .const ST_OFF  = ST_Y + 0x20    ; 64 words
 .const ST_LB   = 0x1E40        ; aac.sm STL + R_BOOK, read in place
@@ -74,12 +75,10 @@
         yld(s9, ST_NB)
         yld(s8, ST_MSP)
 kl:     alu s4, s9, s0, #OP_ADD
-        ptst p3, s0, #EQ4, #PTST
+kl2:    ptst p3, s0, #EQ4, #PTST
         jmp #3, #3, kdone
-        nop()
-        nop()
-        ldy s5, e7              ; left book
-        ldy s6, e8              ; right book
+        ldy s5, e7              ; (delay slot) left book
+        ldy s6, e8              ; (delay slot) right book
         ldy s7, e9              ; ms_used
         st_spectral(s5, nl)
         ldi s10, #1
@@ -138,9 +137,9 @@ kst:    x17.sty e10, #3, #0
         x18.eagu e8, e8, #AGU_INC
         x18.eagu e9, e9, #AGU_INC
         x18.eagu e10, e10, #AGU_INC
-        jmp #ALWAYS, #0, kl
+        jmp #ALWAYS, #0, kl2
         alu s9, s9, s14, #OP_SUB ; (delay slot)
-        nop()
+        alu s4, s9, s0, #OP_ADD ; (delay slot) kl's first
 kdone:  alu s3, s10, s0, #OP_ADD
         yst(ST_LL)
         alu s3, s11, s0, #OP_ADD
@@ -151,10 +150,14 @@ kdone:  alu s3, s10, s0, #OP_ADD
         yst(ST_AIS)
 }
 
-; The run list: for each group, band and window, (start, len, band index), then len 0.
+; The run list: for each group, band and window, (start, len, band index), then len 0. A
+; band of kind 1 (M/S) that starts where the open run ends, and that run's kind is 1 too, joins
+; it instead (len grows; st_ms reads only the kind, st_is never sees kind 1): one run for most
+; of a long window. s2 = the open run's end when it is M/S, else -1; e8 its len word.
 .macro st_runs() {
         ldi s13, #ST_RUNS - 1
         x17.mve e7, s13
+        ldi s2, #-1
         ldi s13, #ST_GLEN - 1
         x17.mve e10, s13
         yld(s11, ST_WIN)
@@ -168,36 +171,57 @@ rg:     ldy s8, e10             ; group length
         x17.mve e11, s13
         yld(s7, ST_MAX)
 rb:     alu s4, s7, s0, #OP_ADD
-        ptst p3, s0, #EQ4, #PTST
+rb2:    ptst p3, s0, #EQ4, #PTST
         jmp #3, #3, rgend
         nop()
         nop()
+        ldi s13, #ST_KIND - 1
+        alu s13, s13, s12, #OP_ADD
+        x17.mve e6, s13
+        ldy s3, e6
         ldy s5, e9
         ldy s6, e11
+        alu s3, s3, s14, #OP_SUB ; kind - 1: 0 for M/S
         alu s6, s6, s5, #OP_SUB ; len
         alu s13, s10, s5, #OP_ADD ; start
         alu s1, s8, s0, #OP_ADD ; windows left
 rw:     alu s4, s1, s0, #OP_ADD
-        ptst p3, s0, #EQ4, #PTST
+rw2:    ptst p3, s0, #EQ4, #PTST
         jmp #3, #3, rwend
-        nop()
-        nop()
-        x17.sty e7, #5, #1      ; s13
-        x18.eagu e7, e7, #AGU_INC
-        x17.sty e7, #6, #0
-        x18.eagu e7, e7, #AGU_INC
+        alu s4, s3, s0, #OP_ADD ; (delay slot)
+        ptst p3, s0, #EQ4, #PTST ; (delay slot) M/S
+        jmp #IF_NOT, #3, ropen
+        alu s4, s2, s13, #OP_SUB ; (delay slot) the open run's end - start
+        ptst p3, s0, #EQ4, #PTST ; (delay slot) contiguous with an open M/S run
+        jmp #IF_NOT, #3, ropen
+        ldy s4, e8              ; (delay slot) join it: len += this window's
+        alu s4, s4, s6, #OP_ADD ; (delay slot)
+        x17.sty e8, #4, #0
+        jmp #ALWAYS, #0, rnext2
+        alu s2, s2, s6, #OP_ADD ; (delay slot)
+        alu s13, s13, s11, #OP_ADD ; (delay slot) rnext's first
+ropen:  x17.sty e7, #5, #1      ; s13
+        x18.eagu e8, e7, #AGU_INC
+        x17.sty e8, #6, #0
+        x18.eagu e7, e8, #AGU_INC
         x17.sty e7, #4, #1      ; s12
         x18.eagu e7, e7, #AGU_INC
-        alu s13, s13, s11, #OP_ADD
-        jmp #ALWAYS, #0, rw
+        alu s4, s3, s0, #OP_ADD
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, rnext
+        alu s2, s13, s6, #OP_ADD ; (delay slot) M/S: its end
+        nop()                   ; (delay slot)
+        ldi s2, #-1
+rnext:  alu s13, s13, s11, #OP_ADD
+rnext2: jmp #ALWAYS, #0, rw2
         alu s1, s1, s14, #OP_SUB ; (delay slot)
-        nop()
+        alu s4, s1, s0, #OP_ADD ; (delay slot) rw's first
 rwend:  alu s12, s12, s14, #OP_ADD
         x18.eagu e9, e9, #AGU_INC
         x18.eagu e11, e11, #AGU_INC
-        jmp #ALWAYS, #0, rb
+        jmp #ALWAYS, #0, rb2
         alu s7, s7, s14, #OP_SUB ; (delay slot)
-        nop()
+        alu s4, s7, s0, #OP_ADD ; (delay slot) rb's first
 rgend:  alu s4, s8, s0, #OP_ADD
 rgw:    ptst p3, s0, #EQ4, #PTST
         jmp #3, #3, rgw2
@@ -219,42 +243,69 @@ rgw2:   x18.eagu e10, e10, #AGU_INC
         x17.sty e7, #4, #0      ; start (any)
         x18.eagu e7, e7, #AGU_INC
         x17.sty e7, #4, #0      ; len 0
+        ; ST_END = 1024 - window + swb_offset[max_sfb], rounded up to 8: past it every word is 0
+        ; (no band is coded above max_sfb, ISO 14496-3 4.6.8.1), so moves stop there
+        ldy s5, e9              ; e9 past the last group's bands: swb_offset[max_sfb]
+        alu s5, s5, s11, #OP_SUB ; - window (s11)
+        ldi s6, #1024 + 4
+        alu s5, s5, s6, #OP_ADD
+        ldi s6, #-8
+        x18.and s3, s5, s6
+        yst(ST_END)
 }
 
-; X[BUF ..] moved down by n = s6 >= 0 over 1024 words, rounded, 0 from 24 on. Uses s1, s4,
-; s11, s12, A4.
+; X[BUF ..] moved down by n = s6 >= 0 over 1024 words, rounded, 0 from 24 on: in place, the
+; loads two words ahead of the stores (pk at A4, pks at A8), each word rounded in the third slot
+; of the next load (code 7, asrrs by s12: facts 627, 628, 730), eight a pass, 2.25 bundles a
+; word; the last pass reads X:[BUF + 1024 ..+ 1] and drops them, through st_sub. 24 and up: xzero.
+; Uses s1 .. s4, s6 .. s9, s11 .. s13, e6, e11, A4, A8, A9, R4, R7, p3.
 .macro st_move(BUF) {
-        aimm_e(2, BUF)
-        ldi s11, #1024
         ldi s4, #24
         alu s4, s6, s4, #OP_SUB
         ptst p3, s0, #LT4, #PTST ; n < 24
         jmp #3, #3, mshift
         alu s12, s6, s0, #OP_ADD ; (delay slot) n
-        nop()
-        alu s4, s0, s0, #OP_ADD ; stx An, s0 stores the X latch (x17 fact 709)
-mz:     stx A4, s4
-        x02.ainc #4, #4
-        alu s11, s11, s14, #OP_SUB
-        alu s4, s11, s0, #OP_ADD
-        ptst p3, s0, #EQ4, #PTST
-        jmp #IF_NOT, #3, mz
-        alu s4, s0, s0, #OP_ADD ; (delay slot) 0 again for the store
-        nop()
+        nop()                   ; (delay slot)
+        xzero(BUF, 1024)
         jmp #ALWAYS, #0, mdone
         nop()
         nop()
-mshift: x19.xrd s1, #4
-        alu s1, s12, s1, #ASRRS
-        stx A4, s1
-        x02.ainc #4, #4
-        alu s11, s11, s14, #OP_SUB
-        alu s4, s11, s0, #OP_ADD
-        ptst p3, s0, #EQ4, #PTST
-        jmp #IF_NOT, #3, mshift
-        nop()
-        nop()
+mshift: x00.ctl #(st_sub - dsp_entry), #4 ; st_shift_sub at BUF
+        ldi s9, #BUF            ; (delay slot)
+        nop()                   ; (delay slot)
 mdone:
+}
+
+; st_move's shift (n = s6 < 24, s12 = n) at BUF = s9, as a subroutine (mem.sm call, ret), placed
+; once as st_sub (stsubs.sm). Uses st_move's registers and s13, e6, R7.
+.macro st_shift_sub() {
+        amov_e(2, s9)
+        amov_e(4, s9)
+        yld(s4, ST_END)
+        alu s4, s4, s9, #OP_ADD
+        rset_k(R4, s4, 2)       ; A4 after the last pass
+        pk(s1, A4, s0, s0, s0, 0, s0, s0, 0, 0) ; word 0
+        pk(s3, A4, s0, s0, s0, 2, s12, s1, 0, 7) ; word 1, move 0
+mloop:
+        pk(s7, A4, s0, s0, s0, 4, s12, s3, 0, 7) ; load +2, move +1
+        pks(2, A8, 0, s0, s0, 0) ; store +0
+        pk(s11, A4, s0, s0, s0, 6, s12, s7, 0, 7) ; load +3, move +2
+        pks(4, A8, 0, s0, s0, 0) ; store +1
+        pk(s1, A4, s0, s0, s0, 8, s12, s11, 0, 7) ; load +4, move +3
+        pks(6, A8, 0, s0, s0, 0) ; store +2
+        pk(s3, A4, s0, s0, s0, 2, s12, s1, 0, 7) ; load +5, move +4
+        pks(8, A8, 0, s0, s0, 0) ; store +3
+        pk(s7, A4, s0, s0, s0, 4, s12, s3, 0, 7) ; load +6, move +5
+        pks(2, A8, 0, s0, s0, 0) ; store +4
+        pk(s11, A4, s0, s0, s0, 6, s12, s7, 0, 7) ; load +7, move +6
+        pks(4, A8, 0, s0, s0, 0) ; store +5
+        pk(s1, A4, s0, s0, s0, 8, s12, s11, 0, 7) ; load +8, move +7
+        pk(s3, A4, s0, s0, s0, 2, s12, s1, 0, 7) ; load +9, move +8
+        pcond p3, R4, A4, #30   ; more: A4 != BUF + 1026
+        jmp #3, #3, mloop
+        pks(6, A8, 0, s0, s0, 0) ; (delay slot) store +6
+        pks(8, A8, 0, s0, s0, 0) ; (delay slot) store +7
+        ret()
 }
 
 ; The channel at BUF with exponent slot ESLOT and live flag LIVE moved to the exponent in s5.
@@ -308,58 +359,136 @@ mshave: alu s4, s2, s0, #OP_ADD
 msto:   alu s5, s5, s14, #OP_ADD
         alu s3, s5, s0, #OP_ADD
         yst(ST_TO)
-        st_moveto(ST_L, ST_EL, ST_LL)
+        ; the moves' counts n = TO - E: s11 left, s12 right, 0 for a channel that is not live (its
+        ; words are 0). Both under 24: every run below moves in place as it is read, a coded word
+        ; once (fused with l + r, l - r on M/S runs); else the whole blocks move first (st_move's
+        ; 0 from 24 on) and the runs run with n = 0.
+        ldi s11, #0
+        ldi s12, #0
+        yld(s4, ST_LL)
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, msnl
+        nop()
+        nop()
+        yld(s6, ST_EL)
+        alu s11, s5, s6, #OP_SUB
+msnl:   yld(s4, ST_RL)
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, msnr
+        nop()
+        nop()
+        yld(s6, ST_ER)
+        alu s12, s5, s6, #OP_SUB
+msnr:   ldi s6, #24
+        alu s4, s11, s6, #OP_SUB
+        ptst p3, s0, #LT4, #PTST
+        jmp #IF_NOT, #3, msfb
+        alu s4, s12, s6, #OP_SUB ; (delay slot)
+        nop()                   ; (delay slot)
+        ptst p3, s0, #LT4, #PTST
+        jmp #IF_NOT, #3, msfb
+        nop()
+        nop()
+        alu s3, s5, s0, #OP_ADD
+        yst(ST_EL)
+        yst(ST_ER)
+        jmp #ALWAYS, #0, msrl
+        nop()
+        nop()
+msfb:   st_moveto(ST_L, ST_EL, ST_LL)
         yld(s5, ST_TO)
         st_moveto(ST_R, ST_ER, ST_RL)
+        ldi s11, #0
+        ldi s12, #0
         ; the right is live once M/S has written it from a live left
-        yld(s3, ST_LL)
+msrl:   yld(s3, ST_LL)
         yld(s4, ST_RL)
         alu s3, s3, s4, #OP_ADD
         yst(ST_RL)
         ldi s13, #ST_RUNS - 1
         x17.mve e7, s13
 msrun:  ldy s9, e7              ; start
-        x18.eagu e7, e7, #AGU_INC
+msrun2: x18.eagu e7, e7, #AGU_INC
         ldy s10, e7             ; len
         alu s4, s10, s0, #OP_ADD
         ptst p3, s0, #EQ4, #PTST
         jmp #3, #3, msdone
         x18.eagu e7, e7, #AGU_INC ; (delay slot)
-        nop()
-        ldy s13, e7             ; band
+        ldy s13, e7             ; (delay slot) band
         x18.eagu e7, e7, #AGU_INC
         ldi s4, #ST_KIND - 1
         alu s13, s13, s4, #OP_ADD
         x17.mve e6, s13
         ldy s4, e6
         alu s4, s4, s14, #OP_SUB
-        ptst p3, s0, #EQ4, #PTST ; kind 1
-        jmp #IF_NOT, #3, msrun
-        nop()
-        nop()
+        ptst p3, s0, #EQ4, #PTST ; p3 = M/S, kept through the setup (no p3 writes in it)
         ldi s4, #ST_L
         alu s4, s4, s9, #OP_ADD
-        amov_e(2, s4)
+        x17.styr R6, s4, #0, e6, #0
         ldi s4, #ST_R
         alu s4, s4, s9, #OP_ADD
-        amov_e(3, s4)
-msw:    x19.xrd s1, #4
-        x19.xrd s5, #6
-        alu s7, s1, s5, #OP_ADD
-        alu s8, s1, s5, #OP_SUB
-        stx A4, s7
-        stx A6, s8
-        x02.ainc #4, #4
-        x02.ainc #6, #6
-        alu s10, s10, s14, #OP_SUB
-        alu s4, s10, s0, #OP_ADD
-        ptst p3, s0, #EQ4, #PTST
-        jmp #IF_NOT, #3, msw
-        nop()
-        nop()
-        jmp #ALWAYS, #0, msrun
-        nop()
-        nop()
+        x17.styr R7, s4, #0, e6, #0
+        x12.aset #2, R6         ; A4 (x17.styr a bundle before)
+        x12.aset #3, R7         ; A6
+        alu s4, s9, s10, #OP_ADD
+        rset_k(R4, s4, ST_L)    ; R4 = the run's end in ST_L
+        x02.aa A4, A4, R0, #2, A5, A0 ; the store pointers on the load pointers
+        jmp #IF_NOT, #3, mss
+        pk(s1, A4, s0, s0, s0, 0, s0, s0, 0, 0) ; (delay slot) l0, both loops'
+        x02.aa A6, A6, R0, #2, A7, A0 ; (delay slot)
+        ; M/S: two pairs a pass, ten bundles. The loads' third slots move (code 7, asrrs by
+        ; s11 / s12: facts 627, 628, 730), the stores' make l' + r', l' - r' (pk, pks, x17
+        ; handbook §10); a pass stores the pass before's sums, so the first runs without stores
+        ; and the last pass's sums follow the loop. One pair past the run is read and dropped.
+        pk(s5, A6, s0, s0, s0, 0, s0, s0, 0, 0) ; r0
+        pk(s2, A4, s0, s0, s0, 1, s11, s1, 0, 7) ; l1; l0'
+        pk(s6, A6, s0, s0, s0, 5, s12, s5, 0, 7) ; r1; r0'
+        pk(s0, A0, s0, s0, s0, 7, s1, s5, 0, 0) ; s7 = l0' + r0'
+        pk(s0, A0, s0, s0, s0, 8, s1, s5, 5, 0) ; s8 = l0' - r0'
+        pk(s1, A4, s0, s0, s0, 3, s11, s2, 0, 7) ; the next l0; l1'
+        pk(s5, A6, s0, s0, s0, 4, s12, s6, 0, 7) ; the next r0; r1'
+msf:    pk(s2, A4, s0, s0, s0, 1, s11, s1, 0, 7) ; l1; l0'
+        pk(s6, A6, s0, s0, s0, 5, s12, s5, 0, 7) ; r1; r0'
+        pks(7, A5, 9, s3, s4, 0) ; the last pass's l0' + r0'; s9 = its l1' + r1'
+        pks(8, A7, 10, s3, s4, 5) ; its l0' - r0'; s10 = its l1' - r1'
+        pks(9, A5, 7, s1, s5, 0) ; its l1' + r1'; s7 = l0' + r0'
+        pcond p3, R4, A4, #30   ; more: A4 != the end
+        pks(10, A7, 8, s1, s5, 5) ; its l1' - r1'; s8 = l0' - r0'
+        jmp #3, #3, msf
+        pk(s1, A4, s0, s0, s0, 3, s11, s2, 0, 7) ; (delay slot) the next l0; l1'
+        pk(s5, A6, s0, s0, s0, 4, s12, s6, 0, 7) ; (delay slot) the next r0; r1'
+        pks(7, A5, 9, s3, s4, 0)
+        pks(8, A7, 10, s3, s4, 5)
+        pks(9, A5, 0, s0, s0, 0)
+        pks(10, A7, 0, s0, s0, 0)
+        jmp #ALWAYS, #0, msrun2
+        ldy s9, e7              ; (delay slot) msrun's first bundle
+        nop()                   ; (delay slot)
+        ; not M/S: both channels moved, l and r words interleaved, four pairs a pass in 18
+        ; bundles (st_move's pattern: each word moved in the next load's third slot, stored two
+        ; bundles on); one pair past the run is read and dropped
+mss:    pk(s3, A6, s0, s0, s0, 2, s11, s1, 0, 7) ; r0; l0'
+msl:    pk(s5, A4, s0, s0, s0, 4, s12, s3, 0, 7) ; l1; r0'
+        pks(2, A5, 0, s0, s0, 0)
+        pk(s7, A6, s0, s0, s0, 6, s11, s5, 0, 7) ; r1; l1'
+        pks(4, A7, 0, s0, s0, 0)
+        pk(s1, A4, s0, s0, s0, 8, s12, s7, 0, 7) ; l2; r1'
+        pks(6, A5, 0, s0, s0, 0)
+        pk(s3, A6, s0, s0, s0, 2, s11, s1, 0, 7) ; r2; l2'
+        pks(8, A7, 0, s0, s0, 0)
+        pk(s5, A4, s0, s0, s0, 4, s12, s3, 0, 7) ; l3; r2'
+        pks(2, A5, 0, s0, s0, 0)
+        pk(s7, A6, s0, s0, s0, 6, s11, s5, 0, 7) ; r3; l3'
+        pks(4, A7, 0, s0, s0, 0)
+        pcond p3, R4, A4, #30   ; more: A4 (past l3) != the end
+        pk(s1, A4, s0, s0, s0, 8, s12, s7, 0, 7) ; the next l0; r3'
+        pk(s3, A6, s0, s0, s0, 2, s11, s1, 0, 7) ; the next r0; its l0'
+        jmp #3, #3, msl
+        pks(6, A5, 0, s0, s0, 0) ; (delay slot)
+        pks(8, A7, 0, s0, s0, 0) ; (delay slot)
+        jmp #ALWAYS, #0, msrun2
+        ldy s9, e7              ; (delay slot) msrun's first bundle
+        nop()                   ; (delay slot)
 msdone:
 }
 
@@ -432,14 +561,13 @@ isfd:   alu s5, s10, s0, #OP_ADD
         ldi s13, #ST_RUNS - 1
         x17.mve e7, s13
 isrun:  ldy s9, e7              ; start
-        x18.eagu e7, e7, #AGU_INC
+isrun2: x18.eagu e7, e7, #AGU_INC
         ldy s10, e7             ; len
         alu s4, s10, s0, #OP_ADD
         ptst p3, s0, #EQ4, #PTST
         jmp #3, #3, isdone
         x18.eagu e7, e7, #AGU_INC ; (delay slot)
-        nop()
-        ldy s1, e7              ; band
+        ldy s1, e7              ; (delay slot) band
         x18.eagu e7, e7, #AGU_INC
         ldi s4, #ST_KIND - 1
         alu s13, s1, s4, #OP_ADD
@@ -478,28 +606,36 @@ isrun:  ldy s9, e7              ; start
         nop()
         ldi s6, #0              ; n >= 24: every word is 0
         ldi s12, #0
-isw:    x19.xrd s1, #4
-        x02.ainc #4, #4
-        x02.mpy s5, s1, s6
-        alu s5, s12, s5, #ASRRS
+        ; the run, four words a pass in ten bundles: each word's load, its product
+        ; P = rnd(l T[b] / 2^23) in the next load's multiply slot, v = rshr(P, n) in the load after
+        ; that (code 7), the sign as an exact product in the store bundles (rnd(v (2^23 - 1) / 2^23)
+        ; = v for |v| < 2^22, rnd(v (-2^23) / 2^23) = -v: F = 2^23 + kind - 3), stored two bundles
+        ; on. Runs are whole bands (multiples of 4); loads run three words past the run, unused.
+isw:    alu s4, s9, s10, #OP_ADD ; start + len
+        rset_k(R4, s4, ST_L + 2) ; A4 at the last pass's test
+        ldi s4, #-22
+        alu s13, s4, s14, #ASRRS ; 2^22
         ldi s4, #3
-        alu s4, s8, s4, #OP_SUB
-        ptst p3, s0, #EQ4, #PTST ; kind 3: negated
-        jmp #IF_NOT, #3, isput
-        nop()
-        nop()
-        alu s5, s0, s5, #OP_SUB
-isput:  stx A6, s5
-        x02.ainc #6, #6
-        alu s10, s10, s14, #OP_SUB
-        alu s4, s10, s0, #OP_ADD
-        ptst p3, s0, #EQ4, #PTST
-        jmp #IF_NOT, #3, isw
-        nop()
-        nop()
-        jmp #ALWAYS, #0, isrun
-        nop()
-        nop()
+        alu s4, s8, s4, #OP_SUB ; kind - 3
+        alu s9, s13, s4, #OP_ADD
+        alu s9, s9, s13, #OP_ADD ; F
+        pk(s1, A4, s0, s0, s0, 0, s0, s0, 0, 0) ; l0
+        pk(s2, A4, s3, s1, s6, 0, s0, s0, 0, 0) ; l1; P0
+        pk(s1, A4, s5, s2, s6, 7, s12, s3, 0, 7) ; l2; P1; v0
+        pk(s0, A0, s11, s7, s9, 0, s0, s0, 0, 0) ; w0
+isl:    pk(s2, A4, s3, s1, s6, 7, s12, s5, 0, 7) ; l(i + 1); P(i); v(i - 1), i even
+        x02.vs s0, A6, A6, A0, A6, s13, s7, s9, s0, #1, #0, #0, s0, s0, #0, #0, #(11 & 7), #(11 >> 3), #0, R0 ; w(i - 2); w(i - 1)
+        pk(s1, A4, s5, s2, s6, 7, s12, s3, 0, 7) ; i odd
+        x02.vs s0, A6, A6, A0, A6, s11, s7, s9, s0, #1, #0, #0, s0, s0, #0, #0, #(13 & 7), #(13 >> 3), #0, R0
+        pk(s2, A4, s3, s1, s6, 7, s12, s5, 0, 7)
+        x02.vs s0, A6, A6, A0, A6, s13, s7, s9, s0, #1, #0, #0, s0, s0, #0, #0, #(11 & 7), #(11 >> 3), #0, R0
+        pcond p3, R4, A4, #30   ; more: A4 != the run's end + 2
+        jmp #3, #3, isl
+        pk(s1, A4, s5, s2, s6, 7, s12, s3, 0, 7) ; (delay slot)
+        x02.vs s0, A6, A6, A0, A6, s11, s7, s9, s0, #1, #0, #0, s0, s0, #0, #0, #(13 & 7), #(13 >> 3), #0, R0 ; (delay slot)
+        jmp #ALWAYS, #0, isrun2
+        ldy s9, e7              ; (delay slot) isrun's first bundle
+        nop()                   ; (delay slot)
 isdone:
 }
 

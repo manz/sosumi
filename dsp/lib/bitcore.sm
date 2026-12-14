@@ -30,6 +30,15 @@
 .const IF_NOT = 2               ; jmp mode: taken when the predicate is clear
 .const ALWAYS = 1               ; jmp mode: always taken (reference.md `jmp`, own-jmp)
 
+; huff_m(T): s15 = M = 2^19 + 15, lib/huffman.sm's multiplier, from s15 = 16 (16 << 15, + 15;
+; fact 774). Uses T.
+.macro huff_m(T) {
+        ldi T, #-15
+        alu s15, T, s15, #ASR
+        ldi T, #15
+        alu s15, s15, T, #OP_ADD
+}
+
 .macro nop() {
         alu s0, s0, s0, #0
 }

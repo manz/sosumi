@@ -14,12 +14,16 @@ const count = 8;
 
 /// The macro that decodes one codeword of `book` (ISO/IEC 14496-3 4.6.3.1, table 4.152).
 fn macro(book: u4) []const u8 {
+    // s1 - 1 at Y:[e12], s8 = 31, s15 = huff_value1's M = 2^19 + 15, s4 and the root peek (as aac.sm sets them)
+    const pre = "alu s1, s1, s14, #OP_SUB\n        lde e12, #0x0F00\n        alu s3, s1, s0, #OP_ADD\n        x17.sty e12, #3, #0\n        ldi s8, #31\n" ++
+        "        ldi s15, #16\n        ldi s4, #-15\n        alu s15, s4, s15, #ASR\n        ldi s4, #15\n        alu s15, s15, s4, #OP_ADD\n" ++
+        "        alu s4, s11, s0, #OP_ADD\n        huff_peek()\n        ldi s11, #3\n        "; // s4 = the root width, the root peek done, s11 = spec_quad_s's mask
     return switch (book) {
-        1, 2 => "spec_quad_s()",
-        3, 4 => "spec_quad_u()",
-        5, 6 => "spec_pair_s()",
-        7, 8, 9, 10 => "spec_pair_u()",
-        11 => "spec_pair_esc(fail)",
+        1, 2 => pre ++ "spec_quad_s()",
+        3, 4 => pre ++ "ldi s11, #-2\n        spec_quad_u()",
+        5, 6 => pre ++ "ldi s11, #4\n        spec_pair_s()",
+        7, 8, 9, 10 => pre ++ "ldi s11, #-2\n        spec_pair_u()",
+        11 => pre ++ "ldi s11, #-2\n        spec_pair_esc(fail)",
         else => unreachable,
     };
 }
@@ -69,7 +73,7 @@ test "huff_decode decodes the scale factor book as the twin does" {
         };
         var state = h.emu.State{};
         defer state.deinit(gpa);
-        try run(gpa, &state, H.scalefactor, &data, "        huff_decode(s1)\n        stx A6, s1\n        x02.ainc #6, #6");
+        try run(gpa, &state, H.scalefactor, &data, "        ldi s15, #16\n        huff_m(s3)\n        huff_decode(s1)\n        stx A6, s1\n        x02.ainc #6, #6");
 
         var r = ref.dsp.bits.Reader.init(&data);
         for (0..count) |i| {

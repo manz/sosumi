@@ -62,70 +62,66 @@
         x19.a3 s0, RD, e6, #25, #2, #0
 }
 
-; X[T .. T + COUNT) = rnd(X[..] * w / 2^23) in place, w the half's w / 4 in Q23: the shape in
-; Y:[SLOT] (0 sine, 1 KBD), LONG 1 for 1024 words (else 128), FALL 1 for the falling side (the
-; table read backwards). The start address is s9. Uses s1, s3 .. s7, s9, s12, s13, e6, R4, R7,
-; A4, A6, A8, p3 (amov_e and win_rset take s13).
+; X[T .. T + COUNT) = rnd(X[..] * w / 2^23) in place, w the half's w / 4 in Q23: FALL 1 for the
+; falling side (the table read backwards). The shape's parameters come in registers from its
+; entry in winsubs.sm (win_set, win_go): s9 = T, s8 = COUNT, e9 = the shape's Y slot (0 sine, 1
+; KBD), A6 the sine table's first word and R5 its step, e10 the KBD table's first word. Uses s1,
+; s3 .. s7, s9, s12, s13, e6, e10, R4, R7, A4, A6, A8, p3 (amov_e and win_rset take s13).
 
-.macro win_mulr(COUNT, SLOT, LONG, FALL) {
+.macro win_mulr(FALL) {
         amov_e(2, s9)
         amov_e(4, s9)
-        ldi s12, #COUNT
-        alu s12, s9, s12, #OP_ADD
+        alu s12, s9, s8, #OP_ADD
         win_rset(s12, R4)       ; R4 = T + COUNT, A4's end
-        yld(s4, SLOT)
+        ldy s4, e9
         ptst p3, s0, #EQ4, #PTST
         jmp #IF_NOT, #3, kbd
         nop()
         nop()
-        ; sine: A6 steps R7 through SINE (long) or SINE4 + 2 by 4 (short); pk's third slot
+        ; sine: A6 steps R5 through SINE (long) or SINE4 + 2 by 4 (short); pk's third slot
         ; rounds w down by 2 (asrrs, fact 730)
-        aimm_e(3, SINE + LONG * (FALL * 1023) + (1 - LONG) * (SINE4 - SINE + 2 + FALL * 508))
-        rimm R7, #(1 - 2 * FALL) * (LONG + 4 * (1 - LONG))
         ldi s12, #2
-        pkf(s3, A6, s0, s0, s0, 0, s0, s0, 0, 0, 2, R7) ; w
-sl:     pk(s1, A4, s0, s0, s0, 4, s12, s3, 0, 7) ; t; s4 = rshr(w, 2)
-        pkf(s3, A6, s5, s1, s4, 0, s0, s0, 0, 0, 2, R7) ; the next w; t w
+        pkf(s3, A6, s0, s0, s0, 0, s0, s0, 0, 0, 2, R5) ; w
+        pk(s1, A4, s0, s0, s0, 4, s12, s3, 0, 7) ; t; s4 = rshr(w, 2)
+sl:     pkf(s3, A6, s5, s1, s4, 0, s0, s0, 0, 0, 2, R5) ; the next w; t w
         pk(s1, A4, s0, s0, s0, 4, s12, s3, 0, 7)
         pks(5, A8, 0, s0, s0, 0)
-        pkf(s3, A6, s5, s1, s4, 0, s0, s0, 0, 0, 2, R7)
+        pkf(s3, A6, s5, s1, s4, 0, s0, s0, 0, 0, 2, R5)
         pk(s1, A4, s0, s0, s0, 4, s12, s3, 0, 7)
         pks(5, A8, 0, s0, s0, 0)
-        pkf(s3, A6, s5, s1, s4, 0, s0, s0, 0, 0, 2, R7)
+        pkf(s3, A6, s5, s1, s4, 0, s0, s0, 0, 0, 2, R5)
         pk(s1, A4, s0, s0, s0, 4, s12, s3, 0, 7)
         pks(5, A8, 0, s0, s0, 0)
-        pkf(s3, A6, s5, s1, s4, 0, s0, s0, 0, 0, 2, R7)
+        pkf(s3, A6, s5, s1, s4, 0, s0, s0, 0, 0, 2, R5)
         pcond p3, R4, A4, #30   ; more: A4 != T + COUNT (four words a pass)
         jmp #3, #3, sl
         pks(5, A8, 0, s0, s0, 0) ; (delay slot)
-        nop()                   ; (delay slot)
+        pk(s1, A4, s0, s0, s0, 4, s12, s3, 0, 7) ; (delay slot) the next t; s4 = rshr(w, 2)
         jmp #ALWAYS, #0, done
         nop()
         nop()
-        ; KBD: Y from e6, w << 6 in the same third slot (a negative count shifts left)
+        ; KBD: Y from e10, w << 6 in the same third slot (a negative count shifts left)
 ; Pipelined: each pk loads a t and shifts its w while multiplying the word before, t and w
 ; alternating between s1, s4 and s7, s6 (no bundle loads a register its product reads), so the
 ; first word goes ahead of the loop (pairs) and the last after it.
-kbd:    ldi s12, #COUNT - 1
-        alu s12, s9, s12, #OP_ADD
-        win_rset(s12, R4)       ; R4 = T + COUNT - 1
-        lde e6, #LONG * KBD_L + (1 - LONG) * KBD_S + FALL * (COUNT - 1)
+kbd:    alu s12, s12, s14, #OP_SUB ; s12 is still T + COUNT
+        alu s12, s12, s14, #OP_SUB
+        win_rset(s12, R4)       ; R4 = T + COUNT - 2
         ldi s12, #-6
-        ldy s3, e6
-        x18.eagu e6, e6, #AGU_INC + FALL * (AGU_DEC - AGU_INC)
+        ldy s3, e10
+        x18.eagu e10, e10, #AGU_INC + FALL * (AGU_DEC - AGU_INC)
         pk(s1, A4, s0, s0, s0, 4, s12, s3, 0, 7) ; t; s4 = w << 6
-kl:     ldy s3, e6
-        x18.eagu e6, e6, #AGU_INC + FALL * (AGU_DEC - AGU_INC)
+kl:     ldy s3, e10
+        x18.eagu e10, e10, #AGU_INC + FALL * (AGU_DEC - AGU_INC)
         pk(s7, A4, s5, s1, s4, 6, s12, s3, 0, 7) ; the next t and w; t w
         pks(5, A8, 0, s0, s0, 0)
-        ldy s3, e6
-        x18.eagu e6, e6, #AGU_INC + FALL * (AGU_DEC - AGU_INC)
-        pk(s1, A4, s5, s7, s6, 4, s12, s3, 0, 7)
-        pcond p3, R4, A4, #30   ; more: A4 != T + COUNT - 1 (two words a pass)
+        ldy s3, e10
+        x18.eagu e10, e10, #AGU_INC + FALL * (AGU_DEC - AGU_INC)
+        pcond p3, R4, A4, #30   ; more: A4 != T + COUNT - 2 before the pass's last load
         jmp #3, #3, kl
+        pk(s1, A4, s5, s7, s6, 4, s12, s3, 0, 7) ; (delay slot) two words a pass
         pks(5, A8, 0, s0, s0, 0) ; (delay slot)
-        nop()                   ; (delay slot)
-        ldy s3, e6
+        ldy s3, e10
         nop()
         pk(s7, A4, s5, s1, s4, 6, s12, s3, 0, 7)
         pks(5, A8, 0, s0, s0, 0)
@@ -142,9 +138,28 @@ done:
 
 ; win_mulr's five shapes as subroutines: winsubs.sm, which the program includes once after its
 ; last halt (labels a macro defines stay local to its expansion), its entry marked dsp_entry.
-.macro win_sub(COUNT, SLOT, LONG, FALL) {
-        win_mulr(COUNT, SLOT, LONG, FALL)
+.macro win_sub(FALL) {
+        win_mulr(FALL)
         ret()
+}
+
+; A shape's entry: win_mulr's parameters for COUNT words of the shape in Y:[SLOT], LONG 1 for
+; 1024 words (else 128); win_go then joins its side's body B, win_set falls into it.
+.macro win_set(COUNT, SLOT, LONG, FALL) {
+        ldi s8, #COUNT
+        lde e9, #SLOT
+        aimm_e(3, SINE + LONG * (FALL * 1023) + (1 - LONG) * (SINE4 - SINE + 2 + FALL * 508))
+        rimm R5, #(1 - 2 * FALL) * (LONG + 4 * (1 - LONG))
+        lde e10, #LONG * KBD_L + (1 - LONG) * KBD_S + FALL * (COUNT - 1)
+}
+
+.macro win_go(COUNT, SLOT, LONG, FALL, B) {
+        ldi s8, #COUNT
+        lde e9, #SLOT
+        aimm_e(3, SINE + LONG * (FALL * 1023) + (1 - LONG) * (SINE4 - SINE + 2 + FALL * 508))
+        jmp #ALWAYS, #0, B
+        rimm R5, #(1 - 2 * FALL) * (LONG + 4 * (1 - LONG)) ; (delay slot)
+        lde e10, #LONG * KBD_L + (1 - LONG) * KBD_S + FALL * (COUNT - 1) ; (delay slot)
 }
 
 ; B.. = rshr(T.., 2) over COUNT >= 2 words: the stretches where the window is 1, on x03's
@@ -180,54 +195,169 @@ done:
 ; PCM = clamp(rshr(OVL + B[0 .. 1023], 5)); OVL = B[1024 .. 2047]. The clamp to 16 bits is the
 ; head ALU's asrrs by -8, saturating at 24 bits, then asr by 8 (fact 774): x18.min / x18.max
 ; return b when b is 0x7FFF or -0x8000 on silicon (fact 950).
+; The long shapes' T (aac.sm WORK), for wo_sub (winsubs.sm): win_out(WIN_T) once, called.
+.const WIN_T = 0x0000
+
 .macro win_out(B) {
-        aimm_e(2, B)
-        win_a8ovl()
+        aimm_e(2, B)            ; A4: b = B[k]
+        aimm_o(2, B + 1024)     ; A5: t = B[1024 + k], the new overlap
+        win_a8ovl()             ; A8: o = OVL[k]
+        x02.aa A8, A8, R0, #2, A9, A0 ; A9 stores where A8 loads
         win_pcm()
         ldi s9, #-8             ; the clamp's counts
         ldi s10, #8
         yld(s12, WIN_OVL)
-        ldi s13, #1024
+        ldi s13, #1025
         alu s12, s12, s13, #OP_ADD
-        win_rset(s12, R4)       ; R4 = OVL + 1024
-        pk(s5, A4, s0, s0, s0, 0, s0, s0, 0, 0)
-wo:     pk(s6, A8, s0, s0, s0, 0, s0, s0, 0, 0)
-        pkn(s5, A4, s0, s0, s0, 7, s5, s6, 0, 4, 5) ; the next; rshr(b + overlap, 5)
-        alu s7, s9, s7, #ASRRS  ; v << 8, saturated at 24 bits
+        win_rset(s12, R4)       ; R4 = OVL + 1025: A8 at the last pass's pcond
+        ; a pass per sample pair k, k + 1 (A, B), modulo scheduled over two: a pass loads pair
+        ; j + 1 and clamps it (v = rshr(b + o, 5), w = v << 8 saturated at 24 bits, y = w >> 8,
+        ; fact 774), and stores pair j: PCM y, OVL t. No bundle's third slot reads its load's
+        ; target. The prologue is pair 0's loads; the last pass's (pair 512) read past the ends,
+        ; unused.
+        pk(s1, A8, s0, s0, s0, 0, s0, s0, 0, 0)
+        pk(s2, A4, s0, s0, s0, 0, s0, s0, 0, 0)
+        pkn(s7, A4, s0, s0, s0, 3, s1, s2, 0, 4, 5) ; bB; vA
+        pk(s6, A8, s0, s0, s0, 4, s9, s3, 0, 7) ; oB; wA
+        pkn(s12, A5, s0, s0, s0, 3, s6, s7, 0, 4, 5) ; tA; vB
+        pk(s13, A5, s0, s0, s0, 5, s10, s4, 0, 6) ; tB; yA
+        ; two pairs a pass: the first without the pcond and jmp, the second as before
+wo:     pk(s1, A8, s0, s0, s0, 8, s9, s3, 0, 7) ; oA; wB
+        x17.stys e7, #5, #0, e7, R6 ; PCM yA
+        pks(12, A9, 0, s0, s0, 0) ; OVL tA
+        pks(13, A9, 0, s0, s0, 0) ; OVL tB
+        pk(s2, A4, s0, s0, s0, 4, s10, s8, 0, 6) ; bA; yB (s4: wA is dead)
+        x17.stys e7, #4, #0, e7, R6 ; PCM yB
+        pkn(s7, A4, s0, s0, s0, 3, s1, s2, 0, 4, 5) ; bB; vA
+        pk(s6, A8, s0, s0, s0, 4, s9, s3, 0, 7) ; oB; wA
+        pkn(s12, A5, s0, s0, s0, 3, s6, s7, 0, 4, 5) ; tA; vB
+        pk(s13, A5, s0, s0, s0, 5, s10, s4, 0, 6) ; tB; yA
+        pk(s1, A8, s0, s0, s0, 8, s9, s3, 0, 7) ; oA; wB
+        x17.stys e7, #5, #0, e7, R6 ; PCM yA
+        pks(12, A9, 0, s0, s0, 0) ; OVL tA
+        pks(13, A9, 0, s0, s0, 0) ; OVL tB
+        pk(s2, A4, s0, s0, s0, 4, s10, s8, 0, 6) ; bA; yB (s4: wA is dead)
+        x17.stys e7, #4, #0, e7, R6 ; PCM yB
         pcond p3, R4, A8, #30
+        pkn(s7, A4, s0, s0, s0, 3, s1, s2, 0, 4, 5) ; bB; vA
+        pk(s6, A8, s0, s0, s0, 4, s9, s3, 0, 7) ; oB; wA
         jmp #3, #3, wo
-        alu s7, s10, s7, #ASR   ; (delay slot) >> 8: clamp(v)
-        x17.stys e7, #7, #0, e7, R6 ; (delay slot)
-        ldi s5, #B + 1024       ; the second half to the overlap
-        ldi s6, #1024
-        yld(s12, WIN_OVL)
-        amov_e(4, s12)
-        amov_e(2, s5)
-        win_xrep()
-}
-
-; X[A8 ..] = X[A4 ..], s6 >= 2 words on x03's counted loop (aac.sm's ak_xrep). Uses s3, s12,
-; s13, e11, p3.
-.macro win_xrep() {
-        x19.xrd s3, #4
-        x02.ainc #4, #4
-        alu s12, s6, s14, #OP_SUB
-        alu s12, s12, s14, #OP_SUB
-        x17.mve e11, s12
-        alu s12, s0, s14, #OP_SUB
-        ptst p3, s0, #LT12, #PTST
-        x03.rep p3
-        x03.tap0 s3, #4, s0, s12, s13 ; (delay slot) the next word
-        nop()                   ; (delay slot)
+        pkn(s12, A5, s0, s0, s0, 3, s6, s7, 0, 4, 5) ; (delay slot) tA; vB
+        pk(s13, A5, s0, s0, s0, 5, s10, s4, 0, 6) ; (delay slot) tB; yA
 }
 
 
-; only_long: both halves long.
-.macro win_long(T) {
-        win_call(T, wm_lr)
+
+; only_long: both halves long. With the fold left to the window (imdct.sm im_fuse: IM_FSH,
+; both shapes sine), one fused pass over u at U (win_lfuse); otherwise in place, then win_out.
+.macro win_long(T, U) {
+        yld(s3, IM_FSH)
+        alu s4, s3, s0, #OP_ADD
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, slow
+        nop()
+        nop()
+        win_lfuse(U)
+        jmp #ALWAYS, #0, done
+        nop()
+        nop()
+slow:   win_call(T, wm_lr)
         win_call(T + 1024, wm_lf)
-        win_out(T)
+        call(wo_sub)            ; win_out(WIN_T): T is WIN_T at every caller
+done:
 }
+
+; only_long, both shapes sine, from the IMDCT's u at U in one pass, n = Y:[IM_FSH] - 1 (0 .. 23):
+; the fold (imdct.sm im_fold: t[k] = rshr(u[512 + k], n) for k < 512, rshr(-u[1535 - k], n)
+; above; t[1024 + k] = rshr(-u[511 - k], n), rshr(-u[k - 512], n) above), the two halves
+; (window.zig block) and the overlap and PCM (window.zig synth). The pair k = j, k' = 1023 - j
+; (j < 512) shares a = u[512 + j] (t[k] = xa, t[k'] = xn), b = u[511 - j] (t[1024 + k] =
+; t[1024 + k'] = xb) and the sine words s = SINE[j], c = SINE[1023 - j] (r_k = f_k' = rs =
+; rshr(s, 2), f_k = r_k' = rc = rshr(c, 2)): six loads, two overlap stores and two PCM stores a
+; pair. The multiply slot shifts by n as rnd(x -K), -K = -2^(23 - n), so xn = rnd(a -K), xb =
+; rnd(b -K), xa = rnd(-a -K) with -a = rnd(a -2^23) exact (the multiply rounds half up, as
+; asrrs; |u| < 2^23); rs = rnd(s 2^21).
+; One pair a pass (13 bundles, its stores a pass later); win_fpro is pass 0 without the stores,
+; the last pass's loads read one word past each run, unused. Scheduled by machine: s1 .. s7
+; values, s10 -K, s11 -2^23, s12 2^21, s13 -8, s15 8 (16 again after). A4 / A5 u up / down, A6 /
+; A7 SINE up / down, A8 / A10 the overlap up / down, A9 / A11 its stores, e7 / e8 PCM up / down.
+.macro win_lfuse(U) {
+        aimm_e(2, U + 512)
+        aimm_o(2, U + 511)
+        aimm_e(3, SINE)
+        aimm_o(3, SINE + 1023)
+        win_a8ovl()
+        x02.aa A8, A8, R0, #2, A9, A0 ; A9 stores where A8 loads
+        yld(s3, WIN_OVL)
+        ldi s4, #1023
+        alu s3, s3, s4, #OP_ADD
+        amov_e(5, s3)           ; A10 = OVL + 1023
+        x02.aa A10, A10, R0, #2, A11, A0
+        win_pcm()
+        yld(s12, WIN_PCM)
+        ldi s13, #2046
+        alu s12, s12, s13, #OP_ADD
+        x17.mve e8, s12         ; e8 = PCM[1023]
+        rimm R5, #-2
+        rimm R4, #U + 1025      ; A4 at the last pass's pcond
+        yld(s3, IM_FSH)
+        ldi s12, #-24
+        alu s12, s3, s12, #OP_ADD ; n - 23
+        ldi s11, #-1
+        alu s10, s12, s11, #ASRRS ; -K = -1 << (23 - n)
+        ldi s12, #-23
+        alu s11, s12, s11, #ASRRS ; -2^23
+        ldi s12, #-21
+        alu s12, s12, s14, #ASRRS ; 2^21
+        ldi s13, #-8
+        ldi s15, #8
+        win_pk(s2, A4, s0, s0, s0, 1, s5, s7, 0, 4, 5, 0) ; a
+        win_pk(s0, A0, s5, s2, s11, 0, s0, s0, 0, 0, 0, 0) ; -a
+        win_pk(s1, A6, s5, s5, s10, 6, s13, s1, 0, 7, 0, 0) ; s; xa
+        win_pk(s0, A0, s1, s1, s12, 0, s0, s0, 0, 0, 0, 0) ; rs
+        win_pk(s4, A7, s3, s5, s1, 5, s15, s6, 0, 6, 0, 1) ; c; p = rnd(xa rs)
+        win_pk(s4, A8, s5, s2, s10, 2, s0, s4, 0, 4, 2, 0) ; o; xn; rc
+        win_pk(s3, A5, s5, s5, s2, 4, s3, s4, 0, 4, 5, 1) ; b; p' = rnd(xn rc); v = rshr(p + o, 5)
+        win_pk(s0, A0, s6, s3, s10, 3, s13, s4, 0, 7, 0, 0) ; xb; w = sat(v << 8)
+        win_pk(s7, A10, s4, s6, s2, 3, s15, s3, 0, 6, 0, 1) ; o'; q = rnd(xb rc); y = w >> 8
+        ; two pairs a pass: the first without the pcond and jmp, the second as before
+loop:   win_pk(s2, A4, s5, s6, s1, 1, s5, s7, 0, 4, 5, 0) ; a; q' = rnd(xb rs); v' = rshr(p' + o', 5)
+        win_pst(5, A11, s5, s2, s11, 1) ; OVL[k'] = q'; -a
+        win_pk(s1, A6, s5, s5, s10, 6, s13, s1, 0, 7, 0, 0) ; s; xa; w' = sat(v' << 8)
+        win_pst(4, A9, s1, s1, s12, 0) ; OVL[k] = q; rs
+        x17.stys e7, #3, #0, e7, R6 ; PCM[k] = y
+        win_pk(s4, A7, s3, s5, s1, 5, s15, s6, 0, 6, 0, 1) ; c; p; y' = w' >> 8
+        x17.stys e8, #5, #0, e8, R5 ; PCM[k'] = y'
+        win_pk(s4, A8, s5, s2, s10, 2, s0, s4, 0, 4, 2, 0) ; o; xn; rc
+        win_pk(s3, A5, s5, s5, s2, 4, s3, s4, 0, 4, 5, 1) ; b; p'; v
+        win_pk(s0, A0, s6, s3, s10, 3, s13, s4, 0, 7, 0, 0) ; xb; w
+        win_pk(s7, A10, s4, s6, s2, 3, s15, s3, 0, 6, 0, 1) ; o'; q; y
+        win_pk(s2, A4, s5, s6, s1, 1, s5, s7, 0, 4, 5, 0) ; a; q' = rnd(xb rs); v' = rshr(p' + o', 5)
+        win_pst(5, A11, s5, s2, s11, 1) ; OVL[k'] = q'; -a
+        win_pk(s1, A6, s5, s5, s10, 6, s13, s1, 0, 7, 0, 0) ; s; xa; w' = sat(v' << 8)
+        win_pst(4, A9, s1, s1, s12, 0) ; OVL[k] = q; rs
+        x17.stys e7, #3, #0, e7, R6 ; PCM[k] = y
+        win_pk(s4, A7, s3, s5, s1, 5, s15, s6, 0, 6, 0, 1) ; c; p; y' = w' >> 8
+        x17.stys e8, #5, #0, e8, R5 ; PCM[k'] = y'
+        win_pk(s4, A8, s5, s2, s10, 2, s0, s4, 0, 4, 2, 0) ; o; xn; rc
+        pcond p3, R4, A4, #30   ; more: A4 != U + 1025
+        win_pk(s3, A5, s5, s5, s2, 4, s3, s4, 0, 4, 5, 1) ; b; p'; v
+        jmp #3, #3, loop
+        win_pk(s0, A0, s6, s3, s10, 3, s13, s4, 0, 7, 0, 0) ; (delay slot) xb; w
+        win_pk(s7, A10, s4, s6, s2, 3, s15, s3, 0, 6, 0, 1) ; (delay slot) o'; q; y
+        ldi s15, #16
+}
+
+; win_lfuse's x02.vc (mem.sm pk with pkn's N and pkf's FN, R0).
+.macro win_pk(LD, LA, MD, MA, MB, XD, XA, XB, OP, CODE, N, FN) {
+        x02.vc LD, LA, LA, A0, LA, MD, MA, MB, s0, #1, #(XD >> 2), #(XD & 3), XA, XB, #OP, #N, #CODE, #FN, R0
+}
+
+; win_lfuse's x02.vs: X:[SA] <- s<SN>, SA stepped by FN, beside MD = rnd(MA MB) (dequant.sm's form).
+.macro win_pst(SN, SA, MD, MA, MB, FN) {
+        x02.vs s0, SA, SA, A0, SA, MD, MA, MB, s0, #1, #0, #0, s0, s0, #0, #0, #(SN & 7), #(SN >> 3), #FN, R0
+}
+
 
 ; long_start: the previous long shape rising, the current short one falling.
 .macro win_start(T) {
@@ -235,7 +365,7 @@ wo:     pk(s6, A8, s0, s0, s0, 0, s0, s0, 0, 0)
         win_quarter(448, T + 1024, T + 1024)
         win_call(T + 1472, wm_sf)
         win_zero(448, T + 1600)
-        win_out(T)
+        call(wo_sub)            ; win_out(WIN_T): T is WIN_T at every caller
 }
 
 ; long_stop: the previous short shape rising, the current long one falling.
@@ -244,7 +374,7 @@ wo:     pk(s6, A8, s0, s0, s0, 0, s0, s0, 0, 0)
         win_call(T + 448, wm_sr)
         win_quarter(448, T + 576, T + 576)
         win_call(T + 1024, wm_lf)
-        win_out(T)
+        call(wo_sub)            ; win_out(WIN_T): T is WIN_T at every caller
 }
 
 ; eight_short, one window at a time (docs/aac-mode0.md "IMDCT in place"): win_sinit, then
@@ -271,7 +401,7 @@ wo:     pk(s6, A8, s0, s0, s0, 0, s0, s0, 0, 0)
         yld(s7, WIN_OUT)
         amov_e(4, s7)
         amov_e(5, s7)
-        rimm R4, #T + 129       ; A4 runs one ahead
+        rimm R4, #T + 128       ; A4 runs one ahead, less the pass's last load (after the pcond)
         pk(s1, A4, s0, s0, s0, 0, s0, s0, 0, 0)
 sa:     pk(s6, A8, s0, s0, s0, 0, s0, s0, 0, 0)
         pk(s1, A4, s0, s0, s0, 7, s1, s6, 0, 0) ; the next t; t + b
@@ -283,11 +413,10 @@ sa:     pk(s6, A8, s0, s0, s0, 0, s0, s0, 0, 0)
         pk(s1, A4, s0, s0, s0, 7, s1, s6, 0, 0)
         pks(7, A10, 0, s0, s0, 0)
         pk(s6, A8, s0, s0, s0, 0, s0, s0, 0, 0)
-        pk(s1, A4, s0, s0, s0, 7, s1, s6, 0, 0)
         pcond p3, R4, A4, #30   ; four words a pass
         jmp #3, #3, sa
+        pk(s1, A4, s0, s0, s0, 7, s1, s6, 0, 0) ; (delay slot)
         pks(7, A10, 0, s0, s0, 0) ; (delay slot)
-        nop()                   ; (delay slot)
         yld(s7, WIN_OUT)
         ldi s3, #128
         alu s7, s7, s3, #OP_ADD
@@ -295,13 +424,14 @@ sa:     pk(s6, A8, s0, s0, s0, 0, s0, s0, 0, 0)
         yst(WIN_OUT)
         amov_e(4, s7)
         aimm_e(2, T + 128)
-        ldi s6, #128
-        win_xrep()
+        rimm R4, #T + 256 + 2
+        xcp()
 }
 
-; After the eighth window: B's untouched ends to 0, then the overlap and PCM.
+; After the eighth window: B's untouched ends to 0, then the overlap and PCM (B is WIN_T at
+; the caller, so wo_sub's win_out).
 .macro win_send(B) {
         win_zero(448, B)
         win_zero(448, B + 1600)
-        win_out(B)
+        call(wo_sub)
 }

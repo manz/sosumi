@@ -1,0 +1,3 @@
+; stereo.sm's subroutine (mem.sm call, ret): st_move's shift, included once, after the program's
+; last halt.
+st_sub: st_shift_sub()

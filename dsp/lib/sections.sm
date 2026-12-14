@@ -6,8 +6,8 @@
 ; AAC_BOOK, ended by -1, and the scale factors at AAC_SF. Every test is a sign or zero test of
 ; s4 or s8. Needs lib/bits.sm and lib/huffman.sm.
 
-.const AAC_BOOK = 0x21E0        ; 120 bands at most, then -1
-.const AAC_SF   = 0x2260
+.const AAC_BOOK = 0x2040        ; 120 bands at most, then -1: aac.sm's CUR + R_BOOK, in place
+.const AAC_SF   = 0x20C0        ; aac.sm's CUR + R_SF, in place
 .const AAC_ACC  = 0x22E0        ; +0 scale factor, +1 noise energy, +2 intensity, +3 PCM pending
 
 ; aac_sections(sb, esc, fail): s1 = window groups (1..8), s2 = max_sfb; sb = sect_bits (5 long,
@@ -49,11 +49,9 @@ fill:   alu s4, s7, s0, #OP_ADD
         nop()
         nop()
         x17.sty e7, #5, #0
-        x18.eagu e7, e7, #AGU_INC
-        alu s7, s7, s14, #OP_SUB
         jmp #ALWAYS, #0, fill
-        nop()
-        nop()
+        x18.eagu e7, e7, #AGU_INC ; (delay slot)
+        alu s7, s7, s14, #OP_SUB ; (delay slot)
 gdone:  alu s1, s1, s14, #OP_SUB
         alu s4, s1, s0, #OP_ADD
         ptst p3, s0, #EQ4, #PTST
@@ -154,10 +152,8 @@ sfac:   x17.mve e6, s13
         nop()
         nop()
 put:    x17.sty e8, #5, #0
-        x18.eagu e8, e8, #AGU_INC
-        x18.eagu e7, e7, #AGU_INC
         jmp #ALWAYS, #0, band
-        nop()
-        nop()
+        x18.eagu e8, e8, #AGU_INC ; (delay slot)
+        x18.eagu e7, e7, #AGU_INC ; (delay slot)
 done:
 }

@@ -40,15 +40,24 @@
         ptst p2, s0, #LT12, #PTST ; p2 = 0: the always-false predicate
 }
 
-.macro refill() {
+.macro refill_body() {
         x16.getb #7, #7         ; A15 <- the next 8 stream bits (783)
         ldi s13, #-8
         alu s9, s13, s9, #ASR   ; cache << 8 (alu asr, a negative count shifts left: fact 774)
         x02.asrc s13, A15       ; A15 + 1 (own-x02asrc; fresh from the read on, fact 789); A1 clobbered (795)
         alu s13, s13, s14, #OP_SUB ; the byte
         alu s9, s9, s13, #OP_ADD
+}
+
+; refill()'s last two bundles, which a jump's delay slots can take.
+.macro refill_end() {
         ldi s13, #8
         alu s10, s10, s13, #OP_ADD ; avail += 8
+}
+
+.macro refill() {
+        refill_body()
+        refill_end()
 }
 
 ; dst = floor(c / 2^sh) by alu's asr (fact 774), then the cache keeps c - dst * 2^sh. dst is
@@ -57,8 +66,8 @@
 need:   alu s12, s10, s11, #OP_SUB ; sh = avail - k
         ptst p3, s0, #LT12, #PTST ; p3 = avail < k
         jmp #IF_NOT, #3, have
-        alu s6, s0, s12, #OP_SUB ; (delay slot) -sh
         alu dst, s12, s9, #ASR  ; (delay slot) dst = floor(c / 2^sh), redone after a refill
+        x02.vc s0, A0, A0, A0, A0, s0, s0, s0, s0, #1, #1, #2, s12, dst, #0, #8, #7, #0, R0 ; (delay slot) s6 = dst << sh: the third slot's code 7 by -sh (w5[5], facts 627, 628, 730), below 2^23 so never saturated
         x16.getb #7, #7         ; a byte at a time (refill's steps): k may pass 8
         ldi s13, #-8
         alu s9, s13, s9, #ASR   ; cache << 8
@@ -68,7 +77,54 @@ need:   alu s12, s10, s11, #OP_SUB ; sh = avail - k
         jmp #ALWAYS, #0, need
         alu s9, s9, s13, #OP_ADD ; (delay slot)
         alu s10, s10, s12, #OP_ADD ; (delay slot) avail += 8
-have:   alu s6, s6, dst, #ASR   ; dst << sh
-        alu s9, s9, s6, #OP_SUB ; the cache keeps the low sh bits
+have:   alu s9, s9, s6, #OP_SUB ; the cache keeps the low sh bits
         alu s10, s12, s0, #OP_ADD ; avail = sh
+}
+
+; getbits_s as a subroutine (mem.sm call, ret): s11 = k in, s13 = the bits out; the return's
+; delay slots consume them. Uses getbits_s's registers. winsubs.sm places it once as gb_sub.
+.macro getbits_sub() {
+need:   alu s12, s10, s11, #OP_SUB ; sh = avail - k
+        ptst p3, s0, #LT12, #PTST ; p3 = avail < k
+        jmp #IF_NOT, #3, have
+        alu s13, s12, s9, #ASR  ; (delay slot) floor(c / 2^sh), redone after a refill
+        x02.vc s0, A0, A0, A0, A0, s0, s0, s0, s0, #1, #1, #2, s12, s13, #0, #8, #7, #0, R0 ; (delay slot) s6 = s13 << sh (as getbits_s)
+        refill_body()
+        jmp #ALWAYS, #0, need
+        refill_end()            ; (delay slots)
+have:   x00.ctl #0, #5          ; ret
+        alu s9, s9, s6, #OP_SUB ; (delay slot) the cache keeps the low sh bits
+        alu s10, s12, s0, #OP_ADD ; (delay slot) avail = sh
+}
+
+; getbits by the shared subroutine gb_sub (winsubs.sm): smaller, four bundles slower. Not inside
+; a subroutine, x03.rep or a jump's delay window.
+.macro getbitc(dst, k) {
+        x00.ctl #(gb_sub - dsp_entry), #4
+        ldi s11, #k             ; (delay slot)
+        nop()                   ; (delay slot)
+        alu dst, s13, s0, #OP_ADD
+}
+
+; getbitc with k from a register (getbitr: s11 = src in the call's delay slot), from Y:[A]
+; (getbity: loaded in both delay slots) or already in s11 (getbitk). The same limits as getbitc.
+.macro getbitr(dst, src) {
+        x00.ctl #(gb_sub - dsp_entry), #4
+        alu s11, src, s0, #OP_ADD ; (delay slot)
+        nop()                   ; (delay slot)
+        alu dst, s13, s0, #OP_ADD
+}
+
+.macro getbity(dst, A) {
+        x00.ctl #(gb_sub - dsp_entry), #4
+        lde e6, #A              ; (delay slot)
+        ldy s11, e6             ; (delay slot)
+        alu dst, s13, s0, #OP_ADD
+}
+
+.macro getbitk(dst) {
+        x00.ctl #(gb_sub - dsp_entry), #4
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        alu dst, s13, s0, #OP_ADD
 }

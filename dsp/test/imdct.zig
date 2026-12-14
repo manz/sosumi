@@ -4,7 +4,8 @@ const std = @import("std");
 const ref = @import("ref");
 const h = @import("../harness.zig");
 const map = @import("../map.zig");
-const rev_eslot = std.fmt.comptimePrint("{d}, {d})", .{ map.at("REVL"), map.at("ESLOT") });
+const src_slot = map.at("AK_IMO");
+const rev_eslot = std.fmt.comptimePrint("{d}, {d}, {d})", .{ map.at("REVL"), map.at("ESLOT"), src_slot });
 
 const I = ref.dsp.aac.imdct;
 const Word = ref.dsp.ops.Word;
@@ -42,10 +43,14 @@ fn runs(comptime n2: usize, call: []const u8, seed: u64) !void {
 
         var state = h.emu.State{};
         defer state.deinit(gpa);
-        for (w, 0..) |v, k| try h.putX(&state, gpa, 0x400 + @as(u32, @intCast(k)), v);
+        // odd runs read the words from elsewhere (im_scan copies them in), even ones in place
+        const from: u32 = if (run % 2 == 1) 0x1800 else 0x400;
+        for (w, 0..) |v, k| try h.putX(&state, gpa, from + @as(u32, @intCast(k)), v);
+        try h.putY(&state, gpa, src_slot, @intCast(from));
         try h.stageImdct(&state, gpa, n2, map.at("REVL"));
         try h.stageSine(&state, gpa, 0x1000, 0x1400);
         try h.putY(&state, gpa, map.at("ESLOT"), e);
+        try h.putY(&state, gpa, map.at("IM_NOFU"), 1); // the fold here; window.zig tests it fused
         _ = try h.emu.runFrom(gpa, &state, prog, 0, 1 << 26);
         try testing.expect(state.halted);
         for (want, 0..) |v, k| {
@@ -76,9 +81,12 @@ fn twgen(comptime n2: usize) !void {
     _ = try h.emu.runFrom(gpa, &state, prog, 0, 1 << 22);
     try testing.expect(state.halted);
     for (T.tw4[T.tw4_len - l ..], 0..) |w, j| for (w, 0..) |c, m| {
-        const at: u32 = 0x400 + @as(u32, @intCast(6 * j + 2 * m));
-        try testing.expectEqual(@as(u32, @as(u24, @bitCast(c.re))), state.readX(at) orelse 0xDEAD);
-        try testing.expectEqual(@as(u32, @as(u24, @bitCast(c.im))), state.readX(at + 1) orelse 0xDEAD);
+        // w1, w2 at even words from 2j (re, then im 2l further); w3 at odd words down from 2l - 1
+        const jj: u32 = @intCast(j);
+        const ll: u32 = @intCast(l);
+        const re_at: u32 = 0x400 + if (m < 2) 2 * jj + 4 * ll * @as(u32, @intCast(m)) else 2 * ll - 1 - 2 * jj;
+        try testing.expectEqual(@as(u32, @as(u24, @bitCast(c.re))), state.readX(re_at) orelse 0xDEAD);
+        try testing.expectEqual(@as(u32, @as(u24, @bitCast(c.im))), state.readX(re_at + 2 * ll) orelse 0xDEAD);
     };
 }
 

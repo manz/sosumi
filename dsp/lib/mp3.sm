@@ -720,6 +720,7 @@ done:
 .const MP_QZ   = MP_Q + 10      ; 40 zeros: no pretab
 .const MP_QGB  = MP_Q + 114     ; the entry's DQ_G + b
 .const MP_QCNT = MP_Q + 115     ; its lines left, across dq_mant
+.const MP_QREM = MP_Q + 113     ; lines left before mp3_spec's zeros
 .const MP_SMB  = MP_Q + 50      ; stereo: max_band[3] (-1: none)
 .const MP_SN   = MP_Q + 53      ; entries in the list
 .const MP_SGR  = MP_Q + 54      ; the granule at hand
@@ -747,12 +748,12 @@ done:
 .const MP_VB   = 17             ; words per V block's half: V[32 h + m], m = 0..16
 .const MP_VH   = 16 * MP_VB     ; words per half
 .const MP_VC   = 2 * MP_VH      ; words per channel
-.const MP_XN   = 0x0D00         ; X: synthesis rows (mp3_synth's groups), Q23, 384 words
-.const MP_XD   = 0x0B00         ; X: the synthesis window paired per age (mp3_wpair), Q17, 512 words
-.const MP_XZ   = 0x0E80         ; X: scratch: y[36] at +0, y12 at +36, a window's x at +48;
+.const MP_XN   = 0x0D20         ; X: synthesis rows (mp3_synth's groups), Q23, 384 words
+.const MP_XT   = 0x0B00         ; X: the synthesis window d[32 (a mod 16) + c], c = 0..16, a = 0..31, Q17
+.const MP_XZ   = 0x1128         ; X: scratch: y[36] at +0, y12 at +36, a window's x at +48;
                                 ; reorder's band triple at +0 (<= 198)
 .const MP_XHT  = 0x0F48         ; X: the IMDCTs' tables, Q23, 100 words (dsp/mp3/tables.zig)
-.const MP_XAL  = 0x110E         ; X: alias butterflies [8][cs, ca, -ca], Q23
+.const MP_XAL  = 0x110E         ; X: alias butterflies cs[8], ca[8], -ca[8], Q23
 ; Mode 1's Y (fact 961; specs/mp3.md): the ring's one slot at 0x80..0x97F, tables and state
 ; from 0x980 below the DSP-only window 0x1780..0x187F, which holds the reservoir (MP_RB).
 .const MP_IE   = 0x1146         ; lib/dequant.sm's DQ_IE, here (dq_mant_at)
@@ -1005,12 +1006,12 @@ kind:   lde e7, #MH_VER
 done:
 }
 
-; One quadruple bit: s2 = bit b of s1, its sign, to X. Uses s2, s4, s8 and the reader's.
+; One quadruple bit: s2 = bit b of s1, its sign, to X. Uses s2, s4, s5, s8 and the reader's.
 .macro mp3_qbit(b) {
         ldi s12, #b
         alu s2, s12, s1, #ASR
         x18.and s2, s2, s14
-        spec_sign(s2)
+        spec_sign(s2, 2, s5)
         spec_put(s2)
 }
 
@@ -1129,11 +1130,11 @@ pair:   lde e7, #MP_TB
         lde e7, #MP_TR
         ldy s11, e7
         huff_decode(s1)
-        field(s2, s3, s1, 4, 0)
+        field(s2, s3, s1, 4, 2, 3)
         mp3_lin(s2)
-        spec_sign(s2)
+        spec_sign(s2, 2, s1)
         mp3_lin(s3)
-        spec_sign(s3)
+        spec_sign(s3, 3, s1)
         spec_put(s2)
         spec_put(s3)
         lde e7, #MP_N
@@ -1222,21 +1223,39 @@ quad:   lde e7, #MP_I
         jmp #ALWAYS, #0, quad
         nop()
         nop()
-        ; zeros to 576
+        ; zeros to 576: C = 576 - MP_I words from A6, an even count (pairs, then quadruples); C / 2
+        ; passes of x03.rep (reference.md x03.rep, facts 263, 675) storing at A8 = A6 over the first
+        ; half and a pks at A9 = A6 + C / 2 in a delay slot over the second, x03's counter in e11,
+        ; the reader's YB_PTR after it
 tail:   lde e7, #MP_I
         ldy s1, e7
-        ldi s2, #0
-tl:     ldi s12, #576
-        alu s12, s1, s12, #OP_SUB
-        ptst p3, s0, #LT12, #PTST
-        jmp #IF_NOT, #3, done
+        ldi s12, #576
+        alu s12, s12, s1, #OP_SUB
+        ptst p3, s0, #LE12, #PTST ; none
+        jmp #3, #3, done
+        ldi s3, #0              ; (delay slot)
+        alu s4, s14, s12, #ASR  ; (delay slot) C / 2 (fact 774)
+        alu s12, s4, s14, #OP_SUB
+        ptst p3, s0, #EQ12, #PTST ; one pair
+        jmp #3, #3, one
         nop()
         nop()
-        spec_put(s2)
-        alu s1, s1, s14, #OP_ADD
-        jmp #ALWAYS, #0, tl
-        nop()
-        nop()
+        rset_k(R7, s4, 0)
+        x02.aa A9, A6, R7, #2, A0, A0 ; A6 + C / 2
+        x02.aa A8, A9, R7, #3, A0, A0 ; A6
+        ldi s12, #2
+        alu s12, s4, s12, #OP_SUB
+        x17.mve e11, s12        ; e11 = C / 2 - 1
+        alu s12, s0, s14, #OP_SUB
+        ptst p3, s0, #LT12, #PTST ; p3 = 1
+        x03.rep p3
+        pks(3, A9, 0, s0, s0, 0) ; (delay slot)
+        nop()                   ; (delay slot)
+        jmp #ALWAYS, #0, done
+        lde e11, #YB_PTR        ; (delay slot)
+        nop()                   ; (delay slot)
+one:    spec_putn(3)
+        spec_putn(3)
 done:
 }
 
@@ -1323,6 +1342,9 @@ pf:     mp3_put(MP_QPF, 2)
         lde e7, #MP_QLST
         ldy s1, e7
         mp3_put(MP_QE, 1)
+        lde e7, #MP_I
+        ldy s1, e7
+        mp3_put(MP_QREM, 1)     ; lines up to mp3_spec's zeros (all 0 from there, in place)
         ; each entry: t, then its lines
 ent:    lde e7, #MP_QE
         ldy s1, e7
@@ -1331,6 +1353,10 @@ ent:    lde e7, #MP_QE
         ldy s9, e7              ; width
         alu s12, s9, s0, #OP_ADD
         ptst p3, s0, #EQ12, #PTST ; the list's end
+        jmp #3, #3, done
+        lde e7, #MP_QREM        ; (delay slot)
+        ldy s12, e7             ; (delay slot)
+        ptst p3, s0, #LE12, #PTST ; the zeros reached
         jmp #3, #3, done
         nop()
         nop()
@@ -1404,8 +1430,14 @@ sf:     lde e7, #MP_QSF
         alu s1, s1, s14, #OP_ADD
         mp3_put(MP_QE, 1)
         ; the lines: s12 left, s10 = -(sh + 23), s11 = G; q read at A10, the word stored at A9.
-        ; up = em + sh + 23 needs no clamp: asrrs counts of 24 or more give 0 or saturate (774)
-        alu s12, s9, s0, #OP_ADD
+        ; up = em + sh + 23 needs no clamp: asrrs counts of 24 or more give 0 or saturate (774).
+        ; s12 = min(width, lines left before the zeros)
+        lde e7, #MP_QREM
+        ldy s12, e7
+        alu s13, s12, s9, #OP_SUB
+        mp3_put(MP_QREM, 13)
+        relu(s13)
+        alu s12, s12, s13, #OP_SUB
         ldi s7, #128
         ldi s9, #23
         ldi s13, #-MP_XDQ
@@ -1469,6 +1501,45 @@ done:
         ldi s12, #23
         alu s13, s12, lo, #ASR  ; -1 when lo < 0
         alu dst, hi, s13, #OP_SUB
+}
+
+; M/S on all 576 line pairs, X:MP_XS (m -> l) and MP_XS + 576 (s -> r), two pairs a pass: per pair
+; four taps, 2 c m then 2 c s into s2:s3 and 2 m c then -2 s c into s10:s11 (the sums
+; mp3_ms_lines takes), each reloading its own operand: m from A12, s from A13, and c from A10,
+; which steps by R5 = 0. rshr's asr and subtractions in four x02 bundles, two of them storing
+; the pair before (l at A8, r at A9). The loop ends on A12 = R4. Uses s1..s13, A8..A13, R4, R5,
+; R7.
+.macro mp3_ms_all() {
+        aimm_e(5, MP_XST + 18)
+        x19.xrd s4, #10         ; c = 1/sqrt 2, Q23 (A10)
+        alu s5, s0, s4, #OP_SUB
+        aimm_e(6, MP_XS)        ; A12: m
+        aimm_o(6, MP_XS + 576)  ; A13: s
+        rimm R5, #0
+        rimm R4, #MP_XS + 577   ; A12 after the last pair's load
+        ldi s13, #23
+        pk(s6, A12, s0, s0, s0, 0, s0, s0, 0, 0) ; m
+        pk(s7, A13, s0, s0, s0, 0, s0, s0, 0, 0) ; s
+        x03.tap0a s4, #10, s6, s2, s3, #2, R5 ; 2 c m; c again
+ms:     x03.tap0 s6, #12, s4, s10, s11 ; 2 m c; the next m
+        x03.tapa s4, #10, s7, s2, s3, #2, R5 ; + 2 c s; c again
+        x03.tap s7, #13, s5, s10, s11 ; - 2 s c; the next s
+        pk(s0, A0, s0, s0, s0, 3, s13, s3, 0, 6) ; -1 when lo < 0 (mp3_rd24)
+        pk(s0, A0, s0, s0, s0, 1, s2, s3, 5, 0) ; l
+        pk(s0, A0, s0, s0, s0, 11, s13, s11, 0, 6)
+        pks(1, A8, 8, s10, s11, 5) ; l; r
+        x03.tap0a s4, #10, s6, s2, s3, #2, R5 ; the second pair: 2 c m
+        x03.tap0 s6, #12, s4, s10, s11 ; 2 m c; the next m
+        x03.tapa s4, #10, s7, s2, s3, #2, R5 ; + 2 c s
+        x03.tap s7, #13, s5, s10, s11 ; - 2 s c; the next s
+        pk(s0, A0, s0, s0, s0, 3, s13, s3, 0, 6)
+        pks(8, A9, 1, s2, s3, 5) ; the first pair's r; l
+        pk(s0, A0, s0, s0, s0, 11, s13, s11, 0, 6)
+        pks(1, A8, 8, s10, s11, 5) ; l; r
+        pcond p3, R4, A12, #30  ; more: A12 != R4
+        jmp #3, #3, ms
+        pks(8, A9, 0, s0, s0, 0) ; (delay slot) r
+        x03.tap0a s4, #10, s6, s2, s3, #2, R5 ; (delay slot) the next pass's 2 c m
 }
 
 ; M/S on s9 line pairs at A8 (m -> l), A9 (s -> r). Uses s1..s13, A10, R7.
@@ -1563,8 +1634,7 @@ il:     x19.xrd s1, #8          ; x
         jmp #3, #3, done
         nop()
         nop()
-        ldi s9, #576
-        mp3_ms_lines()
+        mp3_ms_all()
         jmp #ALWAYS, #0, done
         nop()
         nop()
@@ -2013,7 +2083,14 @@ done:
 }
 
 ; Alias reduction across the first s1 subband boundaries (twin `antialias`): lo = rshr(2 bu cs
-; - 2 bd ca, 24), hi = rshr(2 bd cs + 2 bu ca, 24). Lines at s2. Uses s1..s13, A8..A11, R5.
+; - 2 bd ca, 24), hi = rshr(2 bd cs + 2 bu ca, 24), each a two-tap x03 sum (the first product
+; alone never saturates, so the pair's order does not matter). Lines at s2. A boundary a pass,
+; its eight butterflies eight bundles each: four taps, each reloading its own operand for the next
+; butterfly (-ca A8, bd A11, cs A9, ca A10; X:MP_XAL's cs[8], ca[8], -ca[8]), bu's load at A12
+; beside rshr's asr, and the previous butterfly's lo / hi stored at A13 / A15 beside rshr's
+; subtractions. The streams step 1 (bu, lo down), the last load of a boundary to the next one's
+; first (tables -7, R1; bu +25, R2; bd +11, R3). The loop ends on A11 = R5. Uses s1..s13,
+; A8..A15, R1..R3, R5, R7, p3.
 .macro mp3_alias() {
         alu s12, s1, s0, #OP_ADD
         ptst p3, s0, #LE12, #PTST
@@ -2021,55 +2098,97 @@ done:
         nop()
         nop()
         ldi s12, #17
-        alu s2, s2, s12, #OP_ADD ; the first boundary's lo
-        mp3_put(MP_HSB, 1)      ; boundaries left
-        mp3_put(MP_HSRC, 2)
-ab:     lde e7, #MP_HSRC
-        ldy s2, e7
-        amov(A8, s2)
-        alu s2, s2, s14, #OP_ADD
-        amov(A9, s2)
-        ldi s12, #17
-        alu s2, s2, s12, #OP_ADD
-        mp3_put(MP_HSRC, 2)
-        aimm(A10, MP_XAL)
-        ldi s9, #8
-bf:     x19.xrd s1, #8          ; bu
-        x19.xrd s5, #9          ; bd
-        x19.xrd s4, #10         ; cs
-        x02.ainc #10, #10
-        x19.xrd s6, #10         ; ca
-        x02.ainc #10, #10
-        x19.xrd s7, #10         ; -ca
-        x02.ainc #10, #10
-        alu s8, s1, s0, #OP_ADD
-        alu s10, s5, s0, #OP_ADD
-        x03.tap0 s1, #11, s4, s2, s3 ; 2 bu cs
-        x03.tap s5, #11, s7, s2, s3 ; - 2 bd ca
-        x03.tap0 s10, #11, s4, s11, s13 ; 2 bd cs
-        x03.tap s8, #11, s6, s11, s13 ; + 2 bu ca
-        alu s8, s13, s0, #OP_ADD
-        mp3_rd24(s1, s2, s3)
-        mp3_rd24(s5, s11, s8)
-        stx A8, s1
-        stx A9, s5
-        x02.aa A8, A8, R0, #1, A0, A0 ; A8 - 1
-        x02.ainc #9, #9
-        alu s9, s9, s14, #OP_SUB
-        alu s12, s9, s0, #OP_ADD
-        ptst p3, s0, #EQ12, #PTST
-        jmp #IF_NOT, #3, bf
-        nop()
-        nop()
-        lde e7, #MP_HSB
-        ldy s1, e7
-        alu s1, s1, s14, #OP_SUB
-        mp3_put(MP_HSB, 1)
-        alu s12, s1, s0, #OP_ADD
-        ptst p3, s0, #EQ12, #PTST
-        jmp #IF_NOT, #3, ab
-        nop()
-        nop()
+        alu s3, s2, s12, #OP_ADD ; the first boundary's bu
+        amov(A12, s3)
+        amov(A13, s3)
+        alu s3, s3, s14, #OP_ADD ; its bd
+        amov(A11, s3)
+        amov(A15, s3)
+        ldi s12, #18
+        x18.mpy s4, s0, s1, s12
+        alu s4, s4, s2, #OP_ADD
+        rset_k(R5, s4, 19)      ; A11 after the last boundary (the next one's second bd)
+        aimm_e(4, MP_XAL + 16)  ; A8: -ca
+        aimm_o(4, MP_XAL)       ; A9: cs
+        aimm_e(5, MP_XAL + 8)   ; A10: ca
+        rimm R1, #7
+        rimm R2, #25
+        rimm R3, #11
+        ldi s13, #23
+        pk(s5, A8, s0, s0, s0, 0, s0, s0, 0, 0) ; -ca
+        pk(s2, A11, s0, s0, s0, 0, s0, s0, 0, 0) ; bd
+        pk(s3, A9, s0, s0, s0, 0, s0, s0, 0, 0) ; cs
+        pk(s4, A10, s0, s0, s0, 0, s0, s0, 0, 0) ; ca
+        pkf(s1, A12, s0, s0, s0, 0, s0, s0, 0, 0, 1, R0) ; bu
+bf:
+        x03.tap0a s5, #8, s2, s6, s8, #0, R0 ; 2 bd -ca; the next -ca
+        x03.tap0a s2, #11, s3, s9, s10, #0, R0 ; 2 bd cs; the next bd
+        x03.tapa s3, #9, s1, s6, s8, #0, R0 ; + 2 bu cs; the next cs
+        x03.tapa s4, #10, s1, s9, s10, #0, R0 ; + 2 bu ca; the next ca
+        pkf(s1, A12, s0, s0, s0, 8, s13, s8, 0, 6, 1, R0) ; the next bu; -1 when lo < 0 (mp3_rd24)
+        pk(s0, A0, s0, s0, s0, 11, s6, s8, 5, 0) ; lo
+        pk(s0, A0, s0, s0, s0, 10, s13, s10, 0, 6) ; -1 when lo < 0
+        pk(s0, A0, s0, s0, s0, 12, s9, s10, 5, 0) ; hi
+        x03.tap0a s5, #8, s2, s6, s8, #0, R0 ; 2 bd -ca; the next -ca
+        x03.tap0a s2, #11, s3, s9, s10, #0, R0 ; 2 bd cs; the next bd
+        x03.tapa s3, #9, s1, s6, s8, #0, R0 ; + 2 bu cs; the next cs
+        x03.tapa s4, #10, s1, s9, s10, #0, R0 ; + 2 bu ca; the next ca
+        pkf(s1, A12, s0, s0, s0, 8, s13, s8, 0, 6, 1, R0) ; the next bu; -1 when lo < 0 (mp3_rd24)
+        pksf(11, A13, 11, s6, s8, 5, 1, R0) ; the last lo; lo
+        pk(s0, A0, s0, s0, s0, 10, s13, s10, 0, 6) ; -1 when lo < 0
+        pksf(12, A15, 12, s9, s10, 5, 0, R0) ; the last hi; hi
+        x03.tap0a s5, #8, s2, s6, s8, #0, R0 ; 2 bd -ca; the next -ca
+        x03.tap0a s2, #11, s3, s9, s10, #0, R0 ; 2 bd cs; the next bd
+        x03.tapa s3, #9, s1, s6, s8, #0, R0 ; + 2 bu cs; the next cs
+        x03.tapa s4, #10, s1, s9, s10, #0, R0 ; + 2 bu ca; the next ca
+        pkf(s1, A12, s0, s0, s0, 8, s13, s8, 0, 6, 1, R0) ; the next bu; -1 when lo < 0 (mp3_rd24)
+        pksf(11, A13, 11, s6, s8, 5, 1, R0) ; the last lo; lo
+        pk(s0, A0, s0, s0, s0, 10, s13, s10, 0, 6) ; -1 when lo < 0
+        pksf(12, A15, 12, s9, s10, 5, 0, R0) ; the last hi; hi
+        x03.tap0a s5, #8, s2, s6, s8, #0, R0 ; 2 bd -ca; the next -ca
+        x03.tap0a s2, #11, s3, s9, s10, #0, R0 ; 2 bd cs; the next bd
+        x03.tapa s3, #9, s1, s6, s8, #0, R0 ; + 2 bu cs; the next cs
+        x03.tapa s4, #10, s1, s9, s10, #0, R0 ; + 2 bu ca; the next ca
+        pkf(s1, A12, s0, s0, s0, 8, s13, s8, 0, 6, 1, R0) ; the next bu; -1 when lo < 0 (mp3_rd24)
+        pksf(11, A13, 11, s6, s8, 5, 1, R0) ; the last lo; lo
+        pk(s0, A0, s0, s0, s0, 10, s13, s10, 0, 6) ; -1 when lo < 0
+        pksf(12, A15, 12, s9, s10, 5, 0, R0) ; the last hi; hi
+        x03.tap0a s5, #8, s2, s6, s8, #0, R0 ; 2 bd -ca; the next -ca
+        x03.tap0a s2, #11, s3, s9, s10, #0, R0 ; 2 bd cs; the next bd
+        x03.tapa s3, #9, s1, s6, s8, #0, R0 ; + 2 bu cs; the next cs
+        x03.tapa s4, #10, s1, s9, s10, #0, R0 ; + 2 bu ca; the next ca
+        pkf(s1, A12, s0, s0, s0, 8, s13, s8, 0, 6, 1, R0) ; the next bu; -1 when lo < 0 (mp3_rd24)
+        pksf(11, A13, 11, s6, s8, 5, 1, R0) ; the last lo; lo
+        pk(s0, A0, s0, s0, s0, 10, s13, s10, 0, 6) ; -1 when lo < 0
+        pksf(12, A15, 12, s9, s10, 5, 0, R0) ; the last hi; hi
+        x03.tap0a s5, #8, s2, s6, s8, #0, R0 ; 2 bd -ca; the next -ca
+        x03.tap0a s2, #11, s3, s9, s10, #0, R0 ; 2 bd cs; the next bd
+        x03.tapa s3, #9, s1, s6, s8, #0, R0 ; + 2 bu cs; the next cs
+        x03.tapa s4, #10, s1, s9, s10, #0, R0 ; + 2 bu ca; the next ca
+        pkf(s1, A12, s0, s0, s0, 8, s13, s8, 0, 6, 1, R0) ; the next bu; -1 when lo < 0 (mp3_rd24)
+        pksf(11, A13, 11, s6, s8, 5, 1, R0) ; the last lo; lo
+        pk(s0, A0, s0, s0, s0, 10, s13, s10, 0, 6) ; -1 when lo < 0
+        pksf(12, A15, 12, s9, s10, 5, 0, R0) ; the last hi; hi
+        x03.tap0a s5, #8, s2, s6, s8, #3, R1 ; 2 bd -ca; the next -ca
+        x03.tap0a s2, #11, s3, s9, s10, #2, R3 ; 2 bd cs; the next bd
+        x03.tapa s3, #9, s1, s6, s8, #3, R1 ; + 2 bu cs; the next cs
+        x03.tapa s4, #10, s1, s9, s10, #3, R1 ; + 2 bu ca; the next ca
+        pkf(s1, A12, s0, s0, s0, 8, s13, s8, 0, 6, 2, R2) ; the next bu; -1 when lo < 0 (mp3_rd24)
+        pksf(11, A13, 11, s6, s8, 5, 1, R0) ; the last lo; lo
+        pk(s0, A0, s0, s0, s0, 10, s13, s10, 0, 6) ; -1 when lo < 0
+        pksf(12, A15, 12, s9, s10, 5, 0, R0) ; the last hi; hi
+        x03.tap0a s5, #8, s2, s6, s8, #0, R0 ; 2 bd -ca; the next -ca
+        x03.tap0a s2, #11, s3, s9, s10, #0, R0 ; 2 bd cs; the next bd
+        x03.tapa s3, #9, s1, s6, s8, #0, R0 ; + 2 bu cs; the next cs
+        x03.tapa s4, #10, s1, s9, s10, #0, R0 ; + 2 bu ca; the next ca
+        pkf(s1, A12, s0, s0, s0, 8, s13, s8, 0, 6, 1, R0) ; the next bu; -1 when lo < 0 (mp3_rd24)
+        pksf(11, A13, 11, s6, s8, 5, 1, R0) ; the last lo; lo
+        pk(s0, A0, s0, s0, s0, 10, s13, s10, 0, 6) ; -1 when lo < 0
+        pksf(12, A15, 12, s9, s10, 5, 0, R0) ; the last hi; hi
+        pcond p3, R5, A11, #30  ; more: A11 != R5
+        jmp #3, #3, bf
+        pksf(11, A13, 0, s0, s0, 0, 2, R2) ; (delay slot) lo, then the next boundary's
+        pksf(12, A15, 0, s0, s0, 0, 2, R3) ; (delay slot) hi, then the next boundary's
 done:
 }
 
@@ -2432,11 +2551,8 @@ hnext:  lde e7, #MP_HSB
 ; MP_VC ch + MP_VH h + 17 b + m holding V[32 h + m], m = 0..16, of the block b (MP_YP[ch] the
 ; newest, the next older at b + 1 mod 16), so nothing shifts. The window reads no other V word:
 ; samples j and 32 - j share V[j] and V[32 + j], since V[32 - m] = -V[m] and V[64 - m] =
-; V[32 + m] (twin). A sample reads block b's half h = (b - p) & 1
-; through two A streams of step 34 (even b, odd b), and D at age (b - p) mod 16 from the window
-; X:MP_XD, stored once: its offset A11 runs from 32 ((16 - p) mod 16) + j in steps of 32, wrapped
-; mod 512 by x02.aa fn 8 (x + R; R1; facts 566-568: on silicon fn 2 does not wrap), and A8 =
-; A11 + A12 (MP_XD) unwrapped (626).
+; V[32 + m] (twin). A sample reads block b's half h = (b - p) & 1 and D at age (b - p) mod 16
+; from X:MP_XT (mp3_wpair's streams).
 ; Matrixing: the 32 distinct rows of N, split per the twin (h1, h2, g2 at X:MP_XZ + 0, 16, 24;
 ; g1 at + 32), in seven groups of like rows, the rows' words packed at X:MP_XN in group order.
 
@@ -2845,161 +2961,145 @@ blk:    aimm_o(4, MP_XZ + SRC) ; A9: the split words
         nop()                   ; (delay slot)
 }
 
-; One output sample (twin `slot`'s window): 16 products of V (A9 even blocks, A10 odd, step R4 = 34)
-; by D (A8, step R3 = 32), s4 = D0 and s5 = V0 on entry (mp3_wpair's last load); the last loads of each stream step back to the
-; next sample's (R2 = 237 for V; D's steps are x02.aa's, mod R1 = 512), the last tap loads its D0. rshr(acc, 24) in
-; s1 (s7 = 23). Uses s1..s5, s13.
-.macro mp3_win16() {
-        x03.tap0a s5, #10, s4, s2, s3, #2, R4 ; 2 V0 D0; V1
-        ldw(s4, A8, A11, R3, A8, A12, 1) ; D1; the next age, mod 512 (+ 32)
-        x03.tapa s5, #9, s4, s2, s3, #2, R4 ; + 2 V1 D1; V2
-        ldw(s4, A8, A11, R3, A8, A12, 1) ; D2; the next age, mod 512 (+ 32)
-        x03.tapa s5, #10, s4, s2, s3, #2, R4 ; + 2 V2 D2; V3
-        ldw(s4, A8, A11, R3, A8, A12, 1) ; D3; the next age, mod 512 (+ 32)
-        x03.tapa s5, #9, s4, s2, s3, #2, R4 ; + 2 V3 D3; V4
-        ldw(s4, A8, A11, R3, A8, A12, 1) ; D4; the next age, mod 512 (+ 32)
-        x03.tapa s5, #10, s4, s2, s3, #2, R4 ; + 2 V4 D4; V5
-        ldw(s4, A8, A11, R3, A8, A12, 1) ; D5; the next age, mod 512 (+ 32)
-        x03.tapa s5, #9, s4, s2, s3, #2, R4 ; + 2 V5 D5; V6
-        ldw(s4, A8, A11, R3, A8, A12, 1) ; D6; the next age, mod 512 (+ 32)
-        x03.tapa s5, #10, s4, s2, s3, #2, R4 ; + 2 V6 D6; V7
-        ldw(s4, A8, A11, R3, A8, A12, 1) ; D7; the next age, mod 512 (+ 32)
-        x03.tapa s5, #9, s4, s2, s3, #2, R4 ; + 2 V7 D7; V8
-        ldw(s4, A8, A11, R3, A8, A12, 1) ; D8; the next age, mod 512 (+ 32)
-        x03.tapa s5, #10, s4, s2, s3, #2, R4 ; + 2 V8 D8; V9
-        ldw(s4, A8, A11, R3, A8, A12, 1) ; D9; the next age, mod 512 (+ 32)
-        x03.tapa s5, #9, s4, s2, s3, #2, R4 ; + 2 V9 D9; V10
-        ldw(s4, A8, A11, R3, A8, A12, 1) ; D10; the next age, mod 512 (+ 32)
-        x03.tapa s5, #10, s4, s2, s3, #2, R4 ; + 2 V10 D10; V11
-        ldw(s4, A8, A11, R3, A8, A12, 1) ; D11; the next age, mod 512 (+ 32)
-        x03.tapa s5, #9, s4, s2, s3, #2, R4 ; + 2 V11 D11; V12
-        ldw(s4, A8, A11, R3, A8, A12, 1) ; D12; the next age, mod 512 (+ 32)
-        x03.tapa s5, #10, s4, s2, s3, #2, R4 ; + 2 V12 D12; V13
-        ldw(s4, A8, A11, R3, A8, A12, 1) ; D13; the next age, mod 512 (+ 32)
-        x03.tapa s5, #9, s4, s2, s3, #3, R2 ; + 2 V13 D13; V14
-        ldw(s4, A8, A11, R3, A8, A12, 1) ; D14; the next age, mod 512 (+ 32)
-        x03.tapa s5, #10, s4, s2, s3, #3, R2 ; + 2 V14 D14; V15
-        x03.tapa s4, #8, s0, s2, s3, #3, R1 ; D15
-        x03.tapa s4, #8, s5, s2, s3, #2, R3 ; + 2 D15 V15; the next D0
-        alu s13, s7, s3, #ASR   ; -1 when lo < 0 (mp3_rd24)
-        alu s1, s2, s13, #OP_SUB
+; The window's streams (mp3_synth sets them; samples j and 32 - j, twin `slot`): the blocks of
+; even age (half 0, V[j]) walk up from block p & 1 through A9, step R4 = 34; each pairs with the
+; block of age 15 - a, (2p + 15 - b) mod 16 (half 1, V[32 + j]), walking down by the offset A11
+; wrapped mod R3 = 272 (x02.vc fn 9 / 8, facts 963, 964) into A15 = A11 + A12. D from X:MP_XT,
+; 17 words an age, doubled to 32 ages (dsp/mp3/tables.zig): A8 at the first block's age a, A10 at
+; the second's (31 - a). Since d[512 - i] = -d[i] off the
+; multiples of 64, sample 32 - j = sum V_n d_w - V_w d_n over the four words sample j = sum
+; V_n d_n + V_w d_w reads: four taps a pair of blocks. |2 V d| < 2^42, so 16 terms never reach
+; the 48-bit saturation and the sum is exact in any order. Each stream steps 34 a pair of blocks;
+; group 6's loads step to the next j's first group instead (-237, +239; R2, R5).
+
+; V_w <- X:[A15]; A11 + (fn FN) R wrapped mod R3, A15 = that + A12 (x02.vc fn 8 / 9, fact 964), beside
+; MD = rnd(MA MB) and the third slot s<XD> <- XA op XB (pk's OP, CODE).
+.macro mp3_ldv(LD, FN, R, MD, MA, MB, XD, XA, XB, OP, CODE) {
+        x02.vc LD, A15, A11, A15, A11, MD, MA, MB, s0, #1, #(XD >> 2), #(XD & 3), XA, XB, #OP, #0, #CODE, #FN, R, A12, #3
 }
 
-; Sample 0 (mp3_win16; pair 1's D follows its column, step 1).
+; Sample 0 (j = 0): eight groups, D_n V_n and D_w V_w into s2:s3, the loads a group ahead;
+; s1 = rshr(acc, 24) (s7 = 23), the streams left at j = 1. Uses s1..s5, s12, s13.
 .macro mp3_win0() {
-        pkf(s5, A9, s0, s0, s0, 0, s0, s0, 0, 0, 2, R4) ; V0
-        x03.tap0a s5, #10, s4, s2, s3, #2, R4 ; 2 V0 D0; V1
-        ldw(s4, A8, A11, R3, A8, A12, 1) ; D1; the next age, mod 512 (+ 32)
-        x03.tapa s5, #9, s4, s2, s3, #2, R4 ; + 2 V1 D1; V2
-        ldw(s4, A8, A11, R3, A8, A12, 1) ; D2; the next age, mod 512 (+ 32)
-        x03.tapa s5, #10, s4, s2, s3, #2, R4 ; + 2 V2 D2; V3
-        ldw(s4, A8, A11, R3, A8, A12, 1) ; D3; the next age, mod 512 (+ 32)
-        x03.tapa s5, #9, s4, s2, s3, #2, R4 ; + 2 V3 D3; V4
-        ldw(s4, A8, A11, R3, A8, A12, 1) ; D4; the next age, mod 512 (+ 32)
-        x03.tapa s5, #10, s4, s2, s3, #2, R4 ; + 2 V4 D4; V5
-        ldw(s4, A8, A11, R3, A8, A12, 1) ; D5; the next age, mod 512 (+ 32)
-        x03.tapa s5, #9, s4, s2, s3, #2, R4 ; + 2 V5 D5; V6
-        ldw(s4, A8, A11, R3, A8, A12, 1) ; D6; the next age, mod 512 (+ 32)
-        x03.tapa s5, #10, s4, s2, s3, #2, R4 ; + 2 V6 D6; V7
-        ldw(s4, A8, A11, R3, A8, A12, 1) ; D7; the next age, mod 512 (+ 32)
-        x03.tapa s5, #9, s4, s2, s3, #2, R4 ; + 2 V7 D7; V8
-        ldw(s4, A8, A11, R3, A8, A12, 1) ; D8; the next age, mod 512 (+ 32)
-        x03.tapa s5, #10, s4, s2, s3, #2, R4 ; + 2 V8 D8; V9
-        ldw(s4, A8, A11, R3, A8, A12, 1) ; D9; the next age, mod 512 (+ 32)
-        x03.tapa s5, #9, s4, s2, s3, #2, R4 ; + 2 V9 D9; V10
-        ldw(s4, A8, A11, R3, A8, A12, 1) ; D10; the next age, mod 512 (+ 32)
-        x03.tapa s5, #10, s4, s2, s3, #2, R4 ; + 2 V10 D10; V11
-        ldw(s4, A8, A11, R3, A8, A12, 1) ; D11; the next age, mod 512 (+ 32)
-        x03.tapa s5, #9, s4, s2, s3, #2, R4 ; + 2 V11 D11; V12
-        ldw(s4, A8, A11, R3, A8, A12, 1) ; D12; the next age, mod 512 (+ 32)
-        x03.tapa s5, #10, s4, s2, s3, #2, R4 ; + 2 V12 D12; V13
-        ldw(s4, A8, A11, R3, A8, A12, 1) ; D13; the next age, mod 512 (+ 32)
-        x03.tapa s5, #9, s4, s2, s3, #3, R2 ; + 2 V13 D13; V14
-        ldw(s4, A8, A11, R3, A8, A12, 1) ; D14; the next age, mod 512 (+ 32)
-        x03.tapa s5, #10, s4, s2, s3, #3, R2 ; + 2 V14 D14; V15
-        x03.tapa s4, #8, s0, s2, s3, #3, R1 ; D15
-        x02.aa A11, A11, R3, #8, A8, A12, #1 ; D: the next age, mod 512 (+ 32)
-        x02.aa A11, A11, R0, #0, A8, A12 ; + 1: pair 1's D (never wraps)
-        x03.tap s4, #8, s5, s2, s3 ; + 2 D15 V15; pair 1's first D
-        alu s13, s7, s3, #ASR   ; -1 when lo < 0 (mp3_rd24)
-        alu s1, s2, s13, #OP_SUB
+        x03.tap0a s4, #8, s5, s2, s3, #2, R4 ; D_n V_n; the next D_n
+        pkf(s5, A9, s0, s0, s0, 0, s0, s0, 0, 0, 2, R4) ; the next V_n
+        x03.tapa s13, #10, s12, s2, s3, #3, R4 ; D_w V_w; the next D_w
+        mp3_ldv(s12, 9, R4, s0, s0, s0, 0, s0, s0, 0, 0) ; the next V_w
+        x03.tapa s4, #8, s5, s2, s3, #2, R4 ; D_n V_n; the next D_n
+        pkf(s5, A9, s0, s0, s0, 0, s0, s0, 0, 0, 2, R4) ; the next V_n
+        x03.tapa s13, #10, s12, s2, s3, #3, R4 ; D_w V_w; the next D_w
+        mp3_ldv(s12, 9, R4, s0, s0, s0, 0, s0, s0, 0, 0) ; the next V_w
+        x03.tapa s4, #8, s5, s2, s3, #2, R4 ; D_n V_n; the next D_n
+        pkf(s5, A9, s0, s0, s0, 0, s0, s0, 0, 0, 2, R4) ; the next V_n
+        x03.tapa s13, #10, s12, s2, s3, #3, R4 ; D_w V_w; the next D_w
+        mp3_ldv(s12, 9, R4, s0, s0, s0, 0, s0, s0, 0, 0) ; the next V_w
+        x03.tapa s4, #8, s5, s2, s3, #2, R4 ; D_n V_n; the next D_n
+        pkf(s5, A9, s0, s0, s0, 0, s0, s0, 0, 0, 2, R4) ; the next V_n
+        x03.tapa s13, #10, s12, s2, s3, #3, R4 ; D_w V_w; the next D_w
+        mp3_ldv(s12, 9, R4, s0, s0, s0, 0, s0, s0, 0, 0) ; the next V_w
+        x03.tapa s4, #8, s5, s2, s3, #2, R4 ; D_n V_n; the next D_n
+        pkf(s5, A9, s0, s0, s0, 0, s0, s0, 0, 0, 2, R4) ; the next V_n
+        x03.tapa s13, #10, s12, s2, s3, #3, R4 ; D_w V_w; the next D_w
+        mp3_ldv(s12, 9, R4, s0, s0, s0, 0, s0, s0, 0, 0) ; the next V_w
+        x03.tapa s4, #8, s5, s2, s3, #2, R4 ; D_n V_n; the next D_n
+        pkf(s5, A9, s0, s0, s0, 0, s0, s0, 0, 0, 2, R4) ; the next V_n
+        x03.tapa s13, #10, s12, s2, s3, #3, R4 ; D_w V_w; the next D_w
+        mp3_ldv(s12, 9, R4, s0, s0, s0, 0, s0, s0, 0, 0) ; the next V_w
+        x03.tapa s4, #8, s5, s2, s3, #3, R2 ; D_n V_n; the next D_n
+        pkf(s5, A9, s0, s0, s0, 0, s0, s0, 0, 0, 3, R2) ; the next V_n
+        x03.tapa s13, #10, s12, s2, s3, #2, R5 ; D_w V_w; the next D_w
+        mp3_ldv(s12, 8, R5, s0, s0, s0, 0, s0, s0, 0, 0) ; the next V_w
+        x03.tapa s4, #8, s5, s2, s3, #2, R4 ; D_n V_n; the next D_n
+        pkf(s5, A9, s0, s0, s0, 0, s0, s0, 0, 0, 2, R4) ; the next V_n
+        x03.tapa s13, #10, s12, s2, s3, #3, R4 ; D_w V_w; the next D_w
+        mp3_ldv(s12, 9, R4, s15, s4, s14, 3, s7, s3, 0, 6) ; the next V_w; -D_n (s14 = -1.0); -1 when lo < 0
+        pk(s0, A0, s0, s0, s0, 1, s2, s3, 5, 0) ; rshr(acc, 24)
 }
 
-; Samples j and 32 - j, j = 1..15 (twin `slot`'s window): each V word read once into s5 (A9 / A10
-; as mp3_win16), two taps by D's paired table (X:MP_XD, dsp/mp3/tables.zig: per age,
-; d[j], then -+d[32 - j], the sign of V[32 - j] against V[j] folded in), the D stream
-; stepping 32 (x02.aa, wrapped mod R1 = 512) then 1, the next pair 34 (R5). Samples to Y at e7 (+ nch,
-; R7) and e6 (- nch, R6), saturated to 16 bits by asrrs by s9 = -8 (24-bit saturation), then asr
-; by s8 = 8 (fact 774; x18.min / max return b when b is 0x7FFF or -0x8000, fact 950). s4 holds the first D on entry and sample
-; 16's on exit (one column short: A8 + 31), s5 sample 16's V0. Three bundles a V word: D' loaded
-; with the age step (ldw, x02.vc fn 8, fact 964), the 32 - j tap loading the next D, the j tap
-; loading the next V; D and D' alternate between s4 and s13. Uses s1..s13, p3.
+; Samples j and 32 - j, j = 1..15: per pair of blocks, D_n V_n and D_w V_w into s2:s3, -D_n V_w and
+; V_n D_w into s10:s11, then V_w beside -D_n = rnd(D_n s14), s14 = -1.0 (exact: |D| < 2^18): five
+; bundles. V_n s5, D_n s4, -D_n s15, D_w s13, V_w s12, each a group ahead; the -D_n tap's own load
+; is a dummy from A13. The previous j's samples (s1, s6 = rshr) are clamped to 16 bits in this
+; pass's first four V_w bundles (asrrs by s9 = -8, asr by s8 = 8; fact 774) and stored after the
+; fourth, at e7 (+ nch, R7) and e6 (- nch, R6); this j's rshr runs in the last V_w bundle and the
+; back edge. The loop ends on A9 = R1. Uses s1..s13, s15, p3, A13.
 .macro mp3_wpair() {
-        pkf(s5, A9, s0, s0, s0, 0, s0, s0, 0, 0, 2, R4) ; V0
-        ldi s12, #15
-yp:     ldwx(s13, A8, A11, R3, A8, A12, 1, 12, s12, s14, 5) ; D'; the next age, mod 512 (+ 32); one pair less
-        x03.tap0 s13, #8, s5, s10, s11 ; 32 - j: 2 V0 D'; the next D
-        x03.tap0a s5, #10, s4, s2, s3, #2, R4 ; j: 2 V0 D; V1
-        ldw(s4, A8, A11, R3, A8, A12, 1) ; D'; the next age, mod 512 (+ 32)
-        x03.tap s4, #8, s5, s10, s11 ; 32 - j: + 2 V1 D'; the next D
-        x03.tapa s5, #9, s13, s2, s3, #2, R4 ; j: + 2 V1 D; V2
-        ldw(s13, A8, A11, R3, A8, A12, 1) ; D'; the next age, mod 512 (+ 32)
-        x03.tap s13, #8, s5, s10, s11 ; 32 - j: + 2 V2 D'; the next D
-        x03.tapa s5, #10, s4, s2, s3, #2, R4 ; j: + 2 V2 D; V3
-        ldw(s4, A8, A11, R3, A8, A12, 1) ; D'; the next age, mod 512 (+ 32)
-        x03.tap s4, #8, s5, s10, s11 ; 32 - j: + 2 V3 D'; the next D
-        x03.tapa s5, #9, s13, s2, s3, #2, R4 ; j: + 2 V3 D; V4
-        ldw(s13, A8, A11, R3, A8, A12, 1) ; D'; the next age, mod 512 (+ 32)
-        x03.tap s13, #8, s5, s10, s11 ; 32 - j: + 2 V4 D'; the next D
-        x03.tapa s5, #10, s4, s2, s3, #2, R4 ; j: + 2 V4 D; V5
-        ldw(s4, A8, A11, R3, A8, A12, 1) ; D'; the next age, mod 512 (+ 32)
-        x03.tap s4, #8, s5, s10, s11 ; 32 - j: + 2 V5 D'; the next D
-        x03.tapa s5, #9, s13, s2, s3, #2, R4 ; j: + 2 V5 D; V6
-        ldw(s13, A8, A11, R3, A8, A12, 1) ; D'; the next age, mod 512 (+ 32)
-        x03.tap s13, #8, s5, s10, s11 ; 32 - j: + 2 V6 D'; the next D
-        x03.tapa s5, #10, s4, s2, s3, #2, R4 ; j: + 2 V6 D; V7
-        ldw(s4, A8, A11, R3, A8, A12, 1) ; D'; the next age, mod 512 (+ 32)
-        x03.tap s4, #8, s5, s10, s11 ; 32 - j: + 2 V7 D'; the next D
-        x03.tapa s5, #9, s13, s2, s3, #2, R4 ; j: + 2 V7 D; V8
-        ldw(s13, A8, A11, R3, A8, A12, 1) ; D'; the next age, mod 512 (+ 32)
-        x03.tap s13, #8, s5, s10, s11 ; 32 - j: + 2 V8 D'; the next D
-        x03.tapa s5, #10, s4, s2, s3, #2, R4 ; j: + 2 V8 D; V9
-        ldw(s4, A8, A11, R3, A8, A12, 1) ; D'; the next age, mod 512 (+ 32)
-        x03.tap s4, #8, s5, s10, s11 ; 32 - j: + 2 V9 D'; the next D
-        x03.tapa s5, #9, s13, s2, s3, #2, R4 ; j: + 2 V9 D; V10
-        ldw(s13, A8, A11, R3, A8, A12, 1) ; D'; the next age, mod 512 (+ 32)
-        x03.tap s13, #8, s5, s10, s11 ; 32 - j: + 2 V10 D'; the next D
-        x03.tapa s5, #10, s4, s2, s3, #2, R4 ; j: + 2 V10 D; V11
-        ldw(s4, A8, A11, R3, A8, A12, 1) ; D'; the next age, mod 512 (+ 32)
-        x03.tap s4, #8, s5, s10, s11 ; 32 - j: + 2 V11 D'; the next D
-        x03.tapa s5, #9, s13, s2, s3, #2, R4 ; j: + 2 V11 D; V12
-        ldw(s13, A8, A11, R3, A8, A12, 1) ; D'; the next age, mod 512 (+ 32)
-        x03.tap s13, #8, s5, s10, s11 ; 32 - j: + 2 V12 D'; the next D
-        x03.tapa s5, #10, s4, s2, s3, #2, R4 ; j: + 2 V12 D; V13
-        ldw(s4, A8, A11, R3, A8, A12, 1) ; D'; the next age, mod 512 (+ 32)
-        x03.tap s4, #8, s5, s10, s11 ; 32 - j: + 2 V13 D'; the next D
-        x03.tapa s5, #9, s13, s2, s3, #3, R2 ; j: + 2 V13 D; V14
-        ldw(s13, A8, A11, R3, A8, A12, 1) ; D'; the next age, mod 512 (+ 32)
-        x03.tap s13, #8, s5, s10, s11 ; 32 - j: + 2 V14 D'; the next D
-        x03.tapa s5, #10, s4, s2, s3, #3, R2 ; j: + 2 V14 D; V15
-        ldw(s4, A8, A11, R5, A8, A12, 1) ; D'; the next age, mod 512 (+ 34: the next pair's D)
-        x03.tap s4, #8, s5, s10, s11 ; 32 - j: + 2 V15 D'; the next D
-        x03.tapa s5, #9, s13, s2, s3, #2, R4 ; j: + 2 V15 D; the next pair's V0
-        pk(s0, A0, s0, s0, s0, 6, s7, s3, 0, 6) ; rshr(acc, 24) = hi + [lo < 0] (mp3_rd24)
-        pk(s0, A0, s0, s0, s0, 1, s2, s6, 5, 0)
-        pk(s0, A0, s0, s0, s0, 13, s7, s11, 0, 6)
-        pk(s0, A0, s0, s0, s0, 6, s10, s13, 5, 0)
-        alu s1, s9, s1, #ASRRS
-        alu s1, s8, s1, #ASR
-        alu s6, s9, s6, #ASRRS
-        ptst p3, s0, #EQ12, #PTST
-        alu s6, s8, s6, #ASR
-        jmp #IF_NOT, #3, yp
-        x17.stys e7, #1, #0, e7, R7 ; (delay slot) sample j, then + nch
-        x17.stys e6, #6, #0, e6, R6 ; (delay slot) sample 32 - j, then - nch
+yp:
+        x03.tap0a s4, #8, s5, s2, s3, #2, R4 ; D_n V_n; the next D_n
+        x03.tap0 s15, #13, s12, s10, s11 ; -D_n V_w; a dummy load (A13)
+        x03.tapa s5, #9, s13, s10, s11, #2, R4 ; V_n D_w; the next V_n
+        x03.tapa s13, #10, s12, s2, s3, #3, R4 ; D_w V_w; the next D_w
+        mp3_ldv(s12, 9, R4, s15, s4, s14, 1, s9, s1, 0, 7) ; the next V_w; -D_n; clamp j - 1
+        x03.tapa s4, #8, s5, s2, s3, #2, R4 ; D_n V_n; the next D_n
+        x03.tap s15, #13, s12, s10, s11 ; -D_n V_w; a dummy load (A13)
+        x03.tapa s5, #9, s13, s10, s11, #2, R4 ; V_n D_w; the next V_n
+        x03.tapa s13, #10, s12, s2, s3, #3, R4 ; D_w V_w; the next D_w
+        mp3_ldv(s12, 9, R4, s15, s4, s14, 1, s8, s1, 0, 6) ; the next V_w; -D_n
+        x03.tapa s4, #8, s5, s2, s3, #2, R4 ; D_n V_n; the next D_n
+        x03.tap s15, #13, s12, s10, s11 ; -D_n V_w; a dummy load (A13)
+        x03.tapa s5, #9, s13, s10, s11, #2, R4 ; V_n D_w; the next V_n
+        x03.tapa s13, #10, s12, s2, s3, #3, R4 ; D_w V_w; the next D_w
+        mp3_ldv(s12, 9, R4, s15, s4, s14, 6, s9, s6, 0, 7) ; the next V_w; -D_n; clamp 33 - j
+        x03.tapa s4, #8, s5, s2, s3, #2, R4 ; D_n V_n; the next D_n
+        x03.tap s15, #13, s12, s10, s11 ; -D_n V_w; a dummy load (A13)
+        x03.tapa s5, #9, s13, s10, s11, #2, R4 ; V_n D_w; the next V_n
+        x03.tapa s13, #10, s12, s2, s3, #3, R4 ; D_w V_w; the next D_w
+        mp3_ldv(s12, 9, R4, s15, s4, s14, 6, s8, s6, 0, 6) ; the next V_w; -D_n
+        x17.stys e7, #1, #0, e7, R7 ; sample j - 1, then + nch
+        x17.stys e6, #6, #0, e6, R6 ; sample 33 - j, then - nch
+        x03.tapa s4, #8, s5, s2, s3, #2, R4 ; D_n V_n; the next D_n
+        x03.tap s15, #13, s12, s10, s11 ; -D_n V_w; a dummy load (A13)
+        x03.tapa s5, #9, s13, s10, s11, #2, R4 ; V_n D_w; the next V_n
+        x03.tapa s13, #10, s12, s2, s3, #3, R4 ; D_w V_w; the next D_w
+        mp3_ldv(s12, 9, R4, s15, s4, s14, 0, s0, s0, 0, 0) ; the next V_w; -D_n
+        x03.tapa s4, #8, s5, s2, s3, #2, R4 ; D_n V_n; the next D_n
+        x03.tap s15, #13, s12, s10, s11 ; -D_n V_w; a dummy load (A13)
+        x03.tapa s5, #9, s13, s10, s11, #2, R4 ; V_n D_w; the next V_n
+        x03.tapa s13, #10, s12, s2, s3, #3, R4 ; D_w V_w; the next D_w
+        mp3_ldv(s12, 9, R4, s15, s4, s14, 0, s0, s0, 0, 0) ; the next V_w; -D_n
+        x03.tapa s4, #8, s5, s2, s3, #3, R2 ; D_n V_n; the next D_n
+        x03.tap s15, #13, s12, s10, s11 ; -D_n V_w; a dummy load (A13)
+        x03.tapa s5, #9, s13, s10, s11, #3, R2 ; V_n D_w; the next V_n
+        x03.tapa s13, #10, s12, s2, s3, #2, R5 ; D_w V_w; the next D_w
+        mp3_ldv(s12, 8, R5, s15, s4, s14, 0, s0, s0, 0, 0) ; the next V_w; -D_n
+        x03.tapa s4, #8, s5, s2, s3, #2, R4 ; D_n V_n; the next D_n
+        x03.tap s15, #13, s12, s10, s11 ; -D_n V_w; a dummy load (A13)
+        x03.tapa s5, #9, s13, s10, s11, #2, R4 ; V_n D_w; the next V_n
+        x03.tapa s13, #10, s12, s2, s3, #3, R4 ; D_w V_w; the next D_w
+        mp3_ldv(s12, 9, R4, s15, s4, s14, 11, s7, s11, 0, 6) ; the next V_w; -D_n; -1 when lo < 0
+        pk(s0, A0, s0, s0, s0, 6, s10, s11, 5, 0) ; rshr(acc, 24) = hi + [lo < 0] (mp3_rd24)
+        pcond p3, R1, A9, #30   ; more: A9 != R1
+        jmp #3, #3, yp
+        pk(s0, A0, s0, s0, s0, 3, s7, s3, 0, 6) ; (delay slot)
+        pk(s0, A0, s0, s0, s0, 1, s2, s3, 5, 0) ; (delay slot)
 }
 
-; Synthesis of channel MP_HCH's granule MP_SGR (see above). Uses s1..s13, A8..A14, R1..R7, e6, e7.
+; Sample 16 (V[16] = 0: only the second block's V[48] D, eight taps), the loads as mp3_wpair's,
+; with j = 15's clamps and stores; rshr in s1. Uses s1..s3, s6, s12, s13.
+.macro mp3_win16() {
+        x03.tap0a s13, #10, s12, s2, s3, #3, R4 ; D_w V_w; the next D_w
+        mp3_ldv(s12, 9, R4, s0, s0, s0, 1, s9, s1, 0, 7) ; the next V_w
+        x03.tapa s13, #10, s12, s2, s3, #3, R4 ; D_w V_w; the next D_w
+        mp3_ldv(s12, 9, R4, s0, s0, s0, 1, s8, s1, 0, 6) ; the next V_w
+        x03.tapa s13, #10, s12, s2, s3, #3, R4 ; D_w V_w; the next D_w
+        mp3_ldv(s12, 9, R4, s0, s0, s0, 6, s9, s6, 0, 7) ; the next V_w
+        x03.tapa s13, #10, s12, s2, s3, #3, R4 ; D_w V_w; the next D_w
+        mp3_ldv(s12, 9, R4, s0, s0, s0, 6, s8, s6, 0, 6) ; the next V_w
+        x17.stys e7, #1, #0, e7, R7 ; sample 15, then + nch
+        x17.stys e6, #6, #0, e6, R6 ; sample 17
+        x03.tapa s13, #10, s12, s2, s3, #3, R4 ; D_w V_w; the next D_w
+        mp3_ldv(s12, 9, R4, s0, s0, s0, 0, s0, s0, 0, 0) ; the next V_w
+        x03.tapa s13, #10, s12, s2, s3, #3, R4 ; D_w V_w; the next D_w
+        mp3_ldv(s12, 9, R4, s0, s0, s0, 0, s0, s0, 0, 0) ; the next V_w
+        x03.tapa s13, #10, s12, s2, s3, #3, R4 ; D_w V_w; the next D_w
+        mp3_ldv(s12, 9, R4, s0, s0, s0, 0, s0, s0, 0, 0) ; the next V_w
+        x03.tapa s13, #10, s12, s2, s3, #3, R4 ; D_w V_w; the next D_w
+        pk(s0, A0, s0, s0, s0, 3, s7, s3, 0, 6) ; -1 when lo < 0
+        pk(s0, A0, s0, s0, s0, 1, s2, s3, 5, 0) ; rshr(acc, 24)
+}
+
+; Synthesis of channel MP_HCH's granule MP_SGR (see above). Uses s1..s13, A8..A15, R1..R7, e6, e7;
+; s15 restored (huff_m), s14 = 1 again.
 .macro mp3_synth() {
         lde e7, #MH_NCH
         ldy s11, e7
@@ -3164,7 +3264,7 @@ yslot:  lde e7, #MP_HCH
         x02.aa A12, A11, R5, #2, A0, A0
         ldi s1, #0
         stx A12, s1             ; V[16] = 0
-        ; the window: A9 even blocks' half p & 1, A10 odd blocks' other half, A8 D from (16 - p) mod 16
+        ; the window's streams (mp3_wpair): p, q = p & 1, the channel's V at s2
         lde e7, #MP_HCH
         ldy s2, e7
         yidx(s1, MP_YP, s2)
@@ -3173,53 +3273,65 @@ yslot:  lde e7, #MP_HCH
         ldi s12, #MP_XV
         alu s2, s2, s12, #OP_ADD
         x18.and s3, s1, s14
-        ldi s12, #MP_VH
-        x18.mpy s3, s0, s3, s12
-        alu s4, s2, s3, #OP_ADD
-        amov(A9, s4)
-        alu s4, s2, s12, #OP_ADD
-        alu s4, s4, s3, #OP_SUB
         ldi s12, #MP_VB
-        alu s4, s4, s12, #OP_ADD
-        amov(A10, s4)
-        alu s1, s0, s1, #OP_SUB
+        x18.mpy s4, s0, s3, s12
+        alu s4, s4, s2, #OP_ADD
+        amov(A9, s4)            ; V_n: block q, half 0
+        rset_k(R1, s4, 50)      ; A9 after j = 15 (j = 16's second group)
+        alu s5, s3, s1, #OP_SUB
         ldi s12, #15
-        x18.and s1, s1, s12
-        ldi s12, #32
-        x18.mpy s1, s0, s1, s12
-        amov(A11, s1)           ; D's offset, 0..511
-        ldi s12, #MP_XD
-        alu s1, s1, s12, #OP_ADD
-        amov(A8, s1)
-        aimm_e(6, MP_XD)        ; A12
+        x18.and s5, s5, s12     ; a = (q - p) mod 16, block q's age
+        ldi s12, #MP_VB
+        x18.mpy s5, s0, s5, s12
+        ldi s12, #MP_XT
+        alu s6, s5, s12, #OP_ADD
+        amov(A8, s6)            ; D_n: d[32 a]
+        ldi s12, #MP_XT + 31 * MP_VB
+        alu s6, s12, s5, #OP_SUB
+        amov(A10, s6)           ; D_w: d[32 (31 - a)]
+        alu s6, s1, s1, #OP_ADD
+        alu s6, s6, s3, #OP_SUB
+        ldi s12, #15
+        alu s6, s6, s12, #OP_ADD
+        x18.and s6, s6, s12     ; (2p + 15 - q) mod 16, its pair block
+        ldi s12, #MP_VB
+        x18.mpy s6, s0, s6, s12
+        amov(A11, s6)           ; V_w's offset in half 1
+        ldi s12, #MP_VH
+        alu s2, s2, s12, #OP_ADD
+        amov(A12, s2)
+        alu s6, s6, s2, #OP_ADD
+        amov(A15, s6)           ; V_w
         lde e7, #MH_NCH
         ldy s11, e7
         amov_e(3, s11)          ; R7 = A6 path: R7 = nch (A6 unused here)
         rimm R4, #2 * MP_VB
-        rimm R3, #32
         rimm R2, #14 * MP_VB - 1
-        rimm R1, #512           ; D's modulus (x02.aa #1, facts 566-568, 626)
+        rimm R5, #14 * MP_VB + 1
+        rimm R3, #MP_VH         ; V_w's modulus
         ldi s7, #23
         ldi s9, #-8             ; the 16-bit clamp's counts (mp3_wpair)
         ldi s8, #8
+        ldi s14, #-32768
+        alu s14, s9, s14, #ASR  ; -2^23, -1.0 (mp3_wpair's -D_n; fact 774: the left shift wraps)
+        aimm_o(6, MP_XDUM)      ; A13: mp3_wpair's dummy loads
         lde e7, #MP_YO
         ldy s10, e7
         x17.mve e7, s10         ; the first sample's address
-        rimm R5, #34            ; D: the next pair (x02.aa)
         x18.una s0, s0, #1, R6, s11 ; R6 = -nch (x17 own-x18alu011)
-        ldi s12, #31
+        ldi s12, #32
         x18.mpy s13, s0, s11, s12
         alu s13, s13, s10, #OP_ADD
-        x17.mve e6, s13         ; sample 31's address
-        pkf(s4, A8, s0, s0, s0, 0, s0, s0, 0, 0, 2, R3) ; D0 of sample 0
-        x02.aa A11, A11, R3, #8, A8, A12, #1 ; D: the next age, mod 512 (+ 32)
+        x17.mve e6, s13         ; sample 32's address: j = 1 stores this word back
+        ldy s6, e6              ; (16 bits, which the clamp keeps)
+        pkf(s5, A9, s0, s0, s0, 0, s0, s0, 0, 0, 2, R4) ; V_n
+        pkf(s4, A8, s0, s0, s0, 0, s0, s0, 0, 0, 2, R4) ; D_n
+        pkf(s13, A10, s0, s0, s0, 0, s0, s0, 0, 0, 3, R4) ; D_w
+        mp3_ldv(s12, 9, R4, s0, s0, s0, 0, s0, s0, 0, 0) ; V_w
         mp3_win0()
-        alu s3, s9, s1, #ASRRS
-        alu s3, s8, s3, #ASR
-        x17.stys e7, #3, #0, e7, R7 ; sample 0, then + nch
         mp3_wpair()
-        x02.aa A11, A11, R3, #8, A8, A12, #1 ; D: the next age, mod 512 (+ 32: sample 16's second D)
         mp3_win16()
+        ldi s14, #1
         alu s3, s9, s1, #ASRRS
         alu s3, s8, s3, #ASR
         x17.stys e7, #3, #0, e7, R7 ; sample 16
@@ -3241,6 +3353,8 @@ yslot:  lde e7, #MP_HCH
         jmp #3, #3, yslot
         nop()
         nop()
+        ldi s15, #16
+        huff_m(s12)             ; s15 = M again (mp3_wpair's -D)
 }
 
 ; One packet (specs/mp3.md, the sm1 side): the frame on the stream decoded into ring slot

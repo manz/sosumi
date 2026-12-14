@@ -30,9 +30,11 @@ test "dq_channel dequantises as the twin does: words and exponent" {
         \\.include "lib/huffman.sm"
         \\.include "lib/sections.sm"
         \\.include "lib/dequant.sm"
+        \\dsp_entry:
         \\        bits_init()
         \\        dq_channel()
         \\        x17.halt
+        \\.include "lib/dqsub.sm"
         \\
     );
     defer gpa.free(prog);
