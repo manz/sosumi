@@ -17,6 +17,26 @@ const sym_max: u32 = (1 << sym_bits) - 1;
 const uint_bits = 8;
 pub const bitres = 3;
 
+/// Diagnostics, like count.zig: when set, every top-level symbol operation is reported with its
+/// arguments and result (ref/dsp/opus's range-decoder test replays them on sm1). Operations
+/// made inside another (uint's decode, laplace's decodeBin) are not reported on their own.
+/// `buf` names the decoder (a redundant frame's runs between its host frame's operations);
+/// storage, rng and val are the decoder's after the operation.
+pub const OpKind = enum(u8) { init, logp, icdf, icdf16, decode, decode_bin, update, bits, uint, laplace, tell, tell_frac };
+pub const Op = struct { kind: OpKind, a: u32 = 0, b: u32 = 0, c: u32 = 0, ret: u32 = 0, table: ?[]const u8 = null, table16: ?[]const u16 = null, buf: []const u8 = &.{}, storage: u32 = 0, rng: u32 = 0, val: u32 = 0 };
+pub const Tracer = struct { ctx: *anyopaque, f: *const fn (*anyopaque, Op) void };
+pub var tracer: ?Tracer = null;
+var depth: u32 = 0;
+
+fn report(self: *const Decoder, op: Op) void {
+    var o = op;
+    o.buf = self.buf;
+    o.storage = self.storage;
+    o.rng = self.rng;
+    o.val = self.val;
+    if (tracer) |t| if (depth == 0) t.f(t.ctx, o);
+}
+
 /// floor(log2(x)) + 1, 0 for 0 (EC_ILOG).
 pub fn ilog(x: u32) u32 {
     return 32 - @as(u32, @clz(x));
@@ -72,6 +92,7 @@ pub const Decoder = struct {
         d.rem = d.readByte();
         d.val = d.rng - 1 - (d.rem >> (sym_bits - code_extra));
         d.normalize();
+        report(&d, .{ .kind = .init });
         return d;
     }
 
@@ -106,7 +127,9 @@ pub const Decoder = struct {
     pub fn decode(self: *Decoder, ft: u32) u32 {
         self.ext = udiv(self.rng, ft);
         const s = udiv(self.val, self.ext);
-        return ft - @min(s + 1, ft);
+        const r = ft - @min(s + 1, ft);
+        report(self, .{ .kind = .decode, .a = ft, .ret = r });
+        return r;
     }
 
     /// decode() for ft = 2^bits: a shift, no division of rng.
@@ -114,7 +137,9 @@ pub const Decoder = struct {
         self.ext = self.rng >> nbits;
         const s = udiv(self.val, self.ext);
         const ft = @as(u32, 1) << nbits;
-        return ft - @min(s + 1, ft);
+        const r = ft - @min(s + 1, ft);
+        report(self, .{ .kind = .decode_bin, .a = nbits, .ret = r });
+        return r;
     }
 
     pub fn update(self: *Decoder, fl: u32, fh: u32, ft: u32) void {
@@ -123,6 +148,7 @@ pub const Decoder = struct {
         self.val -%= s;
         self.rng = if (fl > 0) self.ext *% (fh - fl) else self.rng -% s;
         self.normalize();
+        report(self, .{ .kind = .update, .a = fl, .b = fh, .c = ft });
     }
 
     /// One bit whose probability of a one is 1 / 2^logp.
@@ -135,16 +161,21 @@ pub const Decoder = struct {
         if (!ret) self.val = d - s;
         self.rng = if (ret) s else r - s;
         self.normalize();
+        report(self, .{ .kind = .logp, .a = logp, .ret = @intFromBool(ret) });
         return ret;
     }
 
     /// A symbol from an inverse CDF table of 8-bit entries over 2^ftb (§4.1.3.3).
     pub fn icdf(self: *Decoder, table: []const u8, ftb: u5) u32 {
-        return self.icdfAny(u8, table, ftb);
+        const r = self.icdfAny(u8, table, ftb);
+        report(self, .{ .kind = .icdf, .a = ftb, .ret = r, .table = table });
+        return r;
     }
 
     pub fn icdf16(self: *Decoder, table: []const u16, ftb: u5) u32 {
-        return self.icdfAny(u16, table, ftb);
+        const r = self.icdfAny(u16, table, ftb);
+        report(self, .{ .kind = .icdf16, .a = ftb, .ret = r, .table16 = table });
+        return r;
     }
 
     fn icdfAny(self: *Decoder, comptime T: type, table: []const T, ftb: u5) u32 {
@@ -168,6 +199,14 @@ pub const Decoder = struct {
 
     /// A uniform integer in [0, ft) (§4.1.5).
     pub fn uint(self: *Decoder, ft_in: u32) u32 {
+        depth += 1;
+        const r = self.uintInner(ft_in);
+        depth -= 1;
+        report(self, .{ .kind = .uint, .a = ft_in, .ret = r });
+        return r;
+    }
+
+    fn uintInner(self: *Decoder, ft_in: u32) u32 {
         std.debug.assert(ft_in > 1);
         const ft1 = ft_in - 1;
         var ftb = ilog(ft1);
@@ -204,12 +243,15 @@ pub const Decoder = struct {
         self.end_window = window;
         self.nend_bits = available;
         self.nbits_total += n;
+        report(self, .{ .kind = .bits, .a = n, .ret = ret });
         return ret;
     }
 
     /// Whole bits used so far, rounded up (§4.1.6.1).
     pub fn tell(self: *const Decoder) i32 {
-        return self.nbits_total - @as(i32, @intCast(ilog(self.rng)));
+        const r = self.nbits_total - @as(i32, @intCast(ilog(self.rng)));
+        report(self, .{ .kind = .tell, .ret = @bitCast(r) });
+        return r;
     }
 
     /// Bits used in 1/8 bit units (§4.1.6.2), the table form of ec_tell_frac.
@@ -221,11 +263,20 @@ pub const Decoder = struct {
         var b = (r >> 12) - 8;
         b += @intFromBool(r > correction[b]);
         l = (l << 3) + b;
+        report(self, .{ .kind = .tell_frac, .ret = nbits -% l });
         return nbits -% l;
     }
 
     /// A Laplace-distributed energy delta (ec_laplace_decode, §4.3.2.1).
     pub fn laplace(self: *Decoder, fs_in: u32, decay: u32) i32 {
+        depth += 1;
+        const r = self.laplaceInner(fs_in, decay);
+        depth -= 1;
+        report(self, .{ .kind = .laplace, .a = fs_in, .b = decay, .ret = @bitCast(r) });
+        return r;
+    }
+
+    fn laplaceInner(self: *Decoder, fs_in: u32, decay: u32) i32 {
         const minp = 1;
         const nmin = 16;
         var fs = fs_in;
