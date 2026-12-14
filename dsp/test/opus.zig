@@ -50,7 +50,7 @@ test "opus_packet stores the packet and gives one slot of its length" {
     }
     // the framings and sizes of RFC 6716 3 (frame size x frames, at most a slot; else 20 ms)
     const cases = [_]struct { data: []const u8, words: u32, st: u32 }{
-        .{ .data = &.{ 16 << 3, 0xAA }, .words = 240, .st = 3 }, // CELT NB 2.5 ms
+        .{ .data = &.{ 16 << 3, 0xAA }, .words = 240, .st = 4 }, // CELT NB 2.5 ms: its opening decoded
         .{ .data = &.{ 19 << 3 | 1, 1, 2 }, .words = 1920, .st = 3 }, // CELT 20 ms x 2: over a slot, 20 ms
         .{ .data = &.{ 12 << 3 | 2, 0 }, .words = 1920, .st = 3 }, // hybrid SWB 10 ms x 2
         .{ .data = &.{ 0 << 3 | 3, 2 }, .words = 1920, .st = 3 }, // SILK NB 10 ms x 2
@@ -72,4 +72,5 @@ test "opus_packet stores the packet and gives one slot of its length" {
     _ = try run(gpa, &st, prog, &long);
     try testing.expectEqual(@as(u32, 1), st.getY(map.at("OPK_ST")).?);
     try testing.expectEqual(@as(u32, 240), try run(gpa, &st, prog, &.{ 16 << 3, 0xAA }));
+    try testing.expectEqual(@as(u32, 4), st.getY(map.at("OPK_ST")).?);
 }

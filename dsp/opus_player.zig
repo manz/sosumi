@@ -46,6 +46,7 @@ pub fn program(w: *std.Io.Writer, lib: []const u8) !void {
         \\dsp_entry:
         \\        stream_on_at(OPUS_ON)
         \\        ldi s14, #1
+        \\        rd_pin()
         \\        opus_packet()
         \\        x17.halt
         \\

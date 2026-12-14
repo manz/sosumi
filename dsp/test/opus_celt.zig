@@ -136,3 +136,50 @@ test "celt_front decodes the oracle's flags and coarse energies" {
     _ = fx;
     std.debug.print("celt_front: {d} frames, {d} intra, {d} post-filtered\n", .{ frames, intra, pf });
 }
+
+test "opus_packet runs a mono CELT frame's opening" {
+    const twin = @import("opus_twin.zig");
+    const gpa = testing.allocator;
+    var src: std.Io.Writer.Allocating = .init(gpa);
+    defer src.deinit();
+    try player.program(&src.writer, "lib");
+    const prog = try h.assemble(gpa, src.written());
+    defer gpa.free(prog);
+    const pkts = try pk.split(gpa, @embedFile("modes.pkts"));
+    defer gpa.free(pkts);
+    const fs = try twin.frames(gpa, pkts);
+    defer gpa.free(fs);
+    const s = try gpa.create(twin.Snap);
+    defer gpa.destroy(s);
+    const c = try gpa.create(twin.Celt);
+    defer gpa.destroy(c);
+    var st: h.emu.State = .{};
+    defer st.deinit(gpa);
+    try player.stage(&st, gpa);
+    try h.putY(&st, gpa, map.at("OPUS_ON"), 0);
+    var worst: u64 = 0;
+    for (fs) |f| {
+        c.* = f.before;
+        var d = range.Decoder.init(f.pkt[1..]);
+        s.* = .{};
+        twin.frame(c, &d, f.pkt.len - 1, 960, s);
+        try twin.stageCelt(&st, gpa, &f.before);
+        var b: std.ArrayList(u8) = .empty;
+        defer b.deinit(gpa);
+        try b.appendSlice(gpa, &.{ @intCast(f.pkt.len >> 8), @intCast(f.pkt.len & 0xFF) });
+        try b.appendSlice(gpa, f.pkt);
+        try h.stagePacket(gpa, &st, b.items);
+        const n = try h.emu.runFrom(gpa, &st, prog, 0, 1 << 24);
+        try testing.expect(st.halted);
+        worst = @max(worst, n);
+        try testing.expectEqual(@as(u32, 4), st.getY(map.at("OPK_ST")).?);
+        try testing.expectEqual(s.pf_pitch, h.sx16(st.getY(map.at("CL_PFP"))));
+        try testing.expectEqual(@as(i32, @intFromBool(s.intra)), h.sx16(st.getY(map.at("CL_INTRA"))));
+        for (0..nb) |i| {
+            const got: u32 = st.readX(map.at("EB_OLD") + @as(u32, @intCast(i))) orelse 0xDEAD;
+            try testing.expectEqual(@as(u32, @as(u24, @bitCast(@as(i24, @intCast(s.old_coarse[i]))))), got);
+        }
+        try twin.expectRange(&st, s.rd_coarse);
+    }
+    std.debug.print("opus_packet celt: {d} frames, worst {d} bundles\n", .{ fs.len, worst });
+}

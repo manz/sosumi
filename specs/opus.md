@@ -173,8 +173,9 @@ checked with `opusdec --demo` and `opuscompare`.
 
 Status: the packet path, the range decoder and CELT's frame opening (flags, post-filter
 parameters, coarse energy) run on sm1, bit-exact with the oracle (**MEASURED** in x17). The
-rest of CELT and all of SILK do not yet, and the program does not call the CELT opening, so
-every packet is still silence of its length. `zig build sm1` builds
+rest of CELT and all of SILK do not yet. opus_packet runs the opening on a mono CELT-only
+packet of one frame (code 0), then outputs silence of its length (OPK_ST 4); every other
+packet is silence of its length (OPK_ST 3). `zig build sm1` builds
 `zig-out/sm1/opus.x17i` (`dsp/opus_player.zig`, `tools/sm1image opus`).
 
 ### Host contract
@@ -188,7 +189,9 @@ every packet is still silence of its length. `zig build sm1` builds
   packet. `opusdec --dump=out.pkts` writes that, in `x17 play -p`'s framing. The program reads
   every byte of it with x16.getb (never past the count, fact 784) and stores the packet two
   bytes a word, big-endian, at Y:0x2400 (PKT, at most 1280 bytes; a longer packet is read and
-  dropped, and is silence).
+  dropped, and is silence). RFC 6716 Appendix B's self-delimiting framing (each frame's
+  length coded inside the packet) is the standard alternative a host could use instead of the
+  two-byte prefix; this build does not read it.
 - Configure words: `x17 play --mode 3 -y 0xFD80=0x1F -y 0xFD82=16 -y 0xFD83=40 -y 0xFD84=14
   -y 0xFD85=10` is the harness's; the program reads none of them. The stream's sample rate and
   channel count come from the packets' TOC bytes.
@@ -270,6 +273,12 @@ switches between them) with the oracle, replays every operation in order on sm1 
 each result and rng, val after it: 42,864 operations, all equal. `dsp/test/opus_celt.zig`
 runs the CELT opening on the clip's 99 CELT-only frames from the oracle's energies before
 each, against the oracle's own steps restated, and checks the flags, the 21 energies and rng.
+`dsp/test/opus_twin.zig` restates the oracle's mono CELT frame (celt/decoder.zig `decode`)
+with a snapshot after each stage, checked word for word against `decode` on those frames;
+the stage tests stage the snapshot before a stage into sm1 memory and compare the one after.
+The same file's test in `opus_celt.zig` runs the whole program (packet, framing, range decoder
+initialisation, opening) on each frame: worst 35,796 bundles a frame so far.
+
 
 ## Open questions
 
