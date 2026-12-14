@@ -38,6 +38,7 @@ pub const libs = [_]struct { path: []const u8, text: []const u8 }{
     .{ .path = "lib/opus_fine.sm", .text = @embedFile("lib/opus_fine.sm") },
     .{ .path = "lib/opus_cls.sm", .text = @embedFile("lib/opus_cls.sm") },
     .{ .path = "lib/opus_pvq.sm", .text = @embedFile("lib/opus_pvq.sm") },
+    .{ .path = "lib/opus_vq.sm", .text = @embedFile("lib/opus_vq.sm") },
     .{ .path = "lib/opus.sm", .text = @embedFile("lib/opus.sm") },
 };
 

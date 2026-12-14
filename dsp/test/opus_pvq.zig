@@ -41,7 +41,7 @@ fn rowLen(a: usize) usize {
 }
 
 /// U(n, k + 1) is in the table (so every U cwrsi fetches from (n, k) is), and V(n, k) < 2^32.
-fn valid(n: usize, k: usize) bool {
+pub fn valid(n: usize, k: usize) bool {
     const lo = @min(n, k + 1);
     if (lo > 14 or @max(n, k + 1) >= rowLen(lo)) return false;
     const v = @as(u64, t.pvqU(n, k)) + t.pvqU(n, k + 1);
