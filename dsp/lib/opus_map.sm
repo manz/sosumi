@@ -38,18 +38,10 @@
 .const RS_NBT  = RS + 9         ; nbits_total
 .const RS_EBIT = RS + 10        ; raw bits read from the end
 .const RS_FB   = RS + 11        ; the frame's first byte in the packet buffer
-.const RS_RET  = RS + 12        ; 2 words: the leaves' values across normalize
+.const RS_RET  = RS + 12        ; the leaves' value across normalize
+.const RS_K    = RS + 13        ; the chain's stage: 0, or where rd_uint, rd_lap go on (opus_rd.sm)
+.const RD_FT1H = RS + 14        ; rd_uint: ft - 1's high half (up to 2^17: X, not Y)
 .const RS_SAVE = RS + 16        ; 12 words: the main frame's decoder while a redundant one runs
-.const RD_CORR = RS + 28        ; ec_tell_frac's 8 thresholds
-.const RD_FT1H = RS + 36        ; rd_uint: ft - 1 (hi/lo15, the caller's), ftb, the symbol's ft
-.const RD_FT1L = RS + 37
-.const RD_FTB  = RS + 38
-.const RD_UFT  = RS + 39
-.const RD_US   = RS + 40        ; rd_uint: the symbol
-.const RD_UH   = RS + 41        ; rd_uint: the value (hi/lo15)
-.const RD_UL   = RS + 42
-.const RD_LFS  = RS + 43        ; rd_lap: fs, then the value
-.const RD_LDEC = RS + 44        ; rd_lap: decay
 .const EB_OLD  = XV + 48        ; CELT log energies, Q10, 2 x 21 (oldEBands)
 .const EB_LOGE = XV + 90        ; their minimum over the last frames (oldLogE), 2 x 21
 .const EB_LOGE2 = XV + 132      ; and the frame before's (oldLogE2), 2 x 21
@@ -67,7 +59,8 @@
 .const YT_COEF = YT + 3         ; pred_coef / 256, by LM
 .const YT_BETA = YT + 7         ; beta_coef, by LM
 .const YT_EPROB = YT + 11       ; e_prob_model: [LM][intra] 42 bytes
-.const YT_END  = YT + 11 + 336
+.const YT_CORR = YT + 11 + 336  ; ec_tell_frac's 8 thresholds - 32768
+.const YT_END  = YT + 11 + 344
 
 ; CELT frame scalars (Y)
 .const CL_LEN  = 0x0010         ; the frame's bytes
@@ -85,5 +78,13 @@
 .const CL_COEF = 0x001C         ; this frame's coarse prediction: alpha / 256 and beta
 .const CL_BETA = 0x001D
 .const CL_PB   = 0x001E         ; its e_prob_model row - 1
+; range decoder chains (opus_rd.sm)
+.const RU_FT1L = 0x0020         ; rd_uint: ft - 1's low half, ftb, the symbol's ft, the symbol,
+.const RU_FTB  = 0x0021         ; the low bits read first
+.const RU_UFT  = 0x0022
+.const RU_US   = 0x0023
+.const RU_UL   = 0x0024
+.const RL_FS   = 0x0025         ; rd_lap: fs, decay
+.const RL_DEC  = 0x0026
 .const PKT     = 0x2400         ; the packet, two bytes a word, big-endian (the Y window)
 .const PKT_MAX = 1280           ; bytes

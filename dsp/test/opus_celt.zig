@@ -23,6 +23,7 @@ const prog_src =
     \\.include "lib/opus_celt.sm"
     \\dsp_entry:
     \\        ldi s14, #1
+    \\        rd_pin()
     \\        call(rd_init_sub)
     \\        celt_front()
     \\        x17.halt

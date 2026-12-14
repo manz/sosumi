@@ -77,6 +77,7 @@ const driver =
     \\}
     \\dsp_entry:
     \\        ldi s14, #1
+    \\        rd_pin()
     \\        ldi s15, #0
     \\loop:   alu s1, s15, s15, #OP_ADD
     \\        alu s1, s1, s1, #OP_ADD
@@ -141,13 +142,11 @@ const driver =
     \\        jmp #ALWAYS, #0, done
     \\        nop()
     \\        nop()
-    \\k_uint: xput(RD_FT1H, s6)
-    \\        xput(RD_FT1L, s7)
-    \\        rd_uint()
+    \\k_uint: call(rd_uint_sub)
     \\        jmp #ALWAYS, #0, done
     \\        nop()
     \\        nop()
-    \\k_lap:  rd_lap()
+    \\k_lap:  call(rd_lap_sub)
     \\done:   alu s3, s15, s15, #OP_ADD
     \\        alu s4, s3, s3, #OP_ADD
     \\        alu s3, s3, s4, #OP_ADD
@@ -213,12 +212,11 @@ fn replay(gpa: std.mem.Allocator, prog: []const u32, in: *const Instance) !usize
         try h.putY(&st, gpa, map.at("PKT") + @as(u32, @intCast(j / 2)), hi << 8 | lo);
     }
     try h.putX(&st, gpa, map.at("RS_FB"), 0);
-    const corr = [8]i24{ 35733, 38967, 42495, 46340, 50535, 55109, 60097, 65535 };
-    try h.putAllX(&st, gpa, map.at("RD_CORR"), &corr);
+    for (@import("../opus_player.zig").tell_corr, 0..) |v, k| try h.putY(&st, gpa, map.at("YT_CORR") + @as(u32, @intCast(k)), v - 32768);
     // icdf tables, one byte a word, up to their 0
     var tables: std.StringHashMapUnmanaged(u32) = .empty;
     defer tables.deinit(gpa);
-    var ynext: u32 = map.at("YT");
+    var ynext: u32 = map.at("YT_END");
 
     // the script: init, then the ops, in chunks
     var all: std.ArrayList(range.Op) = .empty;

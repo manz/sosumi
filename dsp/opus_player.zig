@@ -10,13 +10,13 @@ const opus = @import("opus");
 pub const libs = [_][]const u8{ "bitcore", "stream", "mem", "ring", "opus_map", "opus_rd", "opus_celt", "opus" };
 
 /// ec_tell_frac's thresholds (RFC 6716 4.1.6, libopus entcode.c).
-pub const tell_corr = [8]i24{ 35733, 38967, 42495, 46340, 50535, 55109, 60097, 65535 };
+pub const tell_corr = [8]i32{ 35733, 38967, 42495, 46340, 50535, 55109, 60097, 65535 };
 
 /// Everything the program reads before writing: the ring's header, one slot of 960 stereo
 /// frames, and the tables.
 pub fn stage(st: *h.emu.State, gpa: std.mem.Allocator) !void {
     try h.stageRing(st, gpa, 1, map.at("OUT_LEN"));
-    try h.putAllX(st, gpa, map.at("RD_CORR"), &tell_corr);
+    for (tell_corr, 0..) |v, k| try h.putY(st, gpa, map.at("YT_CORR") + @as(u32, @intCast(k)), v - 32768);
     // CELT: the energies' state as libopus's decoder starts it (celt_decoder.c, opus_custom_
     // decoder_init): oldEBands 0, oldLogE and oldLogE2 -28 in Q10
     for (0..42) |i| {
@@ -32,7 +32,7 @@ pub fn stage(st: *h.emu.State, gpa: std.mem.Allocator) !void {
     for (0..4) |lm| for (0..2) |intra| {
         try putBytes(st, gpa, map.at("YT_EPROB") + @as(u32, @intCast(84 * lm + 42 * intra)), &ct.e_prob_model[lm][intra]);
     };
-    std.debug.assert(map.at("YT_EPROB") + 336 == map.at("YT_END"));
+    std.debug.assert(map.at("YT_CORR") + 8 == map.at("YT_END"));
 }
 
 fn putBytes(st: *h.emu.State, gpa: std.mem.Allocator, at: u32, bytes: []const u8) !void {

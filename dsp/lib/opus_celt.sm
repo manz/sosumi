@@ -70,9 +70,9 @@ quiet:  ldi s3, #1              ; nbits_total += total - tell: tell becomes tota
         call(rd_tell_sub)
         yld(s2, CL_TOT)
         alu s2, s2, s1, #OP_SUB
-        xget(s3, RS_NBT)
+        rget(s3, A25)
         alu s3, s3, s2, #OP_ADD
-        xput(RS_NBT, s3)
+        stx A25, s3
         ; the post-filter: start == 0 and tell + 16 <= total
 pf:     yld(s4, CL_START)
         ptst p3, s0, #EQ4, #PTST
@@ -95,11 +95,9 @@ pf:     yld(s4, CL_START)
         jmp #3, #3, tr
         nop()
         nop()
-        ldi s3, #0              ; octave = uint(6)
-        xput(RD_FT1H, s3)
-        ldi s3, #5
-        xput(RD_FT1L, s3)
-        rd_uint()
+        callx(rd_uint_sub)      ; octave = uint(6)
+        ldi s6, #0              ; (delay slot)
+        ldi s7, #5              ; (delay slot)
         alu s3, s2, s0, #OP_ADD
         yst(CL_PFP)             ; the octave, for now
         ldi s6, #4
@@ -204,7 +202,7 @@ inter:  yst(CL_COEF)
         yld(s3, CL_START)
         yst(CL_I)
 band:   call(rd_tell_sub)
-        xget(s2, RS_STOR)
+        rget(s2, A24)
         ldi s3, #-3
         alu s2, s3, s2, #ASR
         alu s2, s2, s1, #OP_SUB ; budget - tell
@@ -226,7 +224,7 @@ band:   call(rd_tell_sub)
         alu s6, s4, s6, #ASR
         ldi s4, #-6
         alu s7, s4, s7, #ASR
-        rd_lap()
+        call(rd_lap_sub)
         jmp #ALWAYS, #0, have
         nop()
         nop()

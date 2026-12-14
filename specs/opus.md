@@ -227,8 +227,20 @@ device are normalised at encode instead, with ffmpeg's `loudnorm=I=-16:TP=-1.5` 
 both halves are positive in a 24-bit word; ec_decode's divisions by restoring steps (one over
 33 bits for rng / ft, one adaptive for val / ext). Raw bits are read from the end by bit
 position instead of libopus's 32-bit window (the same bits: a frame's storage does not change
-after its first raw read). The leaves are subroutines (one call level); ec_dec_uint and
-ec_laplace_decode are main-code macros over them.
+after its first raw read). Every operation is a leaf subroutine (one call level), a call
+site nine syllables with its arguments in the call's two delay slots. ec_dec_uint and
+ec_laplace_decode, which need ec_decode, ec_dec_update and the raw reads in turn, run as
+chains: their leaf jumps into the other leaves' bodies with a stage number in X:RS_K, and the
+bodies' shared ends (the division's tail, normalize, the raw read) go on to the next stage
+instead of returning while it is nonzero, so no body is copied and no call nests.
+
+The state's thirteen hot words are pinned: `rd_pin`, once per run, points A18..A30 at them, so
+each load is one `dld` (X:[A], its Y side a dummy read of Y:[e15] into s0) and each store one
+`stx`, where an address bundle and a four-syllable read took seven. This relies on dld's and
+stx's five-bit A field reaching A18..A30, which the emulator models and the encoding allows;
+x18.eagu's parked side write (A16, A17) is below them. Two silicon cautions stand: the `xget`
+helper still reads through A3 in the bundle after its x16.aset (the handbook's 2-instruction
+x16ld distance, §122, may apply), and none of this has run on the device yet.
 
 ### CELT frame opening
 
@@ -240,11 +252,13 @@ values stay within on real streams (an overflow there is **OPEN** for hostile on
 
 ### Size
 
-Measured syllables (x17 asm): the range decoder's leaves 1,123, `rd_uint` 292 a site, the CELT
-opening about 730 more with its `rd_uint` and `rd_lap` sites. At this density the whole
-decoder would not fit the 16,128-syllable budget; it has to be written to the handbook's
-"Keeping P small" rules (one-syllable memory forms, shared subroutines over inlined macros,
-filled delay slots), which the AAC program shows can halve a build.
+Measured syllables (x17 asm), the range decoder:
+
+| | leaves | ec_dec_uint a site | ec_laplace_decode a site | with CELT's 5 + 1 sites |
+|---|---|---|---|---|
+| macros over the leaves (299f389) | 1,123 | 291 | 140 | 2,718 |
+| chains, pinned words | 850 (+79 for rd_pin, once) | 9 | 9 | 983 |
+
 
 ### Twin and tests
 
