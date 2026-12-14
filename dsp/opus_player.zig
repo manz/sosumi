@@ -52,6 +52,7 @@ pub fn assembleProgram(gpa: std.mem.Allocator) ![]u32 {
     try program(&src.writer, "lib");
     return h.assemble(gpa, src.written());
 }
+const syn = @import("opus_syn.zig");
 
 /// The mono podcast map (specs/opus.md, "Host contract"; facts 1185, 1188): X 0..0x247F in
 /// 4-byte cells, Y 0..0x25FF in 2-byte cells from the host's ring base.
@@ -77,7 +78,7 @@ pub fn monoTable() memmap.Table {
 pub const host_len = 0xFD86;
 
 /// The libraries the decoder pass includes, in order.
-pub const libs = [_][]const u8{ "bitcore", "stream", "mem", "ring", "opus_map", "opus_rd", "opus_celt", "opus_side", "opus_alloc", "opus_fine", "opus_pvq", "opus_vq", "opus_bands", "opus" };
+pub const libs = [_][]const u8{ "bitcore", "stream", "mem", "ring", "opus_map", "opus_rd", "opus_celt", "opus_side", "opus_alloc", "opus_fine", "opus_pvq", "opus_vq", "opus_bands", "opus_syn", "opus_mdct", "opus" };
 
 /// ec_tell_frac's thresholds (RFC 6716 4.1.6, libopus entcode.c).
 pub const tell_corr = [8]i32{ 35733, 38967, 42495, 46340, 50535, 55109, 60097, 65535 };
@@ -132,6 +133,8 @@ pub fn stage(st: *h.emu.State, gpa: std.mem.Allocator) !void {
     for (0..177) |n| try h.putY(st, gpa, map.at("YT_SQN") + @as(u32, @intCast(n)), @intCast(opus.mathops.sqrt(@as(opus.fx.Acc, @intCast(n)) << 22)));
     for (ct.e_means[0..21], 0..) |v, k| try h.putY(st, gpa, map.at("YT_EMEANS") + @as(u32, @intCast(k)), v);
     std.debug.assert(map.at("YT_EMEANS") + 21 == map.at("YT4_END"));
+    // the synthesis: the IMDCT's tables and descriptors (opus_syn.zig)
+    try syn.stage(st, gpa);
 }
 
 const exp2_table8 = [8]i32{ 16384, 17866, 19483, 21247, 23170, 25267, 27554, 30048 };

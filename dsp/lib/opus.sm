@@ -12,7 +12,7 @@
 .const ST_LONG  = 1             ; longer than PKT_MAX
 .const ST_BAD   = 2             ; an invalid packet (RFC 6716 3.4): 20 ms of silence
 .const ST_SKIP  = 3             ; valid, not decoded by this build: silence
-.const ST_CELT  = 4             ; a mono CELT-only frame: its opening decoded, still silence
+.const ST_CELT  = 4             ; a mono CELT-only frame, decoded into the slot
 
 ; Y scalars
 .const OPK_TOC   = 0x000B
@@ -159,6 +159,77 @@ three:  ldi s3, #0
 put:    ys(OPK_NF)
 }
 
+; decode_mem moves down a frame before the IMDCT (ref/opus/celt/decoder.zig `decode`: mem[0 ..
+; 2168 - 960) = mem[960 ..)). Uses s1, s12, A9, A10, s13, e6, R7, A14.
+.macro celt_shift() {
+        ldi s1, #DM + 960
+        amov(A9, s1)
+        ldi s1, #DM
+        amov(A10, s1)
+        ldi s12, #DM_LEN - 960
+sh:     pk(s1, A9, s0, s0, s0, 0, s0, s0, 0, 0)
+        alu s12, s12, s14, #OP_SUB
+        ptst p3, s0, #LE12, #PTST
+        jmp #IF_NOT, #3, sh
+        pks(1, A10, 0, s0, s0, 0) ; (delay slot)
+        nop()                   ; (delay slot)
+}
+
+; de-emphasis into the ring's slot (ref/opus/celt/decoder.zig `deemphasis`, one channel): tmp =
+; SAT(x + m) over 24 bits, m = PSHR(27853 tmp, 15) (one rounded x16.mul of tmp by 27853 << 8),
+; pcm = SAT16(PSHR(tmp, 6)) on both sides of each frame. m lives at X:SX_DEM. Uses s1..s12, e7,
+; A9, s13, e6, R7, A14.
+.macro celt_deemph() {
+        ldi s1, #DM + 2048 - 960
+        amov(A9, s1)
+        lde e7, #OUT
+        xget(s2, SX_DEM)
+        ldi s8, #27853
+        ldi s4, #-8
+        alu s8, s4, s8, #ASR
+        ldi s9, #23
+        ldi s10, #-32768
+        alu s11, s0, s10, #OP_SUB
+        alu s11, s11, s14, #OP_SUB ; 32767
+        ldi s12, #960
+de:     pk(s1, A9, s0, s0, s0, 0, s0, s0, 0, 0)
+        alu s3, s1, s2, #OP_ADD ; wraps on overflow
+        alu s5, s9, s1, #ASR    ; signs: x, m, the sum
+        alu s6, s9, s2, #ASR
+        alu s7, s9, s3, #ASR
+        alu s4, s5, s6, #OP_SUB
+        ptst p3, s0, #EQ4, #PTST
+        jmp #IF_NOT, #3, dok    ; signs differ: no overflow
+        alu s4, s7, s5, #OP_SUB ; (delay slot)
+        nop()                   ; (delay slot)
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, dok
+        ldi s3, #-23            ; (delay slot)
+        alu s3, s3, s14, #ASR   ; (delay slot) 2^23, read as -2^23
+        alu s3, s3, s14, #OP_SUB ; 2^23 - 1
+        alu s3, s3, s5, #OP_SUB ; x < 0: wraps to -2^23
+        jmp #ALWAYS, #0, dsat
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+dok:    alu s3, s1, s2, #OP_ADD
+dsat:    x16.mul s2, s3, s8, #5  ; m
+        alu s3, s14, s3, #ASR
+        ldi s4, #16
+        alu s3, s3, s4, #OP_ADD
+        ldi s4, #5
+        alu s3, s4, s3, #ASR    ; PSHR(tmp, 6)
+        smin(s3, s11)
+        smax(s3, s10)
+        x17.styi e7, #3, #0, e7
+        x17.styi e7, #3, #0, e7
+        alu s12, s12, s14, #OP_SUB
+        ptst p3, s0, #LE12, #PTST
+        jmp #IF_NOT, #3, de
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        xput(SX_DEM, s2)
+}
+
 ; A mono CELT-only packet of one frame (code 0): the frame's range decoder on Y:PKT from byte
 ; 1, then celt_front (RFC 6716 4.3; ref/opus/celt/decoder.zig `decode`). CL_END by the TOC's
 ; bandwidth (NB 13, WB 17, SWB 19, FB 21 bands), CL_LM its frame size's log2 over 2.5 ms.
@@ -210,6 +281,12 @@ put:    ys(OPK_NF)
         celt_ac()
         celt_dnm()
         celt_post()
+        celt_shift()
+        xget(s3, XD_E)
+        ys(SV_E)
+        syn_imdct()
+        syn_clamp()
+        celt_deemph()
         ldi s3, #ST_CELT
         ys(OPK_ST)
 noc:
@@ -286,7 +363,15 @@ out:    alu s3, s7, s0, #OP_ADD
         ys(OPK_N)
         alu s7, s7, s7, #OP_ADD ; words
         alu s3, s7, s0, #OP_ADD
+        yld(s4, OPK_ST)
+        ldi s3, #ST_CELT
+        alu s4, s4, s3, #OP_SUB
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, pcm         ; a CELT frame wrote its slot
+        nop()
+        nop()
         out_zero()
+pcm:
         yld(s7, OPK_N)
         alu s7, s7, s7, #OP_ADD
         ring_publish1()

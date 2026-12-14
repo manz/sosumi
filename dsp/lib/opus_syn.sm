@@ -1,0 +1,91 @@
+; Twin: ref/opus/celt/decoder.zig `synthesis`, `deemphasis`, ref/opus/celt/postfilter.zig
+; (RFC 6716 4.3.7, 4.3.7.1; libopus celt/celt_decoder.c, celt/celt.c). The CELT synthesis's
+; memory beyond lib/opus_map.sm, and its stages after the IMDCT (lib/opus_mdct.sm).
+;
+; Registers: s0 = 0, s14 = 1 kept; the synthesis uses s1..s13, s15, e6..e8, A2..A13, A15,
+; R1..R12, p3, p5; it leaves A18..A30 (the range decoder's pins), e2, e3, e5, e9, e10, e15
+; alone.
+
+; ---- X ----
+.const FB      = 0x0C38         ; the FFT's points, 960 words, over the folding copy and pulses
+.const SX      = 0x2100         ; synthesis scalars and constants
+.const SX_DEM  = SX             ; de-emphasis memory (preemph_mem), 24-bit
+.const SX_G    = SX + 1         ; the comb's six tap gains of a call (scratch)
+.const SX_K    = SX + 8         ; constants: bfly5's ya.r, yb.r, ya.i, yb.i, -yb.i, -ya.i; bfly3's epi3
+.const XF      = SX + 0x10      ; the comb's cross-fade weight, (window^2 >> 31) << 7, 120 + 1 words
+
+; ---- Y ----
+.const YS      = 0x1000
+.const YS_BR0  = YS             ; X addresses FB + 2 bitrev(i): 480 for N = 1920
+.const YS_BR3  = YS + 480       ; and 60 for N = 240
+.const SZW     = 10             ; a size's descriptor (opus_syn.zig `stage`)
+.const YS_SZ   = YS + 540       ; 2 sizes
+.const BKW     = 8              ; a block's descriptor
+.const YS_BK   = YS + 560       ; 9 blocks: the long one, then the 8 short
+.const STW     = 12             ; a stage's descriptor
+.const NST     = 10
+.const YS_ST   = YS + 632       ; the stages of both sizes, each list ended by a post entry
+.const YS_CG   = YS + 792       ; comb_gains [3][3]
+.const YS_V    = YS + 808       ; scalars
+.const SV_E    = YS_V           ; in: the coefficients' exponent (denormalise's return)
+.const SV_X    = YS_V + 1       ; the running exponent
+.const SV_RT   = YS_V + 2       ; the twiddle pass's R step
+.const SV_NB   = YS_V + 3       ; blocks left, the block's descriptor - 1
+.const SV_BP   = YS_V + 4
+.const SV_SP   = YS_V + 5       ; the stage's descriptor - 1
+.const SV_SH   = YS_V + 6       ; the stage's headroom shift
+.const SV_GE   = YS_V + 7       ; the kernel's group end
+.const SV_SZ   = YS_V + 8       ; the size's descriptor (a copy)
+.const SZ_STR  = SV_SZ          ; stride, 2 stride, n4, trig, trig + n4, bitrev - 1, stages - 1,
+.const SZ_STR2 = SV_SZ + 1      ; the FFT's end, blocks
+.const SZ_N4   = SV_SZ + 2
+.const SZ_T1   = SV_SZ + 3
+.const SZ_T2   = SV_SZ + 4
+.const SZ_BR   = SV_SZ + 5
+.const SZ_ST   = SV_SZ + 6
+.const SZ_FBE  = SV_SZ + 7
+.const SZ_NB   = SV_SZ + 8
+.const SV_BK   = YS_V + 18      ; the block's descriptor (a copy)
+.const BK_IN   = SV_BK          ; in, in + n2 stride, in + (n2 - 1) stride, out + 60,
+.const BK_INE  = SV_BK + 1      ; out + 60 + n2 - 1, out, out + 119
+.const BK_INH  = SV_BK + 2
+.const BK_O1   = SV_BK + 3
+.const BK_O2   = SV_BK + 4
+.const BK_OL   = SV_BK + 5
+.const BK_OH   = SV_BK + 6
+.const SV_ST   = YS_V + 26      ; the stage's descriptor (a copy)
+.const ST_P    = SV_ST          ; radix (0: the post-rotation), 23 - its headroom limit,
+.const ST_C    = SV_ST + 1      ; n (fstride), m, mm = p m, 2 mm - 1, 2 tws,
+.const ST_N    = SV_ST + 2      ; 2 m - 1, 2 (p - 1) m - 1, 2 (mm - m), 2 m, 2 mm
+.const ST_M    = SV_ST + 3
+.const ST_MM   = SV_ST + 4
+.const ST_E2   = SV_ST + 5
+.const ST_TW   = SV_ST + 6
+.const ST_R1   = SV_ST + 7
+.const ST_R2   = SV_ST + 8
+.const ST_G    = SV_ST + 9
+.const ST_2M   = SV_ST + 10
+.const ST_2MM  = SV_ST + 11
+.const PF      = YS_V + 44      ; post-filter: period, gain, tapset old, current, this frame's
+.const PF_P0   = PF
+.const PF_P1   = PF + 3
+.const PF_P2   = PF + 6
+.const SV_K    = YS_V + 53      ; the comb's call
+
+; e7 = Y:addr's word + 1 (a descriptor's pointer - 1 field). Uses s13.
+.macro yptr(addr) {
+        yld(s13, addr)
+        ealu e7, s13, #1, #5
+}
+
+; A = X address in Y:addr (x03.acp, fact 193; also loads s7). Uses e6.
+.macro yacp(A, addr) {
+        lde e6, #addr
+        x03.acp A, A0, e6, #1
+}
+
+; R = Y:addr (ldy.r, fact 523). Uses e6.
+.macro yr(R, addr) {
+        lde e6, #addr
+        ldy.r s0, e6, R
+}
