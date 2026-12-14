@@ -231,3 +231,32 @@ pub const Decoder = struct {
         @memset(pcm[0 .. n * self.channels], 0);
     }
 };
+
+/// Decodes opus_demo-framed packets, checking each final range and the samples per channel.
+fn decodeDemo(bit: []const u8, channels: u2, expect_n: usize) !void {
+    var dec = Decoder.init(channels);
+    var pcm: [max_frame * 2]i16 = undefined;
+    var pos: usize = 0;
+    var total: usize = 0;
+    var energy: u64 = 0;
+    while (pos + 8 <= bit.len) {
+        const len = std.mem.readInt(u32, bit[pos..][0..4], .big);
+        const rng = std.mem.readInt(u32, bit[pos + 4 ..][0..4], .big);
+        const data = bit[pos + 8 ..][0..len];
+        pos += 8 + len;
+        const n = try dec.decode(data, &pcm);
+        try std.testing.expectEqual(rng, dec.range_final);
+        for (pcm[0 .. n * channels]) |s| energy += @as(u64, @abs(s));
+        total += n;
+    }
+    try std.testing.expectEqual(expect_n, total);
+    try std.testing.expect(energy > 0);
+}
+
+// The first six packets of three RFC 8251 test vectors: 02 (SILK NB, 60 ms), 05 (hybrid SWB,
+// 20 ms) and 11 (CELT FB stereo, 20 ms, multi-frame packets).
+test "short packets decode with the encoder's final range" {
+    try decodeDemo(@embedFile("testdata/silk.bit"), 2, 6 * 2880);
+    try decodeDemo(@embedFile("testdata/hybrid.bit"), 1, 6 * 960);
+    try decodeDemo(@embedFile("testdata/celt.bit"), 2, 17280);
+}
