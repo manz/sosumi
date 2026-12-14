@@ -69,6 +69,7 @@ pub fn build(b: *std.Build) void {
             .optimize = .ReleaseFast,
             .imports = &.{
                 .{ .name = "ref", .module = ref_mod },
+                .{ .name = "opus", .module = opus_mod },
                 .{ .name = "dsp", .module = b.createModule(.{
                     .root_source_file = b.path("dsp/player.zig"),
                     .target = target,

@@ -6,6 +6,52 @@ const map = @import("map.zig");
 const aac = @import("aac_player.zig");
 const opus = @import("opus");
 const memmap = @import("asm").memmap;
+const host = @import("host");
+
+pub const Error = error{ Starved, Status } || host.Error || std.mem.Allocator.Error;
+
+/// Opus packets through x17's host model under the mono map: before each arm the host stores
+/// the packet's length at Y:0xFD86 (specs/opus.md, "Host contract"), then runs opus_packet to
+/// its stop and drains the ring's one slot (960 stereo frames, the mono channel on both sides).
+pub const Player = struct {
+    host: host.Host,
+    prog: []const u32,
+    bundles: usize = 0,
+
+    pub fn init(gpa: std.mem.Allocator, prog: []const u32) Error!Player {
+        var p: Player = .{
+            .host = try host.Host.init(gpa, .{ .rate_hz = 48000, .max_bundles = 1 << 30 }),
+            .prog = prog,
+        };
+        errdefer p.host.deinit();
+        p.host.state.map = monoTable();
+        try stage(&p.host.state, gpa);
+        try h.putY(&p.host.state, gpa, map.at("OPUS_ON"), 0);
+        return p;
+    }
+
+    pub fn deinit(self: *Player) void {
+        self.host.deinit();
+    }
+
+    /// One packet: the PCM the host took (stereo pairs), valid until the next call.
+    pub fn feed(self: *Player, gpa: std.mem.Allocator, packet: []const u8) Error![]const i16 {
+        self.host.pcm.clearRetainingCapacity();
+        try self.host.state.hostPutY(gpa, host_len, @intCast(packet.len));
+        const r = try self.host.feed(self.prog, packet);
+        self.bundles = r.bundles;
+        if (r.waiting) return error.Starved;
+        return self.host.pcm.items;
+    }
+};
+
+/// The decoder pass assembled from dsp/lib (caller frees).
+pub fn assembleProgram(gpa: std.mem.Allocator) ![]u32 {
+    var src: std.Io.Writer.Allocating = .init(gpa);
+    defer src.deinit();
+    try program(&src.writer, "lib");
+    return h.assemble(gpa, src.written());
+}
 
 /// The mono podcast map (specs/opus.md, "Host contract"; facts 1185, 1188): X 0..0x247F in
 /// 4-byte cells, Y 0..0x25FF in 2-byte cells from the host's ring base.
