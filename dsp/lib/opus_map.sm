@@ -112,6 +112,8 @@
 .const CL_ACON = 0x0041         ; the anti-collapse bit; finalise's bits left and pass
 .const CL_BL   = 0x0042
 .const CL_PRIO = 0x0043
+.const PV_K    = 0x0044         ; the PVQ codeword (opus_pvq.sm): k and n across ec_dec_uint
+.const PV_N    = 0x0045
 ; CELT per-band arrays (Y, 21 words each, one 32-word row apart)
 .const CB      = 0x0C00
 .const CB_TF   = CB             ; tf_res
@@ -134,6 +136,8 @@
 .const YT_ALLOC = YT2 + 237     ; band_allocation (11 x 21)
 .const YT_LOGN = YT2 + 468      ; logN (21)
 .const YT2_END = YT2 + 489
+.const YT3     = 0x0F70
+.const YT_PVQR = YT3            ; PVQ U's rows 3..14: X:PVQU - 2 + 2 (pvq_u_row[a] - 525), at a
 
 .const PKT     = 0x2400        ; the packet, two bytes a word, big-endian (the Y window)
 .const PKT_MAX = 1280           ; bytes

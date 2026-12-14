@@ -25,4 +25,5 @@ test {
     _ = @import("test/opus_side.zig");
     _ = @import("test/opus_alloc.zig");
     _ = @import("test/opus_fine.zig");
+    _ = @import("test/opus_pvq.zig");
 }

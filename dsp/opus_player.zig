@@ -43,6 +43,14 @@ pub fn stage(st: *h.emu.State, gpa: std.mem.Allocator) !void {
     try putBytes(st, gpa, map.at("YT_ALLOC"), &ct.band_allocation);
     for (ct.log_n, 0..) |v, k| try h.putY(st, gpa, map.at("YT_LOGN") + @as(u32, @intCast(k)), v);
     std.debug.assert(map.at("YT_LOGN") + ct.log_n.len == map.at("YT2_END"));
+    // PVQ U(n, k), rows 3..14 as hi/lo15 pairs, and each row's X address less 2 (pu_sub)
+    for (ct.pvq_u_data[ct.pvq_u_row[3]..], 0..) |v, k| {
+        const x = map.at("PVQU") + 2 * @as(u32, @intCast(k));
+        try h.putX(st, gpa, x, @intCast(v >> 15));
+        try h.putX(st, gpa, x + 1, @intCast(v & 0x7FFF));
+    }
+    std.debug.assert(2 * (ct.pvq_u_data.len - ct.pvq_u_row[3]) == map.at("PVQU_LEN"));
+    for (3..15) |a| try h.putY(st, gpa, map.at("YT_PVQR") + @as(u32, @intCast(a)), @intCast(map.at("PVQU") - 2 + 2 * (@as(u32, ct.pvq_u_row[a]) - ct.pvq_u_row[3])));
 }
 
 fn putBytes(st: *h.emu.State, gpa: std.mem.Allocator, at: u32, bytes: []const u8) !void {
