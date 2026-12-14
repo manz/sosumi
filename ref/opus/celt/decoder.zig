@@ -252,13 +252,14 @@ pub const Decoder = struct {
             const e = bands.denormalise(x[0..n], &freq, &self.old_ebands, self.start, eff_end, mm, silence);
             for (0..2) |ch| for (0..b) |k| mdct.backward(freq[k..], e, b, self.decode_mem[ch][at + nbk * k ..], shift);
         } else if (cc == 1 and c == 2) {
-            // downmix: (L + R) / 2 in the coefficient domain, each side at its own exponent
+            // downmix: (L + R) / 2 in the coefficient domain, each side halved at the larger
+            // of the two exponents
             const e1 = bands.denormalise(x[0..n], &freq, &self.old_ebands, self.start, eff_end, mm, silence);
             const e2 = bands.denormalise(x[n .. 2 * n], &freq2, self.old_ebands[nb..], self.start, eff_end, mm, silence);
-            const e = @max(e1, e2) + 1;
+            const e = @max(e1, e2);
             for (0..n) |i| {
-                const a = fx.shr(freq[i], e - e1);
-                const bb = fx.shr(freq2[i], e - e2);
+                const a = fx.shr(freq[i], e - e1 + 1);
+                const bb = fx.shr(freq2[i], e - e2 + 1);
                 freq[i] = fx.w(a + bb);
             }
             for (0..b) |k| mdct.backward(freq[k..], e, b, self.decode_mem[0][at + nbk * k ..], shift);
