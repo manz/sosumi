@@ -171,8 +171,10 @@ checked with `opusdec --demo` and `opuscompare`.
 
 ## sm1 program
 
-Status: the packet path and the range decoder run on sm1 (**MEASURED** in x17); the CELT and
-SILK stages do not yet, so every packet is silence of its length. `zig build sm1` builds
+Status: the packet path, the range decoder and CELT's frame opening (flags, post-filter
+parameters, coarse energy) run on sm1, bit-exact with the oracle (**MEASURED** in x17). The
+rest of CELT and all of SILK do not yet, and the program does not call the CELT opening, so
+every packet is still silence of its length. `zig build sm1` builds
 `zig-out/sm1/opus.x17i` (`dsp/opus_player.zig`, `tools/sm1image opus`).
 
 ### Host contract
@@ -212,7 +214,7 @@ device are normalised at encode instead, with ffmpeg's `loudnorm=I=-16:TP=-1.5` 
 | X | 0x0878..0x11D7 | SILK per-frame scratch, over the CELT scratch (2400) |
 | X | 0x11D8..0x1A47 | MDCT tables: twiddles for 1920 and 240, the window, FFT twiddles |
 | X | 0x1A48..0x201F | PVQ U(n, k), rows 3..14 as two-word values |
-| X | 0x2020..0x20FF | scalars: the range decoder (RS), the redundant frame's save, ec_tell_frac's thresholds |
+| X | 0x2020..0x20FF | scalars: the range decoder (RS), the redundant frame's save, ec_tell_frac's thresholds, CELT's energies (oldEBands, oldLogE, oldLogE2: 3 x 42) and the coarse predictor |
 | Y | 0x0000..0x0007 | the ring's header and entry |
 | Y | 0x0008..0x007F | scalars |
 | Y | 0x0080..0x07FF | the output slot |
@@ -228,6 +230,22 @@ position instead of libopus's 32-bit window (the same bits: a frame's storage do
 after its first raw read). The leaves are subroutines (one call level); ec_dec_uint and
 ec_laplace_decode are main-code macros over them.
 
+### CELT frame opening
+
+`dsp/lib/opus_celt.sm` `celt_front`: silence, the post-filter's pitch, gain and tapset, the
+transient and intra flags, then unquant_coarse_energy (mono) into X:EB_OLD. pred_coef is a
+multiple of 256, so alpha times a Q10 energy, shifted by 8, is an exact one-word product; the
+Q17 predictor state and beta's product fit a word for |qi| < 64, which the Laplace decoder's
+values stay within on real streams (an overflow there is **OPEN** for hostile ones).
+
+### Size
+
+Measured syllables (x17 asm): the range decoder's leaves 1,123, `rd_uint` 292 a site, the CELT
+opening about 730 more with its `rd_uint` and `rd_lap` sites. At this density the whole
+decoder would not fit the 16,128-syllable budget; it has to be written to the handbook's
+"Keeping P small" rules (one-syllable memory forms, shared subroutines over inlined macros,
+filled delay slots), which the AAC program shows can halve a build.
+
 ### Twin and tests
 
 The oracle already computes at sm1's widths, so the twin is the oracle itself plus the
@@ -235,7 +253,9 @@ layout of its state in sm1 memory. `ref/opus/range.zig` reports every top-level 
 a diagnostics tracer (like `count.zig`); `dsp/test/opus_rd.zig` decodes 160 packets of the
 podcast clip (`testdata/opus/modes.pkts`: hybrid, CELT and the redundant frames of the
 switches between them) with the oracle, replays every operation in order on sm1 and checks
-each result and rng, val after it: 42,864 operations, all equal.
+each result and rng, val after it: 42,864 operations, all equal. `dsp/test/opus_celt.zig`
+runs the CELT opening on the clip's 99 CELT-only frames from the oracle's energies before
+each, against the oracle's own steps restated, and checks the flags, the 21 energies and rng.
 
 ## Open questions
 

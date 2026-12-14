@@ -75,6 +75,7 @@ pub fn build(b: *std.Build) void {
                     .optimize = .ReleaseFast,
                     .imports = &.{
                         .{ .name = "ref", .module = ref_mod },
+                        .{ .name = "opus", .module = opus_mod },
                         .{ .name = "asm", .module = x17.module("asm") },
                         .{ .name = "emu", .module = x17.module("emu") },
                         .{ .name = "host", .module = x17.module("host") },

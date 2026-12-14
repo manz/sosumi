@@ -20,4 +20,5 @@ test {
     _ = @import("test/size.zig");
     _ = @import("test/opus_rd.zig");
     _ = @import("test/opus.zig");
+    _ = @import("test/opus_celt.zig");
 }

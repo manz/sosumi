@@ -50,6 +50,10 @@
 .const RD_UL   = RS + 42
 .const RD_LFS  = RS + 43        ; rd_lap: fs, then the value
 .const RD_LDEC = RS + 44        ; rd_lap: decay
+.const EB_OLD  = XV + 48        ; CELT log energies, Q10, 2 x 21 (oldEBands)
+.const EB_LOGE = XV + 90        ; their minimum over the last frames (oldLogE), 2 x 21
+.const EB_LOGE2 = XV + 132      ; and the frame before's (oldLogE2), 2 x 21
+.const CL_PREV = XV + 174       ; coarse energy's prediction state, Q17
 
 ; ---- Y, 16-bit words ----
 .const YV      = 0x0008         ; scalars, 0x08..0x7F (Y:0..6 are the ring's header and entry)
@@ -59,5 +63,27 @@
 .const OUT     = 0x0080         ; the ring's one slot: 960 stereo frames (1920 words)
 .const OUT_LEN = 1920
 .const YT      = 0x0800         ; tables (dsp/opus_player.zig `stage`)
+.const YT_SMALL = YT            ; small_energy_icdf and tapset_icdf: 2, 1, 0
+.const YT_COEF = YT + 3         ; pred_coef / 256, by LM
+.const YT_BETA = YT + 7         ; beta_coef, by LM
+.const YT_EPROB = YT + 11       ; e_prob_model: [LM][intra] 42 bytes
+.const YT_END  = YT + 11 + 336
+
+; CELT frame scalars (Y)
+.const CL_LEN  = 0x0010         ; the frame's bytes
+.const CL_TOT  = 0x0011         ; its bits (total_bits0)
+.const CL_START = 0x0012        ; the first band: 0, 17 under SILK
+.const CL_END  = 0x0013         ; the last band + 1, by bandwidth
+.const CL_LM   = 0x0014         ; log2(frame / 2.5 ms)
+.const CL_SIL  = 0x0015         ; silence
+.const CL_PFP  = 0x0016         ; post-filter pitch, gain (Q15), tapset
+.const CL_PFG  = 0x0017
+.const CL_PFT  = 0x0018
+.const CL_TRANS = 0x0019        ; transient (short blocks)
+.const CL_INTRA = 0x001A
+.const CL_I    = 0x001B         ; the band loop's index
+.const CL_COEF = 0x001C         ; this frame's coarse prediction: alpha / 256 and beta
+.const CL_BETA = 0x001D
+.const CL_PB   = 0x001E         ; its e_prob_model row - 1
 .const PKT     = 0x2400         ; the packet, two bytes a word, big-endian (the Y window)
 .const PKT_MAX = 1280           ; bytes
