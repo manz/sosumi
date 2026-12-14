@@ -43,7 +43,7 @@ fn:     x03.agu A7, A7, #1, #0, A0
 ; The anti-collapse bit (when its reserve was taken), then unquant_energy_finalise.
 .macro celt_final() {
         ldi s3, #0
-        yst(CL_ACON)
+        ys(CL_ACON)
         yld(s4, CL_ACRSV)
         ptst p3, s0, #LE4, #PTST
         jmp #3, #3, fbl
@@ -51,14 +51,14 @@ fn:     x03.agu A7, A7, #1, #0, A0
         nop()                   ; (delay slot)
         call(rd_bits_sub)
         alu s3, s1, s0, #OP_ADD
-        yst(CL_ACON)
+        ys(CL_ACON)
 fbl:    ldi s3, #0
-        yst(CL_PRIO)
+        ys(CL_PRIO)
         callx(rd_tell_sub)
         ldy s6, e2              ; (delay slot) len x 8
         nop()                   ; (delay slot)
         alu s3, s6, s1, #OP_SUB
-        yst(CL_BL)              ; bits left
+        ys(CL_BL)              ; bits left
 pr:     eb_first()
         ldy s15, e9
 fi:     yld(s4, CL_BL)
@@ -66,7 +66,7 @@ fi:     yld(s4, CL_BL)
         jmp #3, #3, pn
         ldi s13, #CB_FQ - 1     ; (delay slot)
         alu s13, s15, s13, #OP_ADD ; (delay slot)
-        x17.mve e6, s13
+        ealu e6, s13, #1, #5
         ldy s6, e6
         ldi s4, #8
         alu s4, s6, s4, #OP_SUB
@@ -98,12 +98,12 @@ fi:     yld(s4, CL_BL)
         stx A7, s2
         yld(s3, CL_BL)
         alu s3, s3, s14, #OP_SUB
-        x17.sty e6, #3, #0
+        stk e6, s3
 fsk:    x03.agu A7, A7, #1, #0, A0
         cb_next(fi)
 pn:     yld(s3, CL_PRIO)
         alu s3, s3, s14, #OP_ADD
-        x17.sty e6, #3, #0
+        stk e6, s3
         alu s4, s3, s14, #OP_SUB
         ptst p3, s0, #LE4, #PTST
         jmp #3, #3, pr

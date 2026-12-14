@@ -34,7 +34,7 @@ al_row_sub:
         x18.mpy s3, s5, s7, s4
         cb_at(YT_ALLOC)
         alu s3, s3, s13, #OP_ADD
-        x17.mve e6, s3
+        ealu e6, s3, #1, #5
         ldy s3, e6
         x18.mpy s3, s5, s3, s2
         ldy s4, e3

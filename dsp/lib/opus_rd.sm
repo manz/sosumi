@@ -87,9 +87,9 @@
 ; is even. dst, idx, T1, T2 distinct. Uses e7.
 .macro rd_byte(dst, idx, T1, T2) {
         alu T1, s14, idx, #ASR  ; idx >> 1
-        ldi T2, #PKT - 1        ; x17.mve adds 1
+        ldi T2, #PKT - 1        ; ealu adds 1
         alu T2, T2, T1, #OP_ADD
-        x17.mve e7, T2
+        ealu e7, T2, #1, #5
         ldy dst, e7             ; the pair, sign-extended
         alu T1, T1, T1, #OP_ADD
         alu T1, idx, T1, #OP_SUB ; idx & 1

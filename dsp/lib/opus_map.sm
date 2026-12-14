@@ -137,3 +137,10 @@
 
 .const PKT     = 0x2400        ; the packet, two bytes a word, big-endian (the Y window)
 .const PKT_MAX = 1280           ; bytes
+
+; Y:[addr] = s3: lde, then the one-syllable store (st1, reference.md `st1`, facts 61, 101;
+; own-st1, own-stk), where mem.sm's yst takes x17.sty's three. Uses e6.
+.macro ys(addr) {
+        lde e6, #addr
+        stk e6, s3
+}

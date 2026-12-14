@@ -38,9 +38,9 @@
         alu s1, s3, s1, #ASR
         alu s1, s1, s2, #OP_ADD
         alu s3, s1, s0, #OP_ADD
-        yst(OPK_LEN)
+        ys(OPK_LEN)
         ldi s3, #ST_OK
-        yst(OPK_ST)
+        ys(OPK_ST)
         ldi s5, #PKT_MAX
         alu s4, s5, s1, #OP_SUB ; PKT_MAX - len
         ptst p3, s0, #LT4, #PTST
@@ -50,7 +50,7 @@
         ; too long: drop every byte
         alu s5, s1, s0, #OP_ADD
         ldi s3, #ST_LONG
-        yst(OPK_ST)
+        ys(OPK_ST)
 drop:   alu s4, s5, s0, #OP_ADD
         ptst p3, s0, #LE4, #PTST
         jmp #3, #3, done
@@ -128,7 +128,7 @@ silk:   ldi s3, #3
         alu s3, s4, s3, #ASR    ; (delay slot) 480 << (config & 3)
         nop()                   ; (delay slot)
 celt:   alu s3, s4, s3, #ASR    ; 120 << (config & 3)
-put:    yst(OPK_FS)
+put:    ys(OPK_FS)
 }
 
 ; OPK_NF = the frame count (RFC 6716 3.2): code 0 one, 1 and 2 two, 3 the count byte's low six
@@ -159,7 +159,7 @@ three:  ldi s3, #0
         yld(s3, PKT)
         ldi s4, #0x3F
         x18.and s3, s3, s4
-put:    yst(OPK_NF)
+put:    ys(OPK_NF)
 }
 
 ; A mono CELT-only packet of one frame (code 0): the frame's range decoder on Y:PKT from byte
@@ -185,10 +185,10 @@ put:    yst(OPK_NF)
         alu s5, s14, s4, #ASR   ; (delay slot) bandwidth b = (config - 16) >> 2
         alu s5, s14, s5, #ASR   ; (delay slot)
         ldi s3, #0
-        yst(CL_START)
+        ys(CL_START)
         ldi s3, #3
         x18.and s3, s2, s3
-        yst(CL_LM)
+        ys(CL_LM)
         alu s3, s5, s5, #OP_ADD ; 13 + 2 b + (b > 0) 2
         alu s4, s0, s5, #OP_SUB
         ldi s6, #23
@@ -197,10 +197,10 @@ put:    yst(OPK_NF)
         alu s3, s3, s4, #OP_SUB
         ldi s4, #13
         alu s3, s3, s4, #OP_ADD
-        yst(CL_END)
+        ys(CL_END)
         yld(s3, OPK_LEN)
         alu s3, s3, s14, #OP_SUB
-        yst(CL_LEN)
+        ys(CL_LEN)
         stx A24, s3             ; storage
         xput(RS_FB, s14)
         call(rd_init_sub)
@@ -209,7 +209,7 @@ put:    yst(OPK_NF)
         celt_alloc()
         celt_fine()
         ldi s3, #ST_CELT
-        yst(OPK_ST)
+        ys(OPK_ST)
 noc:
 }
 
@@ -242,11 +242,11 @@ z:      x17.styi e7, #3, #0, e7
         nop()
         ldi s3, #ST_BAD
         jmp #ALWAYS, #0, bad
-        yst(OPK_ST)              ; (delay slots)
+        ys(OPK_ST)              ; (delay slots)
 some:
         pk_toc(s1)
         alu s3, s1, s0, #OP_ADD
-        yst(OPK_TOC)
+        ys(OPK_TOC)
         pk_fs()
         yld(s1, OPK_TOC)
         pk_nf()
@@ -257,9 +257,9 @@ some:
         nop()
         ldi s3, #ST_BAD
         jmp #ALWAYS, #0, bad
-        yst(OPK_ST)              ; (delay slots)
+        ys(OPK_ST)              ; (delay slots)
 valid:  ldi s3, #ST_SKIP
-        yst(OPK_ST)
+        ys(OPK_ST)
         pk_celt()
 
         ; n = frame size x frames, at most a slot
@@ -281,7 +281,7 @@ mul:    alu s7, s7, s5, #OP_ADD
         nop()
 bad:    ldi s7, #960            ; 20 ms
 out:    alu s3, s7, s0, #OP_ADD
-        yst(OPK_N)
+        ys(OPK_N)
         alu s7, s7, s7, #OP_ADD ; words
         alu s3, s7, s0, #OP_ADD
         out_zero()
