@@ -75,7 +75,22 @@ pub fn stage(st: *h.emu.State, gpa: std.mem.Allocator) !void {
     }
     std.debug.assert(2 * (ct.pvq_u_data.len - ct.pvq_u_row[3]) == map.at("PVQU_LEN"));
     for (3..15) |a| try h.putY(st, gpa, map.at("YT_PVQR") + @as(u32, @intCast(a)), @intCast(map.at("PVQU") - 2 + 2 * (@as(u32, ct.pvq_u_row[a]) - ct.pvq_u_row[3])));
+    // quant_all_bands (libopus bands.c, rate.h): the pulse cache, compute_qn's exp2_table8,
+    // ordery_table, the bit (de)interleave tables, celt_sqrt(n << 22) for lowband_out
+    for (ct.cache_index, 0..) |v, k| try h.putY(st, gpa, map.at("YT_CIDX") + @as(u32, @intCast(k)), v);
+    try putBytes(st, gpa, map.at("YT_CBITS"), &ct.cache_bits);
+    for (exp2_table8, 0..) |v, k| try h.putY(st, gpa, map.at("YT_EXP8") + @as(u32, @intCast(k)), v);
+    try putBytes(st, gpa, map.at("YT_ORD"), &ordery_table);
+    try putBytes(st, gpa, map.at("YT_BIL"), &bit_interleave);
+    try putBytes(st, gpa, map.at("YT_BDL"), &bit_deinterleave);
+    for (0..177) |n| try h.putY(st, gpa, map.at("YT_SQN") + @as(u32, @intCast(n)), @intCast(opus.mathops.sqrt(@as(opus.fx.Acc, @intCast(n)) << 22)));
+    std.debug.assert(map.at("YT_SQN") + 177 == map.at("YT4_END"));
 }
+
+const exp2_table8 = [8]i32{ 16384, 17866, 19483, 21247, 23170, 25267, 27554, 30048 };
+const ordery_table = [30]u8{ 1, 0, 3, 0, 2, 1, 7, 0, 4, 3, 6, 1, 5, 2, 15, 0, 8, 7, 12, 3, 11, 4, 14, 1, 9, 6, 13, 2, 10, 5 };
+const bit_interleave = [16]u8{ 0, 1, 1, 1, 2, 3, 3, 3, 2, 3, 3, 3, 2, 3, 3, 3 };
+const bit_deinterleave = [16]u8{ 0x00, 0x03, 0x0C, 0x0F, 0x30, 0x33, 0x3C, 0x3F, 0xC0, 0xC3, 0xCC, 0xCF, 0xF0, 0xF3, 0xFC, 0xFF };
 
 fn putBytes(st: *h.emu.State, gpa: std.mem.Allocator, at: u32, bytes: []const u8) !void {
     for (bytes, 0..) |b, k| try h.putY(st, gpa, at + @as(u32, @intCast(k)), b);

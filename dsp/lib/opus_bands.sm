@@ -1,0 +1,1350 @@
+; Twin: ref/opus/celt/bands.zig `quantAll` (libopus celt/bands.c quant_all_bands, decoder side:
+; quant_band, quant_partition, compute_theta, special_hybrid_folding); RFC 6716 4.3.4. Needs
+; lib/opus_rd.sm, lib/opus_celt.sm (pins, cb_at, cb_next), lib/opus_pvq.sm, lib/opus_vq.sm, and
+; the leaves of lib/opus_bls.sm and lib/opus_cls.sm.
+;
+; Mono: the shapes into X:XS (Q14), the folding copy into X:XNORM, the collapse masks into
+; Y:CB_CM, the seed (st->rng) at X:XQ_SH, XQ_SL advanced by the folding noise. quant_partition's
+; recursion runs as a loop over a stack of splits in Y:YQS (QF words each): a split pushes its
+; halves' arguments and decodes the first; a half's return either starts the second, after
+; the rebalance, or merges the two collapse masks and pops.
+
+; frame fields (Y, from the split's base in s12)
+.const F_XS  = 0                ; the first half's X address, n / 2, B, LM after the split
+.const F_N2  = 1
+.const F_B2  = 2
+.const F_LM2 = 3
+.const F_LB  = 4                ; the halves' lowbands (-1: none), gains, fill
+.const F_LB2 = 5
+.const F_GM  = 6
+.const F_GS  = 7
+.const F_FILL = 8
+.const F_MB  = 9                ; mbits, sbits, itheta, mid first
+.const F_SB  = 10
+.const F_ITH = 11
+.const F_ORD = 12
+.const F_DHI = 13               ; remaining_bits after qalloc less the first half's bits, as
+.const F_DLO = 14               ; (>> 8, & 255)
+.const F_SH  = 15               ; B0 >> 1: the second half's mask shift
+.const F_CM1 = 16               ; the first half's mask, shifted
+.const F_ST  = 17               ; 0 while the first half runs
+
+; Y:[addr] = s (s3 is ys's).
+.macro ysv(addr, s) {
+        lde e6, #addr
+        stk e6, s
+}
+
+; dst = Y:[s12 + k], Y:[s12 + k] = src. Uses s13, e6.
+.macro fget(dst, k) {
+        ldi s13, #k - 1
+        alu s13, s13, s12, #OP_ADD
+        ealu e6, s13, #1, #5
+        ldy dst, e6
+}
+
+.macro fput(k, src) {
+        ldi s13, #k - 1
+        alu s13, s13, s12, #OP_ADD
+        ealu e6, s13, #1, #5
+        stk e6, src
+}
+
+; s1 = celt_sudiv(s1, s2), s2 > 0: the restoring division of |s1|, the sign back. Uses s1..s5, s8.
+.macro sudiv() {
+        ldi s5, #23
+        alu s8, s5, s1, #ASR    ; -1 when negative
+        x18.una s1, s1, #7, R13, s0 ; |s1| (R13 too, unused)
+        callx(cl_udiv_sub)
+        alu s8, s8, s8, #OP_ADD ; (delay slot)
+        alu s8, s8, s14, #OP_ADD ; (delay slot) 1 or -1
+        x18.mpy s1, s0, s1, s8
+}
+
+; s3 = pulses2bits: s1 = q, s2 = the cache row - 1: q ? c[q] + 1 : 0. Uses s3, s4, e6.
+.macro p2b() {
+        alu s3, s2, s1, #OP_ADD
+        ealu e6, s3, #1, #5
+        ldy s3, e6
+        alu s4, s1, s0, #OP_ADD
+        ptst p3, s0, #EQ4, #PTST
+        jmp #IF_NOT, #3, nz
+        alu s3, s3, s14, #OP_ADD ; (delay slot)
+        nop()                   ; (delay slot)
+        ldi s3, #0
+nz:
+}
+
+; X:[A9 ..], s12 words = s3. Uses s12, p3.
+.macro xfill() {
+fz:     alu s12, s12, s14, #OP_SUB
+        ptst p3, s0, #LE12, #PTST
+        jmp #IF_NOT, #3, fz
+        pks(3, A9, 0, s0, s0, 0) ; (delay slot)
+        nop()                   ; (delay slot)
+}
+
+; compute_theta (mono) for the split whose frame is at Y:QP_SP (s12): F_N2, F_B2, F_LM2 set,
+; s15 the band. Updates QP_BITS (less qalloc), F_FILL (masked), sets F_ITH and the gains'
+; imid, iside in QT_MID, QT_SIDE, delta in QT_DLT, qalloc in QT_QAL.
+.macro qb_theta() {
+        ; qn (compute_qn): pulse_cap = logN + 8 LM, offset = pulse_cap / 2 - 4
+        cb_at(YT_LOGN)
+        ldy s1, e6
+        fget(s2, F_LM2)
+        ldi s3, #-3
+        alu s2, s3, s2, #ASR
+        alu s9, s1, s2, #OP_ADD ; pulse_cap
+        alu s2, s14, s9, #ASR
+        ldi s3, #4
+        alu s2, s2, s3, #OP_SUB ; offset
+        fget(s3, F_N2)
+        alu s3, s3, s3, #OP_ADD
+        alu s10, s3, s14, #OP_SUB ; 2n - 1
+        x18.mpy s1, s0, s10, s2
+        yld(s11, QP_BITS)
+        alu s1, s1, s11, #OP_ADD
+        alu s2, s10, s0, #OP_ADD
+        sudiv()
+        alu s2, s11, s9, #OP_SUB
+        ldi s3, #32
+        alu s2, s2, s3, #OP_SUB
+        smin(s1, s2)
+        ldi s3, #64
+        smin(s1, s3)            ; qb
+        ldi s3, #4
+        alu s4, s1, s3, #OP_SUB
+        ptst p3, s0, #LT4, #PTST
+        jmp #3, #3, qn1
+        ldi s2, #7              ; (delay slot)
+        x18.and s2, s1, s2      ; (delay slot) qb & 7
+        ldi s3, #YT_EXP8 - 1
+        alu s2, s2, s3, #OP_ADD
+        ealu e6, s2, #1, #5
+        ldy s2, e6
+        ldi s3, #3
+        alu s3, s3, s1, #ASR
+        ldi s4, #14
+        alu s3, s4, s3, #OP_SUB
+        alu s2, s3, s2, #ASR    ; exp2_table8[qb & 7] >> (14 - (qb >> 3))
+        alu s2, s2, s14, #OP_ADD
+        alu s2, s14, s2, #ASR
+        jmp #ALWAYS, #0, qnd
+        alu s3, s2, s2, #OP_ADD ; (delay slot)
+        nop()                   ; (delay slot)
+qn1:    ldi s3, #1
+qnd:    ys(QT_QN)
+        callx(rd_tellf_sub)
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        xput(XQ_TT, s1)
+        ldi s3, #0
+        ys(QT_ITH)
+        yld(s7, QT_QN)
+        alu s4, s7, s14, #OP_SUB
+        ptst p3, s0, #EQ4, #PTST ; qn = 1: no angle
+        jmp #3, #3, thd
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        yld(s12, QP_SP)
+        fget(s4, F_SH)          ; B0 > 1: uniform
+        ptst p3, s0, #LE4, #PTST
+        jmp #3, #3, tri
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        callx(rd_uint_sub)
+        ldi s6, #0              ; (delay slot) ft - 1 = qn: (0, qn)
+        nop()                   ; (delay slot)
+        jmp #ALWAYS, #0, scl
+        alu s3, s2, s0, #OP_ADD ; (delay slot)
+        nop()                   ; (delay slot)
+tri:    ; the triangular pdf: ft = (qn / 2 + 1)^2
+        alu s9, s14, s7, #ASR   ; half
+        alu s2, s9, s14, #OP_ADD
+        x18.mpy s6, s0, s2, s2
+        alu s3, s6, s0, #OP_ADD
+        ys(QT_FT)
+        callx(rd_dec_sub)
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        yld(s7, QT_QN)
+        alu s9, s14, s7, #ASR
+        alu s2, s9, s14, #OP_ADD
+        x18.mpy s2, s0, s9, s2
+        alu s2, s14, s2, #ASR   ; half (half + 1) / 2
+        alu s4, s1, s2, #OP_SUB
+        ptst p3, s0, #LT4, #PTST
+        jmp #IF_NOT, #3, thi
+        ldi s3, #-3             ; (delay slot)
+        alu s6, s3, s1, #ASR    ; (delay slot) 8 fm
+        callx(qb_isqrt_sub)
+        alu s6, s6, s14, #OP_ADD ; (delay slot)
+        nop()                   ; (delay slot)
+        alu s1, s1, s14, #OP_SUB
+        alu s3, s14, s1, #ASR   ; itheta
+        alu s2, s3, s14, #OP_ADD ; fs
+        x18.mpy s1, s0, s3, s2
+        jmp #ALWAYS, #0, upd
+        alu s1, s14, s1, #ASR   ; (delay slot) fl
+        nop()                   ; (delay slot)
+thi:    yld(s2, QT_FT)
+        alu s6, s2, s1, #OP_SUB
+        alu s6, s6, s14, #OP_SUB
+        ldi s3, #-3
+        alu s6, s3, s6, #ASR
+        callx(qb_isqrt_sub)
+        alu s6, s6, s14, #OP_ADD ; (delay slot) 8 (ft - fm - 1) + 1
+        nop()                   ; (delay slot)
+        yld(s7, QT_QN)
+        alu s2, s7, s14, #OP_ADD
+        alu s2, s2, s2, #OP_ADD
+        alu s2, s2, s1, #OP_SUB
+        alu s3, s14, s2, #ASR   ; itheta
+        alu s2, s7, s14, #OP_ADD
+        alu s2, s2, s3, #OP_SUB ; fs = qn + 1 - itheta
+        alu s4, s2, s14, #OP_ADD
+        x18.mpy s4, s0, s2, s4
+        alu s4, s14, s4, #ASR
+        yld(s1, QT_FT)
+        alu s1, s1, s4, #OP_SUB ; fl
+upd:    ys(QT_ITH)
+        alu s6, s1, s0, #OP_ADD
+        alu s7, s1, s2, #OP_ADD
+        callx(rd_upd_sub)
+        yld(s8, QT_FT)          ; (delay slots: yld's two)
+        yld(s3, QT_ITH)
+scl:    ; itheta = itheta 16384 / qn
+        ldi s1, #-14
+        alu s1, s1, s3, #ASR
+        callx(cl_udiv_sub)
+        yld(s2, QT_QN)          ; (delay slots)
+        alu s3, s1, s0, #OP_ADD
+        ys(QT_ITH)
+thd:    callx(rd_tellf_sub)
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        xget(s2, XQ_TT)
+        alu s3, s1, s2, #OP_SUB
+        ys(QT_QAL)
+        yld(s2, QP_BITS)
+        alu s3, s2, s3, #OP_SUB
+        ys(QP_BITS)
+        ; imid, iside, delta, the fill's mask
+        yld(s12, QP_SP)
+        fget(s2, F_B2)
+        alu s2, s0, s2, #OP_SUB
+        alu s2, s2, s14, #ASR
+        alu s9, s2, s14, #OP_SUB ; lowmask
+        fget(s10, F_FILL)
+        yld(s6, QT_ITH)
+        alu s4, s6, s0, #OP_ADD
+        ptst p3, s0, #EQ4, #PTST
+        jmp #IF_NOT, #3, t1
+        ldi s1, #32767          ; (delay slot)
+        ldi s2, #0              ; (delay slot)
+        x18.and s10, s10, s9
+        jmp #ALWAYS, #0, tset
+        ldi s3, #-16384         ; (delay slot)
+        nop()                   ; (delay slot)
+t1:     ldi s4, #16384
+        alu s4, s6, s4, #OP_SUB
+        ptst p3, s0, #EQ4, #PTST
+        jmp #IF_NOT, #3, t2
+        ldi s1, #0              ; (delay slot)
+        ldi s2, #32767          ; (delay slot)
+        fget(s3, F_B2)
+        alu s3, s0, s3, #OP_SUB
+        alu s9, s3, s9, #ASR    ; lowmask << B
+        x18.and s10, s10, s9
+        jmp #ALWAYS, #0, tset
+        ldi s3, #16384          ; (delay slot)
+        nop()                   ; (delay slot)
+t2:     callx(qb_bcos_sub)
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        alu s3, s1, s0, #OP_ADD
+        ys(QT_MID)
+        yld(s1, QT_ITH)
+        ldi s6, #16384
+        callx(qb_bcos_sub)
+        alu s6, s6, s1, #OP_SUB ; (delay slot)
+        nop()                   ; (delay slot)
+        alu s3, s1, s0, #OP_ADD
+        ys(QT_SIDE)
+        yld(s7, QT_MID)
+        callx(qb_l2t_sub)
+        alu s6, s3, s0, #OP_ADD ; (delay slot)
+        nop()                   ; (delay slot)
+        yld(s12, QP_SP)
+        fget(s2, F_N2)
+        alu s2, s2, s14, #OP_SUB
+        ldi s3, #-15
+        alu s2, s3, s2, #ASR
+        x16.mul s3, s2, s1, #5  ; delta
+        yld(s1, QT_MID)
+        yld(s2, QT_SIDE)
+        fget(s10, F_FILL)
+tset:   ys(QT_DLT)
+        alu s3, s1, s0, #OP_ADD
+        ys(QT_MID)
+        alu s3, s2, s0, #OP_ADD
+        ys(QT_SIDE)
+        yld(s12, QP_SP)
+        fput(F_FILL, s10)
+}
+
+; One split of quant_partition: the frame at QP_SP from QP_*, compute_theta, the bits of the
+; halves; pushes it, s12 = its base.
+.macro qb_split() {
+        yld(s12, QP_SP)
+        yld(s1, QP_X)
+        fput(F_XS, s1)
+        yld(s1, QP_N)
+        alu s1, s14, s1, #ASR
+        fput(F_N2, s1)
+        yld(s1, QP_LM)
+        alu s1, s1, s14, #OP_SUB
+        fput(F_LM2, s1)
+        yld(s2, QP_B)
+        alu s1, s14, s2, #ASR
+        fput(F_SH, s1)
+        alu s1, s2, s14, #OP_ADD
+        alu s1, s14, s1, #ASR
+        fput(F_B2, s1)
+        yld(s1, QP_FILL)
+        alu s4, s2, s14, #OP_SUB
+        ptst p3, s0, #EQ4, #PTST ; B = 1: fill = (fill & 1) | (fill << 1)
+        jmp #IF_NOT, #3, fb
+        x18.and s3, s1, s14     ; (delay slot)
+        alu s4, s1, s1, #OP_ADD ; (delay slot)
+        x18.or s1, s3, s4
+fb:     fput(F_FILL, s1)
+        yld(s1, QP_LB)
+        fput(F_LB, s1)
+        fget(s2, F_N2)
+        alu s2, s1, s2, #OP_ADD
+        alu s4, s1, s0, #OP_ADD
+        ptst p3, s0, #LT4, #PTST
+        jmp #IF_NOT, #3, lb2
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        alu s2, s1, s0, #OP_ADD ; none
+lb2:    fput(F_LB2, s2)
+        qb_theta()
+        ; delta's adjustment when B0 > 1 and itheta is not a multiple of 16384
+        yld(s12, QP_SP)
+        yld(s1, QT_DLT)
+        yld(s6, QT_ITH)
+        fget(s4, F_SH)
+        ptst p3, s0, #LE4, #PTST
+        jmp #3, #3, dd
+        ldi s3, #0x3FFF         ; (delay slot)
+        x18.and s4, s6, s3      ; (delay slot)
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, dd
+        fget(s7, F_LM2)         ; (delay slots: fget's first two)
+        ldi s3, #8192
+        alu s4, s6, s3, #OP_SUB
+        ptst p3, s0, #LE4, #PTST
+        jmp #3, #3, dlo
+        ldi s3, #4              ; (delay slot)
+        alu s3, s3, s7, #OP_SUB ; (delay slot) 4 - LM
+        alu s3, s3, s1, #ASR
+        jmp #ALWAYS, #0, dd
+        alu s1, s1, s3, #OP_SUB ; (delay slot) delta -= delta >> (4 - LM)
+        nop()                   ; (delay slot)
+dlo:    fget(s2, F_N2)
+        ldi s3, #-3
+        alu s2, s3, s2, #ASR
+        ldi s3, #5
+        alu s3, s3, s7, #OP_SUB
+        alu s2, s3, s2, #ASR
+        alu s1, s1, s2, #OP_ADD
+        x18.min s1, s1, s0      ; min(0, .)
+dd:     ; mbits = max(0, min(b, (b - delta) / 2)), sbits = b - mbits
+        yld(s2, QP_BITS)
+        alu s3, s2, s1, #OP_SUB
+        ldi s4, #23
+        alu s4, s4, s3, #ASR
+        alu s3, s3, s4, #OP_SUB
+        alu s3, s14, s3, #ASR   ; trunc (b - delta) / 2
+        smin(s3, s2)
+        relu(s3)
+        fput(F_MB, s3)
+        alu s5, s2, s3, #OP_SUB
+        fput(F_SB, s5)
+        alu s4, s3, s5, #OP_SUB
+        ldi s6, #23
+        alu s6, s6, s4, #ASR
+        alu s6, s6, s14, #OP_ADD ; mbits >= sbits: mid first
+        fput(F_ORD, s6)
+        yld(s1, QT_ITH)
+        fput(F_ITH, s1)
+        xget(s1, XQ_REM)
+        yld(s2, QT_QAL)
+        alu s1, s1, s2, #OP_SUB
+        xput(XQ_REM, s1)
+        alu s4, s6, s0, #OP_ADD
+        ptst p3, s0, #EQ4, #PTST
+        jmp #IF_NOT, #3, dm
+        alu s7, s1, s3, #OP_SUB ; (delay slot) rem - mbits
+        nop()                   ; (delay slot)
+        alu s7, s1, s5, #OP_SUB ; rem - sbits
+dm:     ldi s3, #8
+        alu s3, s3, s7, #ASR
+        fput(F_DHI, s3)
+        ldi s3, #255
+        x18.and s3, s7, s3
+        fput(F_DLO, s3)
+        yld(s1, QP_G)
+        ldi s3, #-8
+        alu s1, s3, s1, #ASR
+        yld(s2, QT_MID)
+        x16.mul s2, s2, s1, #5
+        fput(F_GM, s2)
+        yld(s2, QT_SIDE)
+        x16.mul s2, s2, s1, #5
+        fput(F_GS, s2)
+        ldi s3, #0
+        fput(F_ST, s3)
+        ldi s3, #QF
+        alu s3, s12, s3, #OP_ADD
+        ys(QP_SP)
+}
+
+; quant_partition without a split: bits2pulses, the bits taken back while remaining_bits is
+; negative, then the PVQ codeword, or the folding copy / noise renormalised, or zeros.
+; QB_CM = the collapse mask.
+.macro qb_leaf() {
+        yld(s6, QP_BITS)
+        yld(s7, QP_CROW)
+        callx(qb_b2p_sub)
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        yld(s2, QP_CROW)
+        p2b()
+        xget(s5, XQ_REM)
+lq:     alu s5, s5, s3, #OP_SUB
+        alu s4, s5, s0, #OP_ADD
+        ptst p3, s0, #LT4, #PTST
+        jmp #IF_NOT, #3, lqd
+        alu s4, s1, s0, #OP_ADD ; (delay slot)
+        nop()                   ; (delay slot)
+        ptst p3, s0, #LE4, #PTST
+        jmp #3, #3, lqd
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        alu s5, s5, s3, #OP_ADD
+        alu s1, s1, s14, #OP_SUB
+        p2b()
+        jmp #ALWAYS, #0, lq
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+lqd:    xput(XQ_REM, s5)
+        alu s4, s1, s0, #OP_ADD
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, noq
+        ldi s2, #8              ; (delay slot)
+        alu s4, s1, s2, #OP_SUB ; (delay slot)
+        ; K = get_pulses(q): q < 8 ? q : (8 + (q & 7)) << ((q >> 3) - 1)
+        ptst p3, s0, #LT4, #PTST
+        jmp #3, #3, kk
+        alu s3, s1, s0, #OP_ADD ; (delay slot)
+        ldi s2, #7              ; (delay slot)
+        x18.and s3, s1, s2
+        ldi s2, #8
+        alu s3, s3, s2, #OP_ADD
+        ldi s2, #3
+        alu s2, s2, s1, #ASR
+        alu s2, s14, s2, #OP_SUB
+        alu s3, s2, s3, #ASR
+kk:     ys(PV_K)
+        yld(s3, QP_N)
+        ys(PV_N)
+        yld(s3, QP_B)
+        ys(PV_B)
+        yld(s3, QP_G)
+        ys(PV_G)
+        yld(s3, QP_X)
+        ys(PV_XA)
+        yld(s3, CL_SPREAD)
+        ys(PV_SPR)
+        pvq_unquant()
+        pvq_rot()
+        yld(s15, QB_I)
+        yld(s3, PV_CM)
+        jmp #ALWAYS, #0, done
+        ys(QB_CM)               ; (delay slots)
+noq:    ; no pulses: fill &= (1 << B) - 1
+        yld(s2, QP_B)
+        alu s2, s0, s2, #OP_SUB
+        alu s2, s2, s14, #ASR
+        alu s10, s2, s14, #OP_SUB ; the mask
+        yld(s1, QP_FILL)
+        x18.and s3, s1, s10
+        ys(QB_CM)
+        yld(s1, QP_X)
+        amov(A9, s1)
+        yld(s12, QP_N)
+        alu s4, s3, s0, #OP_ADD
+        ptst p3, s0, #EQ4, #PTST
+        jmp #IF_NOT, #3, some
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        xfill()                 ; s3 = 0
+        jmp #ALWAYS, #0, done
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+some:   yld(s4, QP_LB)
+        ptst p3, s0, #LT4, #PTST
+        jmp #3, #3, noise
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        amov(A10, s4)
+fold:   callx(qb_lcg_sub)
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        pk(s3, A10, s0, s0, s0, 0, s0, s0, 0, 0)
+        ldi s4, #-8
+        alu s4, s4, s1, #ASR    ; bit 15 to the sign
+        ldi s5, #23
+        alu s4, s5, s4, #ASR
+        ldi s5, #-3
+        alu s4, s5, s4, #ASR    ; -8 or 0
+        alu s3, s3, s4, #OP_SUB
+        ldi s5, #4
+        alu s3, s3, s5, #OP_SUB ; lowband +- 4
+        alu s12, s12, s14, #OP_SUB
+        ptst p3, s0, #LE12, #PTST
+        jmp #IF_NOT, #3, fold
+        pks(3, A9, 0, s0, s0, 0) ; (delay slot)
+        nop()                   ; (delay slot)
+        jmp #ALWAYS, #0, ren
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+noise:  alu s3, s10, s0, #OP_ADD
+        ys(QB_CM)
+nl:     callx(qb_lcg_sub)
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        ldi s4, #-8
+        alu s3, s4, s2, #ASR
+        ldi s4, #12
+        alu s3, s4, s3, #ASR    ; (int) seed >> 20
+        alu s12, s12, s14, #OP_SUB
+        ptst p3, s0, #LE12, #PTST
+        jmp #IF_NOT, #3, nl
+        pks(3, A9, 0, s0, s0, 0) ; (delay slot)
+        nop()                   ; (delay slot)
+ren:    ; renormalise(x, gain)
+        yld(s6, QP_X)
+        yld(s7, QP_N)
+        callx(qb_ener_sub)
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        alu s3, s12, s0, #OP_ADD
+        ys(QB_SAVE)
+        callx(rsq_sub)
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        yld(s2, QP_G)
+        ldi s3, #-8
+        alu s2, s3, s2, #ASR
+        x16.mul s8, s1, s2, #5  ; g = MULT16_16_P15(rsqrt, gain)
+        yld(s9, QB_SAVE)
+        yld(s6, QP_X)
+        callx(qb_scale_sub)
+        yld(s7, QP_N)           ; (delay slots)
+done:
+}
+
+; quant_partition: QP_* the arguments; QB_CM = the collapse mask. Splits run as a stack.
+.macro qb_part() {
+        ldi s3, #YQS
+        ys(QP_SP)
+pin:    yld(s6, QP_LM)
+        callx(qb_cache_sub)
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        alu s3, s1, s0, #OP_ADD
+        ys(QP_CROW)
+        yld(s4, QP_LM)
+        alu s4, s4, s14, #OP_ADD
+        ptst p3, s0, #EQ4, #PTST ; LM = -1
+        jmp #3, #3, leaf
+        yld(s5, QP_BITS)        ; (delay slots)
+        ldi s3, #12
+        alu s2, s2, s3, #OP_ADD
+        alu s4, s2, s5, #OP_SUB
+        ptst p3, s0, #LT4, #PTST ; b > cache max + 12
+        jmp #IF_NOT, #3, leaf
+        yld(s4, QP_N)           ; (delay slots)
+        ldi s3, #2
+        alu s4, s4, s3, #OP_SUB
+        ptst p3, s0, #LE4, #PTST ; n > 2
+        jmp #3, #3, leaf
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        qb_split()
+        fget(s4, F_ORD)
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, aside
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+amid:   fget(s1, F_XS)
+        ysv(QP_X, s1)
+        fget(s1, F_MB)
+        ysv(QP_BITS, s1)
+        fget(s1, F_LB)
+        ysv(QP_LB, s1)
+        fget(s1, F_GM)
+        ysv(QP_G, s1)
+        fget(s1, F_FILL)
+        jmp #ALWAYS, #0, acom
+        ysv(QP_FILL, s1)        ; (delay slots)
+aside:  fget(s1, F_XS)
+        fget(s2, F_N2)
+        alu s1, s1, s2, #OP_ADD
+        ysv(QP_X, s1)
+        fget(s1, F_SB)
+        ysv(QP_BITS, s1)
+        fget(s1, F_LB2)
+        ysv(QP_LB, s1)
+        fget(s1, F_GS)
+        ysv(QP_G, s1)
+        fget(s1, F_FILL)
+        fget(s2, F_B2)
+        alu s1, s2, s1, #ASR
+        ysv(QP_FILL, s1)
+acom:   fget(s1, F_N2)
+        ysv(QP_N, s1)
+        fget(s1, F_B2)
+        ysv(QP_B, s1)
+        fget(s1, F_LM2)
+        jmp #ALWAYS, #0, pin
+        ysv(QP_LM, s1)          ; (delay slots)
+leaf:   qb_leaf()
+ret:    yld(s12, QP_SP)
+        ldi s3, #YQS
+        alu s4, s12, s3, #OP_SUB
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, out
+        ldi s3, #QF             ; (delay slot)
+        alu s12, s12, s3, #OP_SUB ; (delay slot) the top split
+        fget(s4, F_ST)
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, first
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        ; the second half: merge the masks, pop
+        yld(s1, QB_CM)
+        fget(s4, F_ORD)
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, ns
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        fget(s2, F_SH)
+        alu s2, s0, s2, #OP_SUB
+        alu s1, s2, s1, #ASR    ; side second: << shift
+ns:     fget(s2, F_CM1)
+        x18.or s3, s1, s2
+        ys(QB_CM)
+        jmp #ALWAYS, #0, ret
+        ysv(QP_SP, s12)         ; (delay slots)
+first:  ; the first half: its mask, the rebalance, the second half
+        ldi s3, #1
+        fput(F_ST, s3)
+        yld(s1, QB_CM)
+        fget(s4, F_ORD)
+        ptst p3, s0, #EQ4, #PTST
+        jmp #IF_NOT, #3, f1
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        fget(s2, F_SH)
+        alu s2, s0, s2, #OP_SUB
+        alu s1, s2, s1, #ASR
+f1:     fput(F_CM1, s1)
+        fget(s2, F_DHI)
+        ldi s3, #-8
+        alu s2, s3, s2, #ASR
+        fget(s3, F_DLO)
+        alu s2, s2, s3, #OP_ADD
+        xget(s1, XQ_REM)
+        alu s1, s1, s2, #OP_SUB ; rebalance
+        ldi s3, #24
+        alu s1, s1, s3, #OP_SUB ; rebalance - 24
+        fget(s6, F_ITH)
+        fget(s4, F_ORD)
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, rs
+        alu s4, s1, s0, #OP_ADD ; (delay slot)
+        nop()                   ; (delay slot)
+        ; mid was first: sbits += rebalance - 24 when > 0 and itheta != 0
+        ptst p3, s0, #LE4, #PTST
+        jmp #3, #3, aside
+        alu s4, s6, s0, #OP_ADD ; (delay slot)
+        nop()                   ; (delay slot)
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, aside
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        fget(s2, F_SB)
+        alu s2, s2, s1, #OP_ADD
+        fput(F_SB, s2)
+        jmp #ALWAYS, #0, aside
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+rs:     ptst p3, s0, #LE4, #PTST
+        jmp #3, #3, amid
+        ldi s4, #16384          ; (delay slot)
+        alu s4, s6, s4, #OP_SUB ; (delay slot)
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, amid
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        fget(s2, F_MB)
+        alu s2, s2, s1, #OP_ADD
+        fput(F_MB, s2)
+        jmp #ALWAYS, #0, amid
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+out:
+}
+
+; s4 = Y:[addr] - k, for a test. Uses e6.
+.macro ytst(addr, k) {
+        yld(s4, addr)
+        ldi s13, #k
+        alu s4, s4, s13, #OP_SUB
+}
+
+; haar1 on the X words from Y:[XA] (n0 = s7, stride = s8, set first). Uses what qb_haar_sub uses.
+.macro haar_at(XA) {
+        yld(s6, XA)
+        callx(qb_haar_sub)
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+}
+
+; (de)interleave_hadamard on the X words from Y:[XA]: n0 = n_b >> recombine, stride = B <<
+; recombine (from Y:NB, Y:BB), ILV = 0 deinterleave, 1 interleave.
+.macro ilv_at(XA, NB, BB, ILV) {
+        yld(s1, QB_RECO)
+        yld(s7, NB)
+        alu s7, s1, s7, #ASR
+        yld(s8, BB)
+        alu s1, s0, s1, #OP_SUB
+        alu s8, s1, s8, #ASR
+        yld(s9, QB_LONG)
+        ldi s10, #ILV
+        yld(s6, XA)
+        callx(qb_ilv_sub)
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+}
+
+; quant_band (mono, decoder): the band at X:[QB_LO], QB_N wide, QB_BITS, the frame's B in QB_B0,
+; QB_LB, QB_OUT, QB_SCR (-1: none), QB_FILL, QB_TFC. QB_CM = the collapse mask.
+.macro qb_band() {
+        ytst(QB_N, 1)
+        ptst p3, s0, #EQ4, #PTST
+        jmp #IF_NOT, #3, nn1
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        ; N = 1: one raw sign bit when 8 eighth bits remain
+        xget(s5, XQ_REM)
+        ldi s3, #8
+        alu s4, s5, s3, #OP_SUB
+        ptst p3, s0, #LT4, #PTST
+        jmp #3, #3, n1s
+        ldi s1, #0              ; (delay slot)
+        nop()                   ; (delay slot)
+        xput(XQ_REM, s4)
+        callx(rd_bits_sub)
+        ldi s6, #1              ; (delay slot)
+        nop()                   ; (delay slot)
+n1s:    ldi s2, #-15
+        alu s2, s2, s1, #ASR
+        ldi s3, #16384
+        alu s3, s3, s2, #OP_SUB ; sign ? -16384 : 16384
+        yld(s2, QB_LO)
+        amov(A9, s2)
+        stx A9, s3
+        yld(s4, QB_OUT)
+        ptst p3, s0, #LT4, #PTST
+        jmp #3, #3, n1o
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        amov(A9, s4)
+        ldi s5, #4
+        alu s3, s5, s3, #ASR
+        stx A9, s3
+n1o:    ldi s3, #1
+        jmp #ALWAYS, #0, bdone
+        ys(QB_CM)               ; (delay slots)
+nn1:    yld(s1, QB_N)
+        yld(s2, QB_B0)
+        callx(cl_udiv_sub)
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        alu s3, s1, s0, #OP_ADD
+        ys(QB_NB)               ; n_b = N / B
+        yld(s3, QB_B0)
+        ys(QB_BB)
+        ytst(QB_B0, 1)
+        ldi s3, #0
+        ptst p3, s0, #EQ4, #PTST
+        jmp #IF_NOT, #3, lng
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        ldi s3, #1
+lng:    ys(QB_LONG)
+        yld(s3, QB_TFC)
+        relu(s3)
+        ys(QB_RECO)
+        ldi s3, #0
+        ys(QB_TD)
+        ; the lowband into the scratch when it gets transformed
+        ytst(QB_SCR, 0)
+        ptst p3, s0, #LT4, #PTST
+        jmp #3, #3, nocp
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        ytst(QB_LB, 0)
+        ptst p3, s0, #LT4, #PTST
+        jmp #3, #3, nocp
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        ytst(QB_RECO, 0)
+        ptst p3, s0, #EQ4, #PTST
+        jmp #IF_NOT, #3, cp
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        ytst(QB_BB, 1)
+        ptst p3, s0, #EQ4, #PTST
+        jmp #IF_NOT, #3, cp
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        ytst(QB_TFC, 0)
+        ptst p3, s0, #LT4, #PTST
+        jmp #IF_NOT, #3, nocp
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        yld(s1, QB_NB)
+        x18.and s4, s1, s14
+        ptst p3, s0, #EQ4, #PTST
+        jmp #IF_NOT, #3, nocp
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+cp:     yld(s1, QB_LB)
+        amov(A9, s1)
+        yld(s1, QB_SCR)
+        amov(A10, s1)
+        yld(s12, QB_N)
+cpl:    pk(s1, A9, s0, s0, s0, 0, s0, s0, 0, 0)
+        alu s12, s12, s14, #OP_SUB
+        ptst p3, s0, #LE12, #PTST
+        jmp #IF_NOT, #3, cpl
+        pks(1, A10, 0, s0, s0, 0) ; (delay slot)
+        nop()                   ; (delay slot)
+        yld(s3, QB_SCR)
+        ys(QB_LB)
+nocp:   ; recombine: haar1 the lowband at 1 << k, the fill through bit_interleave
+        ldi s3, #0
+        ys(QT_FS)
+rk:     yld(s5, QT_FS)
+        yld(s4, QB_RECO)
+        alu s4, s5, s4, #OP_SUB
+        ptst p3, s0, #LT4, #PTST
+        jmp #IF_NOT, #3, rkd
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        ytst(QB_LB, 0)
+        ptst p3, s0, #LT4, #PTST
+        jmp #3, #3, rf
+        alu s1, s0, s5, #OP_SUB ; (delay slot)
+        alu s8, s1, s14, #ASR   ; (delay slot) 1 << k
+        yld(s7, QB_N)
+        alu s7, s5, s7, #ASR    ; N >> k
+        haar_at(QB_LB)
+rf:     yld(s1, QB_FILL)
+        ldi s2, #15
+        x18.and s2, s1, s2
+        ldi s3, #YT_BIL - 1
+        alu s2, s2, s3, #OP_ADD
+        ealu e6, s2, #1, #5
+        ldy s2, e6
+        ldi s4, #4
+        alu s1, s4, s1, #ASR
+        alu s1, s1, s3, #OP_ADD
+        ealu e6, s1, #1, #5
+        ldy s1, e6
+        alu s1, s1, s1, #OP_ADD
+        alu s1, s1, s1, #OP_ADD
+        x18.or s3, s1, s2
+        ys(QB_FILL)
+        yld(s3, QT_FS)
+        alu s3, s3, s14, #OP_ADD
+        jmp #ALWAYS, #0, rk
+        ys(QT_FS)               ; (delay slots)
+rkd:    yld(s1, QB_RECO)
+        yld(s3, QB_BB)
+        alu s3, s1, s3, #ASR
+        ys(QB_BB)               ; B >>= recombine
+        alu s1, s0, s1, #OP_SUB
+        yld(s3, QB_NB)
+        alu s3, s1, s3, #ASR
+        ys(QB_NB)               ; n_b <<= recombine
+        ; time division while n_b is even and tf_change < 0
+tdl:    ytst(QB_TFC, 0)
+        ptst p3, s0, #LT4, #PTST
+        jmp #IF_NOT, #3, tdd
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        yld(s7, QB_NB)
+        x18.and s4, s7, s14
+        ptst p3, s0, #EQ4, #PTST
+        jmp #IF_NOT, #3, tdd
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        yld(s8, QB_BB)
+        ytst(QB_LB, 0)
+        ptst p3, s0, #LT4, #PTST
+        jmp #3, #3, tdf
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        haar_at(QB_LB)
+tdf:    yld(s1, QB_FILL)
+        yld(s2, QB_BB)
+        alu s2, s0, s2, #OP_SUB
+        alu s3, s2, s1, #ASR
+        x18.or s3, s1, s3
+        ys(QB_FILL)             ; fill |= fill << B
+        yld(s3, QB_BB)
+        alu s3, s3, s3, #OP_ADD
+        ys(QB_BB)
+        yld(s3, QB_NB)
+        alu s3, s14, s3, #ASR
+        ys(QB_NB)
+        yld(s3, QB_TD)
+        alu s3, s3, s14, #OP_ADD
+        ys(QB_TD)
+        yld(s3, QB_TFC)
+        alu s3, s3, s14, #OP_ADD
+        jmp #ALWAYS, #0, tdl
+        ys(QB_TFC)              ; (delay slots)
+tdd:    yld(s3, QB_BB)
+        ys(QB_BB0)
+        yld(s3, QB_NB)
+        ys(QB_NB0)
+        ytst(QB_BB, 1)
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, nodi
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        ytst(QB_LB, 0)
+        ptst p3, s0, #LT4, #PTST
+        jmp #3, #3, nodi
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        ilv_at(QB_LB, QB_NB, QB_BB, 0)
+nodi:   yld(s3, QB_LO)
+        ys(QP_X)
+        yld(s3, QB_N)
+        ys(QP_N)
+        yld(s3, QB_BITS)
+        ys(QP_BITS)
+        yld(s3, QB_BB)
+        ys(QP_B)
+        yld(s3, QB_LB)
+        ys(QP_LB)
+        yld(s3, CL_LM)
+        ys(QP_LM)
+        ldi s3, #32767
+        ys(QP_G)
+        yld(s3, QB_FILL)
+        ys(QP_FILL)
+        qb_part()
+        ytst(QB_BB0, 1)
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, noil
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        ilv_at(QB_LO, QB_NB0, QB_BB0, 1)
+noil:   yld(s3, QB_NB0)
+        ys(QB_NB)
+        yld(s3, QB_BB0)
+        ys(QB_BB)
+        ; undo the time division: cm |= cm >> B, haar1 at B
+tdu:    ytst(QB_TD, 0)
+        ptst p3, s0, #LE4, #PTST
+        jmp #3, #3, tud
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        alu s3, s4, s14, #OP_SUB
+        ys(QB_TD)
+        yld(s8, QB_BB)
+        alu s8, s14, s8, #ASR
+        alu s3, s8, s0, #OP_ADD
+        ys(QB_BB)
+        yld(s7, QB_NB)
+        alu s7, s7, s7, #OP_ADD
+        alu s3, s7, s0, #OP_ADD
+        ys(QB_NB)
+        yld(s1, QB_CM)
+        alu s2, s8, s1, #ASR
+        x18.or s3, s1, s2
+        ys(QB_CM)
+        haar_at(QB_LO)
+        jmp #ALWAYS, #0, tdu
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+tud:    ; undo the recombination: cm through bit_deinterleave, haar1 at 1 << k
+        ldi s3, #0
+        ys(QT_FS)
+rku:    yld(s5, QT_FS)
+        yld(s4, QB_RECO)
+        alu s4, s5, s4, #OP_SUB
+        ptst p3, s0, #LT4, #PTST
+        jmp #IF_NOT, #3, rkud
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        yld(s1, QB_CM)
+        ldi s2, #YT_BDL - 1
+        alu s1, s1, s2, #OP_ADD
+        ealu e6, s1, #1, #5
+        ldy s3, e6
+        ys(QB_CM)
+        alu s1, s0, s5, #OP_SUB
+        alu s8, s1, s14, #ASR
+        yld(s7, QB_N)
+        alu s7, s5, s7, #ASR
+        haar_at(QB_LO)
+        yld(s3, QT_FS)
+        alu s3, s3, s14, #OP_ADD
+        jmp #ALWAYS, #0, rku
+        ys(QT_FS)               ; (delay slots)
+rkud:   yld(s1, QB_RECO)
+        alu s1, s0, s1, #OP_SUB
+        yld(s3, QB_BB)
+        alu s3, s1, s3, #ASR
+        ys(QB_BB)               ; B <<= recombine
+        ; lowband_out = MULT16_16_Q15(sqrt(N << 22), x)
+        ytst(QB_OUT, 0)
+        ptst p3, s0, #LT4, #PTST
+        jmp #3, #3, noo
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        yld(s1, QB_N)
+        ldi s2, #YT_SQN - 1
+        alu s1, s1, s2, #OP_ADD
+        ealu e6, s1, #1, #5
+        ldy s8, e6
+        ldi s2, #-8
+        alu s8, s2, s8, #ASR
+        yld(s1, QB_LO)
+        amov(A9, s1)
+        yld(s1, QB_OUT)
+        amov(A10, s1)
+        yld(s12, QB_N)
+ol:     pk(s1, A9, s0, s0, s0, 0, s0, s0, 0, 0)
+        x16.mul s1, s1, s8, #1
+        alu s12, s12, s14, #OP_SUB
+        ptst p3, s0, #LE12, #PTST
+        jmp #IF_NOT, #3, ol
+        pks(1, A10, 0, s0, s0, 0) ; (delay slot)
+        nop()                   ; (delay slot)
+noo:    yld(s2, QB_BB)
+        alu s2, s0, s2, #OP_SUB
+        alu s2, s2, s14, #ASR
+        alu s2, s2, s14, #OP_SUB
+        yld(s1, QB_CM)
+        x18.and s3, s1, s2
+        ys(QB_CM)
+bdone:
+}
+
+; quant_all_bands (mono, decoder): bands CL_START .. CL_END - 1 into X:XS, their collapse
+; masks into Y:CB_CM. Needs the allocation (CB_PUL, CL_CODED, X:XC_BAL), tf_res, spread, the
+; seed at X:XQ_SH, XQ_SL.
+.macro celt_bands() {
+        ldi s1, #XQ_SH
+        amov(A5, s1)
+        ldi s1, #XQ_SL
+        amov(A6, s1)
+        yld(s1, CL_LM)
+        alu s2, s0, s1, #OP_SUB
+        alu s3, s2, s14, #ASR   ; M
+        ys(QB_M)
+        yld(s4, CL_TRANS)
+        ptst p3, s0, #EQ4, #PTST
+        jmp #IF_NOT, #3, sb
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        ldi s3, #1
+sb:     ys(QB_B0)
+        yld(s15, CL_START)
+        ebm(s3, s15)
+        ys(QB_NOFF)
+        ldi s3, #0
+        ys(QB_LOFF)
+        ldi s3, #1
+        ys(QB_UPD)
+        xget(s1, XC_BAL)
+        xput(XQ_BAL, s1)
+        yld(s1, CL_LEN)
+        ldi s2, #-6
+        alu s1, s2, s1, #ASR
+        yld(s2, CL_ACRSV)
+        alu s1, s1, s2, #OP_SUB
+        xput(XQ_TOT, s1)
+bl:     alu s3, s15, s0, #OP_ADD
+        ys(QB_I)
+        callx(rd_tellf_sub)
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        xput(XQ_TELL, s1)
+        yld(s15, QB_I)
+        yld(s4, CL_START)
+        alu s4, s15, s4, #OP_SUB
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, b0
+        xget(s2, XQ_BAL)        ; (delay slots)
+        alu s2, s2, s1, #OP_SUB
+        xput(XQ_BAL, s2)
+b0:     xget(s2, XQ_TOT)
+        alu s2, s2, s1, #OP_SUB
+        alu s2, s2, s14, #OP_SUB
+        xput(XQ_REM, s2)        ; remaining_bits
+        ; b = max(0, min(16383, rem + 1, pulses + sudiv(balance, min(3, coded - i))))
+        ldi s3, #0
+        yld(s9, CL_CODED)
+        alu s9, s9, s15, #OP_SUB
+        alu s4, s9, s0, #OP_ADD
+        ptst p3, s0, #LE4, #PTST
+        jmp #3, #3, bz
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        ldi s2, #3
+        smin(s9, s2)
+        xget(s1, XQ_BAL)
+        alu s2, s9, s0, #OP_ADD
+        sudiv()
+        cb_at(CB_PUL)
+        ldy s3, e6
+        alu s3, s3, s1, #OP_ADD
+        xget(s2, XQ_REM)
+        alu s2, s2, s14, #OP_ADD
+        smin(s3, s2)
+        ldi s2, #16383
+        smin(s3, s2)
+        relu(s3)
+bz:     ys(QB_BITS)
+        ; the band's place and width
+        ebm(s1, s15)
+        alu s2, s15, s14, #OP_ADD
+        ebm(s2, s2)
+        alu s3, s2, s1, #OP_SUB
+        ys(QB_N)
+        ldi s3, #XS
+        alu s3, s3, s1, #OP_ADD
+        ys(QB_LO)
+        ; lowband_offset = i when (lo >= n + M eBands[start] or i = start + 1) and (update_lowband
+        ; or lowband_offset = 0)
+        yld(s2, QB_N)
+        yld(s3, QB_NOFF)
+        alu s2, s2, s3, #OP_ADD
+        alu s4, s1, s2, #OP_SUB
+        ptst p3, s0, #LT4, #PTST
+        jmp #IF_NOT, #3, lo1
+        yld(s2, CL_START)       ; (delay slots)
+        alu s2, s2, s14, #OP_ADD
+        alu s4, s15, s2, #OP_SUB
+        ptst p3, s0, #EQ4, #PTST
+        jmp #IF_NOT, #3, lo2
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+lo1:    yld(s4, QB_UPD)
+        ptst p3, s0, #EQ4, #PTST
+        jmp #IF_NOT, #3, lo3
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        yld(s4, QB_LOFF)
+        ptst p3, s0, #EQ4, #PTST
+        jmp #IF_NOT, #3, lo2
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+lo3:        alu s3, s15, s0, #OP_ADD
+        ys(QB_LOFF)
+lo2:    ; special_hybrid_folding at start + 1: norm[n1 .. n2) = norm[2 n1 - n2 .. n1)
+        yld(s2, CL_START)
+        alu s2, s2, s14, #OP_ADD
+        alu s4, s15, s2, #OP_SUB
+        ptst p3, s0, #EQ4, #PTST
+        jmp #IF_NOT, #3, nhf
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        yld(s5, QB_NOFF)
+        ebm(s6, s2)
+        alu s6, s6, s5, #OP_SUB ; n1
+        alu s2, s2, s14, #OP_ADD
+        ebm(s7, s2)
+        alu s7, s7, s5, #OP_SUB
+        alu s7, s7, s6, #OP_SUB ; n2 (its offset less n1's)
+        alu s12, s7, s6, #OP_SUB ; n2 - n1
+        alu s4, s12, s0, #OP_ADD
+        ptst p3, s0, #LE4, #PTST
+        jmp #3, #3, nhf
+        ldi s1, #XNORM          ; (delay slot)
+        alu s2, s1, s6, #OP_ADD ; (delay slot)
+        amov(A10, s2)
+        alu s1, s2, s6, #OP_ADD
+        alu s1, s1, s7, #OP_SUB
+        amov(A9, s1)
+hfl:    pk(s1, A9, s0, s0, s0, 0, s0, s0, 0, 0)
+        alu s12, s12, s14, #OP_SUB
+        ptst p3, s0, #LE12, #PTST
+        jmp #IF_NOT, #3, hfl
+        pks(1, A10, 0, s0, s0, 0) ; (delay slot)
+        nop()                   ; (delay slot)
+nhf:    cb_at(CB_TF)
+        ldy s3, e6
+        ys(QB_TFC)
+        ; last: no lowband_out and no scratch
+        ldi s3, #-1
+        ys(QB_OUT)
+        ys(QB_SCR)
+        yld(s4, CL_END)
+        alu s4, s4, s14, #OP_SUB
+        alu s4, s15, s4, #OP_SUB
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, lst
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        ldi s1, #20
+        ebm(s1, s1)
+        ldi s3, #XS
+        alu s3, s3, s1, #OP_ADD
+        ys(QB_SCR)
+        yld(s3, QB_LO)
+        yld(s1, QB_NOFF)
+        alu s3, s3, s1, #OP_SUB
+        ldi s1, #XNORM - XS
+        alu s3, s3, s1, #OP_ADD
+        ys(QB_OUT)
+lst:    ; the lowband and the fill from the folded bands' masks
+        ldi s3, #-1
+        ys(QB_LB)
+        yld(s1, QB_B0)
+        alu s1, s0, s1, #OP_SUB
+        alu s3, s1, s14, #ASR
+        alu s3, s3, s14, #OP_SUB
+        ys(QB_FILL)
+        yld(s4, QB_LOFF)
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, nolb
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        ytst(CL_SPREAD, 3)
+        ptst p3, s0, #EQ4, #PTST
+        jmp #IF_NOT, #3, lb
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        ytst(QB_B0, 1)
+        ptst p3, s0, #EQ4, #PTST
+        jmp #IF_NOT, #3, lb
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        yld(s4, QB_TFC)
+        ptst p3, s0, #LT4, #PTST
+        jmp #IF_NOT, #3, nolb
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+lb:     yld(s9, QB_LOFF)
+        ebm(s1, s9)
+        yld(s2, QB_NOFF)
+        alu s1, s1, s2, #OP_SUB
+        yld(s3, QB_N)
+        alu s1, s1, s3, #OP_SUB
+        relu(s1)                ; effective_lowband
+        ldi s3, #XNORM
+        alu s3, s3, s1, #OP_ADD
+        ys(QB_LB)
+        alu s10, s1, s2, #OP_ADD ; effective_lowband + norm_offset
+        ; fold_start: down from lowband_offset while M eBands[fold_start] > that
+fs:     alu s9, s9, s14, #OP_SUB
+        ebm(s1, s9)
+        alu s4, s1, s10, #OP_SUB
+        ptst p3, s0, #LE4, #PTST
+        jmp #IF_NOT, #3, fs
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        yld(s3, QB_N)
+        alu s11, s10, s3, #OP_ADD
+        yld(s12, QB_LOFF)
+        ; fold_end: up from lowband_offset while < i and M eBands[fold_end] < that + N
+fe:     alu s4, s12, s15, #OP_SUB
+        ptst p3, s0, #LT4, #PTST
+        jmp #IF_NOT, #3, fed
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        ebm(s1, s12)
+        alu s4, s1, s11, #OP_SUB
+        ptst p3, s0, #LT4, #PTST
+        jmp #3, #3, fe
+        alu s12, s12, s14, #OP_ADD ; (delay slot)
+        nop()                   ; (delay slot)
+        alu s12, s12, s14, #OP_SUB
+fed:    ldi s3, #0
+fo:     ldi s1, #CB_CM - 1
+        alu s1, s1, s9, #OP_ADD
+        ealu e6, s1, #1, #5
+        ldy s1, e6
+        x18.or s3, s3, s1
+        alu s9, s9, s14, #OP_ADD
+        alu s4, s9, s12, #OP_SUB
+        ptst p3, s0, #LT4, #PTST
+        jmp #3, #3, fo
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        ys(QB_FILL)
+nolb:   qb_band()
+        yld(s15, QB_I)
+        yld(s3, QB_CM)
+        ldi s1, #255
+        x18.and s3, s3, s1
+        cb_at(CB_CM)
+        stk e6, s3
+        ; balance += pulses + tell; update_lowband = b > N << 3
+        cb_at(CB_PUL)
+        ldy s1, e6
+        xget(s2, XQ_TELL)
+        alu s1, s1, s2, #OP_ADD
+        xget(s2, XQ_BAL)
+        alu s1, s1, s2, #OP_ADD
+        xput(XQ_BAL, s1)
+        yld(s1, QB_N)
+        ldi s2, #-3
+        alu s1, s2, s1, #ASR
+        yld(s2, QB_BITS)
+        alu s4, s1, s2, #OP_SUB
+        ldi s3, #0
+        ptst p3, s0, #LT4, #PTST
+        jmp #IF_NOT, #3, up
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        ldi s3, #1
+up:     ys(QB_UPD)
+        cb_next(bl)
+}
+
+; dst = M eBands[idx] (idx a register, not s13). Uses s13, e6.
+.macro ebm(dst, idx) {
+        ldi s13, #YT_EB - 1
+        alu s13, s13, idx, #OP_ADD
+        ealu e6, s13, #1, #5
+        ldy dst, e6
+        yld(s13, CL_LM)
+        alu s13, s0, s13, #OP_SUB
+        alu dst, s13, dst, #ASR
+}

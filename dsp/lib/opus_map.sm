@@ -51,6 +51,13 @@
 .const XC_TOTAL = XV + 177      ; the allocation's total and psum, the balance after it
 .const XC_PSUM = XV + 178
 .const XC_BAL  = XV + 179
+.const XQ_TOT  = XV + 180       ; quant_all_bands (opus_bands.sm): total_bits, balance and
+.const XQ_BAL  = XV + 181       ; remaining_bits (1/8 bits), the band's tell
+.const XQ_REM  = XV + 182
+.const XQ_TELL = XV + 183
+.const XQ_SH   = XV + 184       ; the folding seed (st->rng), its high and low 16 bits
+.const XQ_SL   = XV + 185
+.const XQ_TT   = XV + 186       ; compute_theta's tell
 
 ; ---- Y, 16-bit words ----
 .const YV      = 0x0008         ; scalars, 0x08..0x7F (Y:0..6 are the ring's header and entry)
@@ -138,6 +145,63 @@
 .const YT2_END = YT2 + 489
 .const YT3     = 0x0F70
 .const YT_PVQR = YT3            ; PVQ U's rows 3..14: X:PVQU - 2 + 2 (pvq_u_row[a] - 525), at a
+.const CB_CM   = CB + 0x140     ; the collapse masks
+; quant_all_bands' scalars (opus_bands.sm), Y
+.const QB      = 0x0F80
+.const QB_M    = QB             ; M = 1 << LM, the frame's B, norm_offset, lowband_offset,
+.const QB_B0   = QB + 1         ; update_lowband
+.const QB_NOFF = QB + 2
+.const QB_LOFF = QB + 3
+.const QB_UPD  = QB + 4
+.const QB_I    = QB + 5         ; the band, its first coefficient, its width, its bits
+.const QB_LO   = QB + 6
+.const QB_N    = QB + 7
+.const QB_BITS = QB + 8
+.const QB_LB   = QB + 9         ; quant_band: the lowband's X address (-1: none), lowband_out's,
+.const QB_OUT  = QB + 10        ; lowband_scratch's, fill, tf_change
+.const QB_SCR  = QB + 11
+.const QB_FILL = QB + 12
+.const QB_TFC  = QB + 13
+.const QB_RECO = QB + 14        ; recombine, time_divide, B, n_b, B0, n_b0, long blocks, the mask
+.const QB_TD   = QB + 15
+.const QB_BB   = QB + 16
+.const QB_NB   = QB + 17
+.const QB_BB0  = QB + 18
+.const QB_NB0  = QB + 19
+.const QB_LONG = QB + 20
+.const QB_CM   = QB + 21
+.const QP_X    = QB + 24        ; quant_partition's arguments: x, n, b, B, lowband, LM, gain, fill
+.const QP_N    = QB + 25
+.const QP_BITS = QB + 26
+.const QP_B    = QB + 27
+.const QP_LB   = QB + 28
+.const QP_LM   = QB + 29
+.const QP_G    = QB + 30
+.const QP_FILL = QB + 31
+.const QP_SP   = QB + 32        ; the stack's top (X), the row of cache_bits
+.const QP_CROW = QB + 33
+.const QT_QN   = QB + 34        ; compute_theta: qn, itheta, imid, iside, delta, qalloc
+.const QT_ITH  = QB + 35
+.const QT_MID  = QB + 36
+.const QT_SIDE = QB + 37
+.const QT_DLT  = QB + 38
+.const QT_QAL  = QB + 39
+.const QT_FT   = QB + 40        ; the triangular pdf's ft, fs, fl
+.const QT_FS   = QB + 41
+.const QT_FL   = QB + 42
+.const QB_SAVE = QB + 43        ; a word kept across a leaf
+; quant_all_bands' tables (Y, dsp/opus_player.zig `stage`)
+.const YT_CIDX = 0x1000         ; cache_index (105)
+.const YT_CBITS = 0x1070        ; cache_bits (392)
+.const YT_EXP8 = 0x1200         ; compute_qn's exp2_table8 (8)
+.const YT_ORD  = 0x1208         ; ordery_table (30)
+.const YT_BIL  = 0x1228         ; bit_interleave (16), bit_deinterleave (16)
+.const YT_BDL  = 0x1238
+.const YT_SQN  = 0x1248         ; sqrt(n << 22) (celt_sqrt), n < 177
+.const YT4_END = 0x12F9
+.const YQS     = 0x1300         ; quant_partition's stack (opus_bands.sm): QF words a split, 5 deep
+.const QF      = 18
+.const YQS_END = 0x135A
 
 .const PKT     = 0x2380         ; the packet, two bytes a word, big-endian, to Y's top
 .const PKT_MAX = 1280           ; bytes
