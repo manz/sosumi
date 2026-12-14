@@ -74,6 +74,16 @@ pub fn stageState(st: *h.emu.State, gpa: std.mem.Allocator, si: *const twin.Silk
     const e: u5 = @intCast(31 - @clz(g) - 7);
     try putY(st, gpa, "SK_PGM", 0, @intCast(g >> e));
     try putY(st, gpa, "SK_PGE", 0, e);
+    // the resampler's state, the sample before the frame; the output at OUT
+    for (0..6) |k| {
+        const v = c.resampler.s_iir[k];
+        try putY(st, gpa, "SK_RIIR", 2 * k, v >> 16);
+        try putY(st, gpa, "SK_RIIR", 2 * k + 1, (v & 0xFFFF) - 32768);
+    }
+    for (0..16) |k| try putY(st, gpa, "SK_RDB", k, c.resampler.delay_buf[k]);
+    for (0..8) |k| try putY(st, gpa, "SK_RFIR", k, c.resampler.s_fir[k]);
+    try putY(st, gpa, "SK_SMID", 0, si.stereo.s_mid[1]);
+    try putY(st, gpa, "SK_OUTA", 0, @intCast(map.at("OUT")));
     for (0..3) |k| {
         try putY(st, gpa, "SK_VAD", k, @intFromBool(c.vad_flags[k]));
         try putY(st, gpa, "SK_LBRR", k, @intFromBool(c.lbrr_flags[k]));
@@ -141,7 +151,17 @@ fn expectCore(st: *h.emu.State, s: *const twin.Snap, len: usize) !void {
     try expectEq(0, getY(st, "SK_FFAR", 0), "first_frame_after_reset", 0);
 }
 
-const Check = enum { entropy, params, core };
+/// Checks the 48 kHz output and the resampler's state after it (resampler.zig run).
+fn expectOut(st: *h.emu.State, s: *const twin.Snap, len: usize) !void {
+    const r = &s.rs_after;
+    for (0..6) |k| try expectEq(r.s_iir[k], get2(st, "SK_RIIR", k), "s_iir", k);
+    for (0..16) |k| try expectEq(r.delay_buf[k], getY(st, "SK_RDB", k), "delay_buf", k);
+    for (0..8) |k| try expectEq(r.s_fir[k], getY(st, "SK_RFIR", k), "s_fir", k);
+    try expectEq(s.xq[len - 1], getY(st, "SK_SMID", 0), "s_mid", 1);
+    for (0..s.n_out) |k| try expectEq(s.out[k], getY(st, "OUT", k), "out", k);
+}
+
+const Check = enum { entropy, params, core, out };
 
 fn runFile(gpa: std.mem.Allocator, prog: []const u32, bytes: []const u8, worst: *u64, check: Check) !usize {
     const pkts = try pk.split(gpa, bytes);
@@ -175,6 +195,7 @@ fn runFile(gpa: std.mem.Allocator, prog: []const u32, bytes: []const u8, worst: 
             },
             .params => try expectParams(&st, s, si.ch[0].ps.nb_subfr, s.ps_idx.lpc_order),
             .core => try expectCore(&st, s, si.ch[0].frame_length),
+            .out => try expectOut(&st, s, si.ch[0].frame_length),
         }
     }
     return cs.len;
@@ -235,4 +256,26 @@ test "silk_core synthesizes the frame and keeps its state as the twin" {
     const base = try h.assemble(gpa, progSrc(""));
     defer gpa.free(base);
     std.debug.print("silk_core: {d} syllables over the bare program\n", .{prog.len - base.len});
+}
+
+test "silk_resample makes the twin's 48 kHz output and resampler state" {
+    const gpa = testing.allocator;
+    const prog = try h.assemble(gpa, progSrc(
+        \\        silk_setup()
+        \\        silk_entropy()
+        \\        silk_params()
+        \\        silk_core()
+        \\        silk_resample()
+        \\
+    ));
+    defer gpa.free(prog);
+    var worst: u64 = 0;
+    inline for (.{ "silk_wb.pkts", "silk_wb10.pkts", "silk_wb60.pkts", "modes.pkts", "silk_nb.pkts", "silk_mb.pkts" }) |f| {
+        const n = try runFile(gpa, prog, @embedFile(f), &worst, .out);
+        std.debug.print("silk_resample {s}: {d} calls\n", .{ f, n });
+    }
+    std.debug.print("silk_resample: worst {d} bundles\n", .{worst});
+    const base = try h.assemble(gpa, progSrc(""));
+    defer gpa.free(base);
+    std.debug.print("silk_resample: {d} syllables over the bare program\n", .{prog.len - base.len});
 }
