@@ -1,6 +1,6 @@
 //! Decodes Opus with the reference model to interleaved s16le at 48 kHz.
 //!
-//!     opusdec in.m4a out.s16 [--count]
+//!     opusdec in.m4a out.s16 [--count] [--dump=out.pkts [--from=N] [--count=N]]
 //!     opusdec --demo in.bit out.s16 [--mono]
 //!
 //! An .m4a holds Opus in MP4 (Xiph's Opus in ISOBMFF, ref/mp4.zig): the dOps box gives the
@@ -9,7 +9,10 @@
 //! a 4-byte big-endian length, the 4-byte encoder final range, the payload), as the RFC 8251
 //! test vectors are stored, decodes to stereo (--mono: mono) and checks every packet's final
 //! range. --count prints the per-frame operation counts of ref/opus/count.zig by mode and
-//! frame size.
+//! frame size. --dump writes packets from..from + count (all by default) for the sm1 program,
+//! in `x17 play -p`'s framing (per packet a little-endian u32 length, then the bytes): each
+//! packet's bytes are its length as two big-endian bytes, then the packet (specs/opus.md, "sm1
+//! program"), since the host passes no length the program can read (questions.md Q37).
 const std = @import("std");
 const opus = @import("opus");
 const mp4 = @import("ref").mp4;
@@ -21,6 +24,7 @@ pub fn main(init: std.process.Init) !void {
     var demo = false;
     var mono = false;
     var counts = false;
+    var dump: Dump = .{};
     var paths: [2][]const u8 = undefined;
     var np: usize = 0;
     for (args[1..]) |a| {
@@ -30,13 +34,19 @@ pub fn main(init: std.process.Init) !void {
             mono = true;
         } else if (std.mem.eql(u8, a, "--count")) {
             counts = true;
+        } else if (std.mem.startsWith(u8, a, "--dump=")) {
+            dump.path = a["--dump=".len..];
+        } else if (std.mem.startsWith(u8, a, "--from=")) {
+            dump.from = try std.fmt.parseInt(usize, a["--from=".len..], 10);
+        } else if (std.mem.startsWith(u8, a, "--count=")) {
+            dump.count = try std.fmt.parseInt(usize, a["--count=".len..], 10);
         } else if (np < 2) {
             paths[np] = a;
             np += 1;
         }
     }
     if (np != 2) {
-        std.debug.print("usage: opusdec in.m4a out.s16 [--count] | opusdec --demo in.bit out.s16 [--mono]\n", .{});
+        std.debug.print("usage: opusdec in.m4a out.s16 [--count] [--dump=out.pkts [--from=N] [--count=N]] | opusdec --demo in.bit out.s16 [--mono]\n", .{});
         std.process.exit(2);
     }
     const cwd = std.Io.Dir.cwd();
@@ -44,8 +54,10 @@ pub fn main(init: std.process.Init) !void {
     defer gpa.free(file);
     var out: std.ArrayList(u8) = .empty;
     defer out.deinit(gpa);
-    const ok = if (demo) try decodeDemo(gpa, file, &out, if (mono) 1 else 2) else try decodeMp4(gpa, file, &out, counts);
+    defer dump.out.deinit(gpa);
+    const ok = if (demo) try decodeDemo(gpa, file, &out, if (mono) 1 else 2) else try decodeMp4(gpa, file, &out, counts, &dump);
     try cwd.writeFile(io, .{ .sub_path = paths[1], .data = out.items });
+    if (dump.path) |p| try cwd.writeFile(io, .{ .sub_path = p, .data = dump.out.items });
     if (!ok) std.process.exit(1);
 }
 
@@ -125,8 +137,25 @@ fn printTallies(tallies: *const [64]Tally) void {
     }
 }
 
+/// --dump's packets.
+const Dump = struct {
+    path: ?[]const u8 = null,
+    from: usize = 0,
+    count: usize = std.math.maxInt(usize),
+    out: std.ArrayList(u8) = .empty,
+
+    fn add(self: *Dump, gpa: std.mem.Allocator, i: usize, data: []const u8) !void {
+        if (self.path == null or i < self.from or i - self.from >= self.count) return;
+        var n: [4]u8 = undefined;
+        std.mem.writeInt(u32, &n, @intCast(data.len + 2), .little);
+        try self.out.appendSlice(gpa, &n);
+        try self.out.appendSlice(gpa, &.{ @intCast(data.len >> 8 & 0xFF), @intCast(data.len & 0xFF) });
+        try self.out.appendSlice(gpa, data);
+    }
+};
+
 /// Opus in MP4. Returns whether every packet decoded.
-fn decodeMp4(gpa: std.mem.Allocator, file: []u8, out: *std.ArrayList(u8), counts: bool) !bool {
+fn decodeMp4(gpa: std.mem.Allocator, file: []u8, out: *std.ArrayList(u8), counts: bool, dump: *Dump) !bool {
     var packets = try mp4.Packets.init(file);
     const t = &packets.t;
     if (t.codec != .opus) return error.NotOpus;
@@ -147,6 +176,7 @@ fn decodeMp4(gpa: std.mem.Allocator, file: []u8, out: *std.ArrayList(u8), counts
     var last_n: usize = 960;
     var tallies: [64]Tally = @splat(.{});
     while (try packets.next()) |data| {
+        try dump.add(gpa, n_packets, data);
         n_packets += 1;
         opus.count.reset();
         const n = dec.decode(data, &pcm) catch |e| blk: {

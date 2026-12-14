@@ -18,4 +18,6 @@ test {
     _ = @import("test/mp3_player.zig");
     _ = @import("mp3/tables.zig");
     _ = @import("test/size.zig");
+    _ = @import("test/opus_rd.zig");
+    _ = @import("test/opus.zig");
 }

@@ -3,7 +3,8 @@
 Status: reference model working. `ref/opus/` decodes every RFC 8251 test vector with every
 packet's final range matching the encoder's, and passes `opus_compare` on all 12 vectors in
 mono and stereo. It is written at sm1's widths (24-bit words, 48-bit accumulator), with no
-floating point and no 64-bit value in the decode path. Nothing runs on sm1 yet. Whether the
+floating point and no 64-bit value in the decode path. On sm1 the packet path and the range
+decoder run ("sm1 program"). Whether the
 device can take 48 kHz output is `specs/questions.md` Q39.
 
 ## Goal and boundary
@@ -168,11 +169,79 @@ checked with `opusdec --demo` and `opuscompare`.
    two-word helpers against 64-bit arithmetic, dOps and trimming, and six packets each of SILK,
    hybrid and CELT from the RFC vectors checked against their final ranges.
 
+## sm1 program
+
+Status: the packet path and the range decoder run on sm1 (**MEASURED** in x17); the CELT and
+SILK stages do not yet, so every packet is silence of its length. `zig build sm1` builds
+`zig-out/sm1/opus.x17i` (`dsp/opus_player.zig`, `tools/sm1image opus`).
+
+### Host contract
+
+- Mode 3 (fact 960, 961): X 0..0x20FF, Y 0..0x227F and the window Y:0x2400..0x267F, which only
+  DSP stores reach. One output slot of 960 stereo frames at Y:0x80 (1920 words), the ring's
+  table at Y:0..4 and the entry at Y:5, 6, as ALAC's image (Q33). Output is 48 kHz s16
+  interleaved stereo, a mono stream on both sides.
+- Input: the host's parameter block carries no length the program can read (Q37; fact 788's
+  word is OPEN), so each packet travels behind its own length: two big-endian bytes, then the
+  packet. `opusdec --dump=out.pkts` writes that, in `x17 play -p`'s framing. The program reads
+  every byte of it with x16.getb (never past the count, fact 784) and stores the packet two
+  bytes a word, big-endian, at Y:0x2400 (PKT, at most 1280 bytes; a longer packet is read and
+  dropped, and is silence).
+- Configure words: `x17 play --mode 3 -y 0xFD80=0x1F -y 0xFD82=16 -y 0xFD83=40 -y 0xFD84=14
+  -y 0xFD85=10` is the harness's; the program reads none of them. The stream's sample rate and
+  channel count come from the packets' TOC bytes.
+- No packet loss concealment, FEC or DTX: an invalid packet is 20 ms of silence, a packet the
+  build does not decode is silence of its length (the slot holds at most 20 ms).
+
+### Loudness
+
+No soft clipping on sm1 (libopus's fixed decoder has none, "Validation" 3). Streams for the
+device are normalised at encode instead, with ffmpeg's `loudnorm=I=-16:TP=-1.5` before
+`libopus`, which leaves the decoded peaks below full scale.
+
+### Memory map
+
+`dsp/lib/opus_map.sm` holds it; tests and the image stage memory through `dsp/map.zig`.
+
+| Memory | Range | Contents |
+|---|---|---|
+| X | 0x0000..0x0877 | CELT synthesis memory (2048 + 120 words, Q6) |
+| X | 0x0878..0x0C37 | CELT shapes, then MDCT coefficients (960) |
+| X | 0x0C38..0x0EA7 | CELT folding copy (624) |
+| X | 0x0EA8..0x0F57 | PVQ pulses (176) |
+| X | 0x0878..0x11D7 | SILK per-frame scratch, over the CELT scratch (2400) |
+| X | 0x11D8..0x1A47 | MDCT tables: twiddles for 1920 and 240, the window, FFT twiddles |
+| X | 0x1A48..0x201F | PVQ U(n, k), rows 3..14 as two-word values |
+| X | 0x2020..0x20FF | scalars: the range decoder (RS), the redundant frame's save, ec_tell_frac's thresholds |
+| Y | 0x0000..0x0007 | the ring's header and entry |
+| Y | 0x0008..0x007F | scalars |
+| Y | 0x0080..0x07FF | the output slot |
+| Y | 0x0800..0x227F | tables, one byte or word a word; energies; SILK output history; the resampler |
+| Y | 0x2400..0x267F | the packet |
+
+### Range decoder
+
+`dsp/lib/opus_rd.sm`: rng and val as two words each, w = h 2^15 + l with 0 <= l < 2^15, so
+both halves are positive in a 24-bit word; ec_decode's divisions by restoring steps (one over
+33 bits for rng / ft, one adaptive for val / ext). Raw bits are read from the end by bit
+position instead of libopus's 32-bit window (the same bits: a frame's storage does not change
+after its first raw read). The leaves are subroutines (one call level); ec_dec_uint and
+ec_laplace_decode are main-code macros over them.
+
+### Twin and tests
+
+The oracle already computes at sm1's widths, so the twin is the oracle itself plus the
+layout of its state in sm1 memory. `ref/opus/range.zig` reports every top-level operation to
+a diagnostics tracer (like `count.zig`); `dsp/test/opus_rd.zig` decodes 160 packets of the
+podcast clip (`testdata/opus/modes.pkts`: hybrid, CELT and the redundant frames of the
+switches between them) with the oracle, replays every operation in order on sm1 and checks
+each result and rng, val after it: 42,864 operations, all equal.
+
 ## Open questions
 
 - Q39: does the device's audio path accept 48 kHz, or must Opus output be resampled (to
   44.1 kHz) on sm1 or the host?
-- Soft clipping, above.
+- Soft clipping: decided against on sm1, see "sm1 program".
 - Loss concealment: the device's behaviour on a missing packet is not defined here.
 
 ## References

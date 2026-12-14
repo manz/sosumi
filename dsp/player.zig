@@ -10,6 +10,7 @@ const map = @import("map.zig");
 pub const emu = h.emu;
 pub const aac = @import("aac_player.zig");
 pub const mp3 = @import("mp3_player.zig");
+pub const opus = @import("opus_player.zig");
 
 const pk_n = map.at("PK_N");
 const pk_status = map.at("PK_ST");

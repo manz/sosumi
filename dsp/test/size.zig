@@ -35,3 +35,16 @@ test "aac_packet fits program memory" {
         return e;
     };
 }
+
+test "opus_packet fits program memory" {
+    const gpa = std.testing.allocator;
+    var src: std.Io.Writer.Allocating = .init(gpa);
+    defer src.deinit();
+    try @import("../opus_player.zig").program(&src.writer, "lib");
+    const prog = try h.assemble(gpa, src.written());
+    defer gpa.free(prog);
+    std.testing.expect(prog.len <= budget) catch |e| {
+        std.log.err("opus_packet: {d} syllables", .{prog.len});
+        return e;
+    };
+}

@@ -1,0 +1,75 @@
+//! dsp/lib/opus.sm's packet path: the in-band length, the bytes into Y:PKT, the TOC and
+//! framing, one output slot per packet (specs/opus.md, "sm1 program").
+const std = @import("std");
+const h = @import("../harness.zig");
+const map = @import("../map.zig");
+const player = @import("../opus_player.zig");
+const pk = @import("opus_pkts.zig");
+
+const testing = std.testing;
+
+fn assembleProgram(gpa: std.mem.Allocator) ![]u32 {
+    var src: std.Io.Writer.Allocating = .init(gpa);
+    defer src.deinit();
+    try player.program(&src.writer, "lib");
+    return h.assemble(gpa, src.written());
+}
+
+/// Runs one packet (its two length bytes, then `data`) and returns the slot's length in words.
+fn run(gpa: std.mem.Allocator, st: *h.emu.State, prog: []const u32, data: []const u8) !u32 {
+    var b: std.ArrayList(u8) = .empty;
+    defer b.deinit(gpa);
+    try b.appendSlice(gpa, &.{ @intCast(data.len >> 8), @intCast(data.len & 0xFF) });
+    try b.appendSlice(gpa, data);
+    try h.stagePacket(gpa, st, b.items);
+    _ = try h.emu.runFrom(gpa, st, prog, 0, 1 << 24);
+    try testing.expect(st.halted);
+    return st.getY(map.at("RING_E") + 1) orelse 0xDEAD;
+}
+
+test "opus_packet stores the packet and gives one slot of its length" {
+    const gpa = testing.allocator;
+    const prog = try assembleProgram(gpa);
+    defer gpa.free(prog);
+    var st: h.emu.State = .{};
+    defer st.deinit(gpa);
+    try player.stage(&st, gpa);
+    try h.putY(&st, gpa, map.at("OPUS_ON"), 0);
+
+    const pkts = try pk.split(gpa, @embedFile("modes.pkts"));
+    defer gpa.free(pkts);
+    for (pkts[0..20]) |p| {
+        try testing.expectEqual(@as(u32, 1920), try run(gpa, &st, prog, p));
+        try testing.expectEqual(@as(u32, @intCast(p.len)), st.getY(map.at("OPK_LEN")).?);
+        try testing.expectEqual(@as(u32, 960), st.getY(map.at("OPK_FS")).?);
+        try testing.expectEqual(@as(u32, 1), st.getY(map.at("OPK_NF")).?);
+        for (0..p.len) |i| {
+            const w = st.getY(map.at("PKT") + @as(u32, @intCast(i / 2))).?;
+            try testing.expectEqual(p[i], @as(u8, @truncate(if (i & 1 == 0) w >> 8 else w)));
+        }
+    }
+    // the framings and sizes of RFC 6716 3 (frame size x frames, at most a slot; else 20 ms)
+    const cases = [_]struct { data: []const u8, words: u32, st: u32 }{
+        .{ .data = &.{ 16 << 3, 0xAA }, .words = 240, .st = 3 }, // CELT NB 2.5 ms
+        .{ .data = &.{ 19 << 3 | 1, 1, 2 }, .words = 1920, .st = 3 }, // CELT 20 ms x 2: over a slot, 20 ms
+        .{ .data = &.{ 12 << 3 | 2, 0 }, .words = 1920, .st = 3 }, // hybrid SWB 10 ms x 2
+        .{ .data = &.{ 0 << 3 | 3, 2 }, .words = 1920, .st = 3 }, // SILK NB 10 ms x 2
+        .{ .data = &.{3 << 3}, .words = 1920, .st = 3 }, // SILK 60 ms: over a slot, 20 ms
+        .{ .data = &.{ 17 << 3 | 3, 0x03, 0, 0 }, .words = 3 * 240 * 2, .st = 3 }, // CELT 5 ms x 3
+        .{ .data = &.{17 << 3 | 3}, .words = 1920, .st = 2 }, // code 3 without its count
+        .{ .data = &.{}, .words = 1920, .st = 2 }, // empty
+    };
+    for (cases) |c| {
+        const words = try run(gpa, &st, prog, c.data);
+        testing.expectEqual(c.words, words) catch |e| {
+            std.debug.print("toc {x}: {d} words\n", .{ if (c.data.len > 0) c.data[0] else 0, words });
+            return e;
+        };
+        try testing.expectEqual(c.st, st.getY(map.at("OPK_ST")).?);
+    }
+    // a packet over PKT_MAX is read through and dropped: the next one still frames
+    const long: [1400]u8 = @splat(16 << 3);
+    _ = try run(gpa, &st, prog, &long);
+    try testing.expectEqual(@as(u32, 1), st.getY(map.at("OPK_ST")).?);
+    try testing.expectEqual(@as(u32, 240), try run(gpa, &st, prog, &.{ 16 << 3, 0xAA }));
+}

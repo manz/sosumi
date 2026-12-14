@@ -29,6 +29,10 @@ pub const libs = [_]struct { path: []const u8, text: []const u8 }{
     .{ .path = "lib/unmix.sm", .text = @embedFile("lib/unmix.sm") },
     .{ .path = "lib/alac.sm", .text = @embedFile("lib/alac.sm") },
     .{ .path = "lib/mp3.sm", .text = @embedFile("lib/mp3.sm") },
+    .{ .path = "lib/opus_map.sm", .text = @embedFile("lib/opus_map.sm") },
+    .{ .path = "lib/opus_rd.sm", .text = @embedFile("lib/opus_rd.sm") },
+    .{ .path = "lib/opus_rds.sm", .text = @embedFile("lib/opus_rds.sm") },
+    .{ .path = "lib/opus.sm", .text = @embedFile("lib/opus.sm") },
 };
 
 fn load(ctx: ?*anyopaque, gpa: std.mem.Allocator, path: []const u8) anyerror!?[]u8 {

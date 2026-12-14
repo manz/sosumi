@@ -1,0 +1,63 @@
+#!/bin/sh
+# Builds the sm1 decoder's Opus packet fixtures (testdata/opus/*.pkts) from synthetic signals:
+# ffmpeg's lavfi sources, encoded by ffmpeg's libopus, cut by `opusdec --dump`. Packet files
+# are concatenations of `x17 play -p` framing, so a fixture may join two encodes.
+set -eu
+cd "$(dirname "$0")/../.."
+O=testdata/opus
+T=$(mktemp -d)
+trap 'rm -rf "$T"' EXIT
+F="ffmpeg -hide_banner -loglevel error -y"
+zig build -Doptimize=ReleaseFast
+OD=zig-out/bin/opusdec
+
+# voice: a sum of 32 harmonics of a gliding pitch, each weighted by three formants (two of them
+# moving), under a syllable envelope with pauses, plus a faint hiss above 4 kHz; music: a chord
+# with vibrato over pink noise
+E="st(0,120*t-25/(2*PI*0.9)*cos(2*PI*0.9*t)+10/(2*PI*2.3)*sin(2*PI*2.3*t));st(1,120+25*sin(2*PI*0.9*t)+10*cos(2*PI*2.3*t));st(2,550+250*sin(2*PI*3.1*t));st(3,1500+600*sin(2*PI*2.2*t+1));st(4,gt(sin(2*PI*0.37*t),-0.5)*pow(max(0,sin(2*PI*4.3*t)),0.6));0.12*ld(4)*(0"
+for k in $(seq 32); do
+  E="$E+(exp(-pow(($k*ld(1)-ld(2))/120,2))+0.5*exp(-pow(($k*ld(1)-ld(3))/180,2))+0.25*exp(-pow(($k*ld(1)-2700)/250,2))+0.02)*sin(2*PI*$k*ld(0))"
+done
+$F -f lavfi -i "aevalsrc='$E)':s=48000:d=8" \
+  -f lavfi -i "anoisesrc=color=white:amplitude=0.02:sample_rate=48000:seed=5:d=8" \
+  -filter_complex "[1]highpass=f=4000,highpass=f=4000[h];[0][h]amix=inputs=2:normalize=0" $T/voice.wav
+$F -f lavfi -i "aevalsrc='0.25*sin(2*PI*220*t+3*sin(2*PI*5*t))+0.2*sin(2*PI*330*t)+0.15*sin(2*PI*495*t)+0.1*sin(2*PI*1760*t)':s=48000:d=8" \
+  -f lavfi -i "anoisesrc=color=pink:amplitude=0.15:sample_rate=48000:seed=7:d=8" \
+  -filter_complex "amix=inputs=2:normalize=0" $T/music.wav
+$F -i $T/voice.wav -i $T/music.wav -filter_complex \
+  "[0]atrim=0:2,asetpts=N/SR/TB[a];[1]atrim=0:1.6,asetpts=N/SR/TB[b];[0]atrim=2:5,asetpts=N/SR/TB[c];[a][b][c]concat=n=3:v=0:a=1" $T/switch.wav
+
+enc() { # name source [encoder options]
+  n=$1; s=$2; shift 2
+  $F -i $T/$s.wav -ac 1 -c:a libopus "$@" -f mp4 $T/$n.m4a
+}
+cut() { # encode from count out
+  $OD $T/$1.m4a $T/x.s16 --dump=$3 --from=$2 --count=$4 > /dev/null
+}
+# hybrid FB, CELT FB, hybrid FB: the encoder's redundant CELT frames at both switches
+enc switch switch -b:a 24k -application audio
+cut switch 106 $O/modes.pkts 160
+# CELT only at 2.5 ms (NB, then FB from a second encode), 5 and 10 ms (FB)
+enc lm0nb music -b:a 24k -application lowdelay -frame_duration 2.5
+enc lm0fb music -b:a 48k -application lowdelay -frame_duration 2.5
+cut lm0nb 400 $T/a.pkts 240
+cut lm0fb 400 $T/b.pkts 240
+cat $T/a.pkts $T/b.pkts > $O/celt_lm0.pkts
+enc lm1 music -b:a 24k -application lowdelay -frame_duration 5
+cut lm1 200 $O/celt_lm1.pkts 240
+enc lm2 music -b:a 24k -application lowdelay -frame_duration 10
+cut lm2 100 $O/celt_lm2.pkts 120
+# SILK only: NB, MB, WB (with LBRR frames), WB at 10 and 60 ms
+enc nb voice -b:a 6k -application voip
+cut nb 100 $O/silk_nb.pkts 60
+enc mb voice -b:a 9k -cutoff 6000 -application voip
+cut mb 100 $O/silk_mb.pkts 60
+enc wb voice -b:a 24k -cutoff 8000 -application voip -packet_loss 20 -fec 1
+cut wb 100 $O/silk_wb.pkts 80
+enc wb10 voice -b:a 16k -cutoff 8000 -application voip -frame_duration 10
+cut wb10 200 $O/silk_wb10.pkts 60
+enc wb60 voice -b:a 16k -cutoff 8000 -application voip -frame_duration 60
+cut wb60 30 $O/silk_wb60.pkts 20
+# testdata/opus/silk_dc.pkts (an LPC filter whose DC response sum passes 16 bits) is not rebuilt
+# here: it came from an unseeded noise source, anoisesrc=r=48000:a=0.3 through three 6 kHz
+# high-passes, 2 s, libopus -application voip -b:a 16k -bandwidth wideband

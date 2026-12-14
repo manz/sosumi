@@ -1,0 +1,63 @@
+; The Opus program's memory map and conventions (specs/opus.md, "sm1 program").
+; Mode 3's maps (fact 960, 961): X 0..0x20FF (24-bit), Y 0..0x227F (16-bit), the Y window
+; 0x2400..0x267F (16-bit through DSP stores, no .ydata), the host's Y:0xFD80..0xFDFF.
+;
+; Registers: s0 reads 0; s14 = 1 everywhere (lib/bitcore.sm's constant); s15 belongs to the
+; main code: no leaf touches it. Leaves (called with x00.ctl, one level, never nested) may use
+; s1..s13, A2, A3, e6, e7 and p3, and say what else. Tests use only p3 and p5, on s4, s8, s12.
+;
+; 32-bit libopus quantities (range coder state, PVQ indices) are two words, w = h 2^15 + l
+; with 0 <= l < 2^15 ("hi/lo15"): both halves fit a 24-bit word with room, and l is a
+; positive 16-bit value wherever it is stored.
+
+; ---- X, 24-bit words ----
+.const DM      = 0x0000         ; CELT synthesis memory, 2048 + 120 words (decode_mem, Q6)
+.const DM_LEN  = 2168
+.const XS      = 0x0878         ; CELT shapes, then MDCT coefficients (960)
+.const XNORM   = 0x0C38         ; CELT folding copy (624)
+.const XIY     = 0x0EA8         ; PVQ pulses (176)
+.const XSILK   = 0x0878         ; SILK per-frame scratch over the CELT scratch (2400 words)
+.const XSILK_END = 0x11D8
+.const TRIG1920 = 0x11D8        ; cos(2 pi (i + 1/8) / 1920), i < 960, Q23
+.const TRIG240 = 0x1598         ; the same for 240, i < 120
+.const WINDOW  = 0x1610         ; the MDCT window, 120 Q23 words
+.const TWID    = 0x1688         ; exp(-2 pi i k / 480), 480 (re, im) pairs, Q23
+.const PVQU    = 0x1A48         ; U(n, k) rows 3..14 as hi/lo15 pairs (pvq_u_data[525..])
+.const PVQU_LEN = 1494
+.const XV      = 0x2020         ; scalars, 224 words to 0x20FF
+.const RS      = XV             ; the range decoder, 12 words (opus_rd.sm)
+.const RS_RH   = RS             ; rng >> 15
+.const RS_RL   = RS + 1         ; rng & 0x7FFF
+.const RS_VH   = RS + 2         ; val, the same split
+.const RS_VL   = RS + 3
+.const RS_EH   = RS + 4         ; ext (ec_decode's rng / ft), the same split
+.const RS_EL   = RS + 5
+.const RS_REM  = RS + 6         ; the last byte read from the front
+.const RS_OFFS = RS + 7         ; bytes read from the front
+.const RS_STOR = RS + 8         ; the frame's bytes (storage)
+.const RS_NBT  = RS + 9         ; nbits_total
+.const RS_EBIT = RS + 10        ; raw bits read from the end
+.const RS_FB   = RS + 11        ; the frame's first byte in the packet buffer
+.const RS_RET  = RS + 12        ; 2 words: the leaves' values across normalize
+.const RS_SAVE = RS + 16        ; 12 words: the main frame's decoder while a redundant one runs
+.const RD_CORR = RS + 28        ; ec_tell_frac's 8 thresholds
+.const RD_FT1H = RS + 36        ; rd_uint: ft - 1 (hi/lo15, the caller's), ftb, the symbol's ft
+.const RD_FT1L = RS + 37
+.const RD_FTB  = RS + 38
+.const RD_UFT  = RS + 39
+.const RD_US   = RS + 40        ; rd_uint: the symbol
+.const RD_UH   = RS + 41        ; rd_uint: the value (hi/lo15)
+.const RD_UL   = RS + 42
+.const RD_LFS  = RS + 43        ; rd_lap: fs, then the value
+.const RD_LDEC = RS + 44        ; rd_lap: decay
+
+; ---- Y, 16-bit words ----
+.const YV      = 0x0008         ; scalars, 0x08..0x7F (Y:0..6 are the ring's header and entry)
+.const OPUS_ON = 0x0008         ; the stream enable's flag (lib/stream.sm), 0 after the init pass
+.const OPK_LEN  = 0x0009         ; the packet's bytes
+.const OPK_ST   = 0x000A         ; status: 0 ok, else why the packet is silence
+.const OUT     = 0x0080         ; the ring's one slot: 960 stereo frames (1920 words)
+.const OUT_LEN = 1920
+.const YT      = 0x0800         ; tables (dsp/opus_player.zig `stage`)
+.const PKT     = 0x2400         ; the packet, two bytes a word, big-endian (the Y window)
+.const PKT_MAX = 1280           ; bytes

@@ -32,6 +32,7 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
         .imports = &.{
             .{ .name = "ref", .module = ref_mod },
+            .{ .name = "opus", .module = opus_mod },
             .{ .name = "asm", .module = x17.module("asm") },
             .{ .name = "emu", .module = x17.module("emu") },
             .{ .name = "host", .module = x17.module("host") },
@@ -51,6 +52,10 @@ pub fn build(b: *std.Build) void {
     // whole MP3 files, cut into frames by the test, for the MP3 program's tests
     for ([_][]const u8{ "clicks.vbr.mp3", "mono.cbr.mp3", "clicks.m2.mp3", "clicks.m25_8k.mp3", "heavy.cbr.mp3" }) |file| {
         dsp_t.root_module.addAnonymousImport(file, .{ .root_source_file = b.path(b.fmt("testdata/{s}", .{file})) });
+    }
+    // Opus packets opusdec dumped (each behind its two-byte length), for the Opus program's tests
+    for ([_][]const u8{"modes.pkts"}) |file| {
+        dsp_t.root_module.addAnonymousImport(file, .{ .root_source_file = b.path(b.fmt("testdata/opus/{s}", .{file})) });
     }
     test_step.dependOn(&b.addRunArtifact(dsp_t).step);
 
@@ -90,8 +95,8 @@ pub fn build(b: *std.Build) void {
             .imports = &.{.{ .name = "dsp", .module = dspplay.root_module.import_table.get("dsp").? }},
         }),
     });
-    const sm1 = b.step("sm1", "Build zig-out/sm1/{aac,mp3,alac}.x17i, the decoders' x17 images");
-    for ([_][]const u8{ "aac", "mp3", "alac" }) |codec| {
+    const sm1 = b.step("sm1", "Build zig-out/sm1/{aac,mp3,alac,opus}.x17i, the decoders' x17 images");
+    for ([_][]const u8{ "aac", "mp3", "alac", "opus" }) |codec| {
         const gen = b.addRunArtifact(sm1image);
         gen.addArg(codec);
         gen.addDirectoryArg(b.path("dsp/lib"));
