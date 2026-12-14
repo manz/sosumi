@@ -84,7 +84,8 @@ pub fn stage(st: *h.emu.State, gpa: std.mem.Allocator) !void {
     try putBytes(st, gpa, map.at("YT_BIL"), &bit_interleave);
     try putBytes(st, gpa, map.at("YT_BDL"), &bit_deinterleave);
     for (0..177) |n| try h.putY(st, gpa, map.at("YT_SQN") + @as(u32, @intCast(n)), @intCast(opus.mathops.sqrt(@as(opus.fx.Acc, @intCast(n)) << 22)));
-    std.debug.assert(map.at("YT_SQN") + 177 == map.at("YT4_END"));
+    for (ct.e_means[0..21], 0..) |v, k| try h.putY(st, gpa, map.at("YT_EMEANS") + @as(u32, @intCast(k)), v);
+    std.debug.assert(map.at("YT_EMEANS") + 21 == map.at("YT4_END"));
 }
 
 const exp2_table8 = [8]i32{ 16384, 17866, 19483, 21247, 23170, 25267, 27554, 30048 };

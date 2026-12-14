@@ -58,6 +58,7 @@
 .const XQ_SH   = XV + 184       ; the folding seed (st->rng), its high and low 16 bits
 .const XQ_SL   = XV + 185
 .const XQ_TT   = XV + 186       ; compute_theta's tell
+.const XD_E    = XV + 187       ; denormalise's block exponent: X:XS = freq 2^XD_E (Q12 units)
 
 ; ---- Y, 16-bit words ----
 .const YV      = 0x0008         ; scalars, 0x08..0x7F (Y:0..6 are the ring's header and entry)
@@ -190,6 +191,17 @@
 .const QT_FS   = QB + 41
 .const QT_FL   = QB + 42
 .const QB_SAVE = QB + 43        ; a word kept across a leaf
+.const QA_N0   = QB + 44        ; anti_collapse: the band's width, X address, 1 / sqrt(N0 << LM),
+.const QA_X    = QB + 45        ; its shift, thresh, the noise level r, the block, renormalise
+.const QA_SQ   = QB + 46
+.const QA_SH   = QB + 47
+.const QA_TH   = QB + 48
+.const QA_R    = QB + 49
+.const QA_K    = QB + 50
+.const QA_REN  = QB + 51
+.const QD_MIN  = QB + 52        ; denormalise: the smallest shift of a band with a gain
+.const CB_DSH  = CB_B1          ; denormalise's shift and gain per band, over the allocation's
+.const CB_DG   = CB_B2          ; bits1 and bits2 (dead after it)
 ; quant_all_bands' tables (Y, dsp/opus_player.zig `stage`)
 .const YT_CIDX = 0x1000         ; cache_index (105)
 .const YT_CBITS = 0x1070        ; cache_bits (392)
@@ -198,10 +210,11 @@
 .const YT_BIL  = 0x1228         ; bit_interleave (16), bit_deinterleave (16)
 .const YT_BDL  = 0x1238
 .const YT_SQN  = 0x1248         ; sqrt(n << 22) (celt_sqrt), n < 177
-.const YT4_END = 0x12F9
-.const YQS     = 0x1300         ; quant_partition's stack (opus_bands.sm): QF words a split, 5 deep
+.const YT_EMEANS = 0x12F9       ; eMeans (21), Q4
+.const YT4_END = 0x130E
+.const YQS     = 0x1310         ; quant_partition's stack (opus_bands.sm): QF words a split, 5 deep
 .const QF      = 18
-.const YQS_END = 0x135A
+.const YQS_END = 0x136A
 
 .const PKT     = 0x2380         ; the packet, two bytes a word, big-endian, to Y's top
 .const PKT_MAX = 1280           ; bytes

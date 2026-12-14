@@ -115,3 +115,85 @@ test "celt_bands decodes the shapes as the twin" {
     }
     std.debug.print("celt_bands: {d} frames, worst {d} bundles, {d} syllables with its leaves\n", .{ fs.len, worst, prog.len - bare.len });
 }
+
+fn synthSrc(comptime body: []const u8) []const u8 {
+    return
+    \\.include "lib/bitcore.sm"
+    \\.include "lib/mem.sm"
+    \\.include "lib/opus_map.sm"
+    \\.include "lib/opus_rd.sm"
+    \\.include "lib/opus_celt.sm"
+    \\.include "lib/opus_pvq.sm"
+    \\.include "lib/opus_vq.sm"
+    \\.include "lib/opus_bands.sm"
+    \\dsp_entry:
+    \\        ldi s14, #1
+    \\        rd_pin()
+    \\        cl_pin()
+    \\
+    ++ body ++
+        \\        x17.halt
+        \\.include "lib/opus_rds.sm"
+        \\.include "lib/opus_cls.sm"
+        \\.include "lib/opus_bls.sm"
+        \\
+    ;
+}
+
+test "celt_ac and celt_dnm make the coefficients as the twin" {
+    const gpa = testing.allocator;
+    const ac = try h.assemble(gpa, synthSrc("        celt_ac()\n"));
+    defer gpa.free(ac);
+    const both = try h.assemble(gpa, synthSrc("        celt_ac()\n        celt_dnm()\n"));
+    defer gpa.free(both);
+    const pkts = try pk.split(gpa, @embedFile("modes.pkts"));
+    defer gpa.free(pkts);
+    const fs = try twin.frames(gpa, pkts);
+    defer gpa.free(fs);
+    const s = try gpa.create(twin.Snap);
+    defer gpa.destroy(s);
+    const c = try gpa.create(twin.Celt);
+    defer gpa.destroy(c);
+    var worst: [2]u64 = .{ 0, 0 };
+    for (fs, 0..) |f, fi| {
+        c.* = f.before;
+        var d = twin.range.Decoder.init(f.pkt[1..]);
+        s.* = .{};
+        twin.frame(c, &d, f.pkt.len - 1, 960, s);
+        errdefer std.debug.print("frame {d}\n", .{fi});
+        for ([2][]const u32{ ac, both }, 0..) |prog, k| {
+            var st: h.emu.State = .{};
+            defer st.deinit(gpa);
+            try player.stage(&st, gpa);
+            try side.stageFlags(&st, gpa, f, s, 3);
+            try h.putY(&st, gpa, map.at("CL_ACON"), @intFromBool(s.anti_collapse_on));
+            for (0..21) |i| {
+                const q: u32 = @intCast(i);
+                try h.putY(&st, gpa, map.at("CB_PUL") + q, s.alloc.pulses[i]);
+                try h.putY(&st, gpa, map.at("CB_CM") + q, s.collapse_masks[i]);
+            }
+            for (0..42) |i| {
+                const q: u32 = @intCast(i);
+                try h.putX(&st, gpa, map.at("EB_OLD") + q, s.old_final[i]);
+                try h.putX(&st, gpa, map.at("EB_LOGE") + q, f.before.old_loge[i]);
+                try h.putX(&st, gpa, map.at("EB_LOGE2") + q, f.before.old_loge2[i]);
+            }
+            try h.putX(&st, gpa, map.at("XQ_SH"), @intCast(s.seed >> 16));
+            try h.putX(&st, gpa, map.at("XQ_SL"), @intCast(s.seed & 0xFFFF));
+            for (0..960) |j| try h.putX(&st, gpa, map.at("XS") + @as(u32, @intCast(j)), s.x[j]);
+            const n = try h.emu.runFrom(gpa, &st, prog, 0, 1 << 24);
+            try testing.expect(st.halted);
+            worst[k] = @max(worst[k], n);
+            const want = if (k == 0) &s.x_ac else &s.freq;
+            for (0..960) |j| {
+                const got = st.readX(map.at("XS") + @as(u32, @intCast(j))) orelse 0xDEAD;
+                testing.expectEqual(sw(want[j]), got) catch |e| {
+                    std.debug.print("{s}[{d}]\n", .{ if (k == 0) "x_ac" else "freq", j });
+                    return e;
+                };
+            }
+            if (k == 1) try testing.expectEqual(sw(s.freq_e), st.readX(map.at("XD_E")).?);
+        }
+    }
+    std.debug.print("celt_ac, celt_dnm: worst {d}, {d} bundles\n", .{ worst[0], worst[1] });
+}
