@@ -26,7 +26,7 @@
 ;   rd_decb_sub  s6 nbits (<= 15)   s1 = ec_decode_bin
 ;   rd_upd_sub   s6 fl, s7 fh, s8 ft (ft - fl < 2^16)   ec_dec_update
 ;   rd_bits_sub  s6 n (0..15)       s1 = ec_dec_bits
-;   rd_tell_sub                     s1 = ec_tell
+;   rd_tell_sub                     s1 = ec_tell (uses only s1..s4)
 ;   rd_tellf_sub                    s1 = ec_tell_frac
 ;   rd_uint_sub  s6, s7 = ft - 1 (hi/lo15, ft >= 2)    s1, s2 = ec_dec_uint (hi/lo15)
 ;   rd_lap_sub   s6 fs, s7 decay    s1 = ec_laplace_decode

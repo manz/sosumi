@@ -17,10 +17,12 @@ pub const prog_src =
     \\.include "lib/mem.sm"
     \\.include "lib/opus_map.sm"
     \\.include "lib/opus_rd.sm"
+    \\.include "lib/opus_celt.sm"
     \\.include "lib/opus_side.sm"
     \\dsp_entry:
     \\        ldi s14, #1
     \\        rd_pin()
+    \\        cl_pin()
     \\        celt_side()
     \\        x17.halt
     \\.include "lib/opus_rds.sm"

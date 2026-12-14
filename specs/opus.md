@@ -271,20 +271,29 @@ Measured syllables (x17 asm), the range decoder:
 The running budget (the decoder pass's syllables, `zig-out/sm1/opus.json`; a stage's share
 is the syllables its macro adds at its one site):
 
-| | syllables |
-|---|---|
-| packet path, framing, out_zero, the ring | about 410 |
-| range decoder: leaves, rd_pin | 929 |
-| celt_front (flags, coarse energy) | 576 |
-| celt_side (tf, spread, caps, boosts, trim) | 613 |
-| decoder pass | 2,550 |
+| | first cut (62de392) | compacted |
+|---|---|---|
+| packet path, framing, out_zero, the ring | about 410 | about 410 |
+| range decoder: leaves, rd_pin | 929 | 929 |
+| cl_pin | | 11 |
+| celt_front (flags, coarse energy) | 576 | 493 |
+| celt_side (tf, spread, caps, boosts, trim) | 613 | 474 |
+| decoder pass | 2,550 | 2,339 |
 
-Projection (**ESTIMATED**): those cover about 600 of the oracle's lines on the CELT path
-(range.zig, packet.zig, decoder.zig's opening, the coarse energy), at about 4.3 syllables a
-line; the CELT path is about 2,900 lines without tables, SILK and the resampler about 1,270
-(0.44 of it). At that density the full decoder is about 12,300 + 5,400 = 17,700 syllables,
-over the 16,128 a pass has. The control code written so far is the costly kind (Y scalars
-reloaded around every leaf call, 2 nops a branch): it is compacted before more stages land.
+The compaction: the band index in s15 (the leaves keep it), the hot frame scalars behind
+pinned e registers (one-syllable ldy), total_bits behind a pinned A4, the mono energy maximum
+and the coarse loop walking X:EB_OLD by A7 (x02 load and store with the step, instead of an
+address bundle per access), rd_tell_sub's narrower contract (s1..s4) so a call's two slots
+carry the comparison's operands, and filled delay slots.
+
+Projection (**ESTIMATED**): the decoder pass covers about 600 of the oracle's lines on the
+CELT path (range.zig, packet.zig, decoder.zig's opening, the coarse energy), at about 3.9
+syllables a line; the CELT path is about 2,900 lines without tables, SILK and the resampler
+about 1,270 (0.44 of it). At that density the full decoder is about 11,300 + 4,950 = 16,250
+syllables, at the 16,128 a pass has with nothing to spare. Every further stage is written to
+the compacted rules from the start, and the per-line density is tracked here as stages land;
+the DSP stages (IMDCT, PVQ, the comb filter) are expected below it, the allocation above.
+
 
 
 
