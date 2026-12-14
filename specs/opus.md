@@ -1,0 +1,183 @@
+# Opus decoder
+
+Status: reference model working. `ref/opus/` decodes every RFC 8251 test vector with every
+packet's final range matching the encoder's, and passes `opus_compare` on all 12 vectors in
+mono and stereo. It is written at sm1's widths (24-bit words, 48-bit accumulator), with no
+floating point and no 64-bit value in the decode path. Nothing runs on sm1 yet. Whether the
+device can take 48 kHz output is `specs/questions.md` Q39.
+
+## Goal and boundary
+
+Decode Opus packets (RFC 6716, as updated by RFC 8251) to 16-bit PCM at 48 kHz, mono or
+stereo, with arithmetic sm1 can run. The target use is 24 kbps mono podcasts, which are mostly
+hybrid (SILK + CELT) frames with some CELT-only frames.
+
+- In scope: SILK, hybrid and CELT modes; NB to FB bandwidths; frames of 2.5 to 60 ms; packet
+  codes 0 to 3 (multi-frame packets of up to 120 ms); mono and stereo streams, each decodable
+  to either output layout; the redundant CELT frames and cross-fades of mode switches (§4.5);
+  the output gain.
+- Out of scope: packet loss concealment, FEC (LBRR) decoding and DTX comfort noise. A lost or
+  unreadable packet is silence of its duration. LBRR data is parsed (it shares the range coder)
+  and dropped.
+- Container: Opus in MP4 (Xiph's "Encapsulation of Opus in ISO Base Media File Format"),
+  channel mapping family 0 only. `ref/mp4.zig` reads the `Opus` sample entry and its `dOps` box.
+  Trimming follows that spec: the first non-empty edit's `media_time` is the samples dropped at
+  the start (the encoder's pre-skip), its `segment_duration` the samples kept. Without an edit
+  list, `PreSkip` is dropped and the end is the sum of the `stts` durations.
+- The output is what libopus's FIXED_POINT decoder produces, to within the narrowing described
+  under "Widths". Where libopus's float build differs from its fixed build (soft clipping, see
+  "Validation"), this model follows the fixed build.
+
+## Evidence labels
+
+- **RFC**: RFC 6716 and RFC 8251, the normative decoder description and test vectors.
+- **LIBOPUS**: libopus v1.5.2's FIXED_POINT decoder (BSD-3, `third_party/libopus`), RFC 6716's
+  reference implementation, the model followed stage by stage.
+- **ISOBMFF**: Xiph's Opus in ISO Base Media File Format.
+- **FFMPEG**: PCM from the `ffmpeg` binary (libopus float); a reference output only.
+- **MEASURED**, **OPEN**.
+
+## Files and sources
+
+| File | Stage | RFC 6716 | libopus |
+|---|---|---|---|
+| `ref/opus/range.zig` | range decoder, raw bits, Laplace | §4.1, §4.3.2.1 | celt/entdec.c, laplace.c |
+| `ref/opus/packet.zig` | TOC, frame packing (codes 0-3) | §3 | src/opus.c |
+| `ref/opus/fx.zig`, `mathops.zig` | fixed-point vocabulary, rcp, rsqrt, exp2, log2 | - | celt/fixed_generic.h, mathops.c, silk/SigProc_FIX.h |
+| `ref/opus/celt/energy.zig` | coarse, fine, final energy | §4.3.2 | celt/quant_bands.c |
+| `ref/opus/celt/rate.zig` | bit allocation | §4.3.3 | celt/rate.c |
+| `ref/opus/celt/bands.zig`, `vq.zig`, `cwrs.zig` | shapes: PVQ, split, stereo, TF, folding, anti-collapse | §4.3.4 | celt/bands.c, vq.c, cwrs.c |
+| `ref/opus/celt/mdct.zig` | inverse MDCT, mixed-radix FFT | §4.3.7 | celt/mdct.c, kiss_fft.c |
+| `ref/opus/celt/postfilter.zig` | pitch post-filter | §4.3.7.1 | celt/celt.c |
+| `ref/opus/celt/decoder.zig` | CELT frame, de-emphasis | §4.3 | celt/celt_decoder.c |
+| `ref/opus/silk/params.zig` | indices, pulses, gains, NLSF, LPC, pitch, LTP | §4.2.7 | silk/decode_indices.c ... decode_parameters.c |
+| `ref/opus/silk/core.zig` | LTP and LPC synthesis | §4.2.7.9 | silk/decode_core.c |
+| `ref/opus/silk/decoder.zig` | frames, stereo prediction, M/S to L/R | §4.2 | silk/dec_API.c, decode_frame.c, stereo_*.c |
+| `ref/opus/silk/wide.zig` | two-word (32-bit) arithmetic | - | silk/macros.h, SigProc_FIX.h |
+| `ref/opus/resampler.zig` | SILK 8/12/16 kHz to 48 kHz | §4.2.9 | silk/resampler*.c |
+| `ref/opus/decoder.zig` | modes, redundancy, transitions, gain | §4.5 | src/opus_decoder.c |
+| `ref/mp4.zig` | Opus sample entry, dOps, trimming | - | ISOBMFF |
+| `tools/opusdec/compare.zig` | the conformance metric | RFC 8251 | src/opus_compare.c |
+
+## Buffers
+
+Sizes per channel unless noted; a word is 24 bits, a two-word value 48 bits holding a 32-bit
+libopus quantity.
+
+| Stage | Persistent | Per frame (scratch) |
+|---|---|---|
+| Range decoder | rng, val (two words each), a few counters | - |
+| CELT energies | 3 x 21 log energies (old, old log, old log 2), Q10 words | 21 fine-energy fractions |
+| CELT shapes | - | X: 2 x 960 words; folding copy 2 x 8 x 78 words; 176 pulse ints |
+| CELT synthesis | 2048 + 120 signal words (Q6), de-emphasis memory | the FFT works in place in the output |
+| Post-filter | period, gain, tapset of the previous frame | reads back up to 1026 samples |
+| SILK | 480 int16 output history; 16 two-word LPC states; 16 NLSFs; gain and pitch memory | 320 pulses; 320 two-word excitation values; 640 two-word LTP residuals; 320 int16 re-whitened |
+| Stereo SILK | predictor state, 2 + 2 samples of M/S memory | 322 samples per channel at the internal rate |
+| Resampler | 6 two-word all-pass states, 8 FIR samples, 16-sample delay line | a 328-sample batch |
+| Opus layer | mode, bandwidth, redundancy flag, final range | 5 ms transition and 5 ms redundant-frame buffers (240 x channels each), 10 ms of SILK output for frames under 10 ms; the caller's output, up to 5760 x channels (one 120 ms packet) |
+
+## Widths
+
+libopus's 16-bit quantities (CELT norms, Q15 gains, SILK's Q12-Q15 coefficients, int16 PCM)
+sit in a word at the same Q with 8 bits to spare. Every product is 24 x 24 into the 48-bit
+accumulator (`fx.mul`, which `count.zig` counts). Values that are 32-bit in libopus:
+
+| Quantity | libopus | Here |
+|---|---|---|
+| Range decoder rng, val | 32-bit unsigned | two words; compares, shifts and adds as word pairs. Entropy decoding is exact. |
+| `ec_decode` symbol | rng / ft, val / ext | restoring division (see Divisions) |
+| `ec_dec_icdf`, `ec_dec_update` | 32 x 16 products | 48-bit accumulator |
+| CELT PVQ codeword (`cwrsi`) | 32-bit unsigned table U(N, K) | two-word compares and subtractions against the table |
+| CELT signal (`celt_sig`) | 32-bit Q12 | narrowed to Q6 words (PCM x 64, saturated at the word) where stored |
+| CELT IMDCT | 32-bit Q12, Q15 twiddles | block floating point: one exponent per transform, Q23 twiddles and window; every butterfly output below 2^23 |
+| CELT energies | Q10 16-bit (DB_SHIFT 10), predictor state 32-bit Q17 | Q10 words; the predictor state is below 2^22, so a word |
+| CELT de-emphasis, comb filter | 32-bit | one 48-bit sum per output, rounded once |
+| SILK LPC polynomial (NLSF2A, LPC_fit), inverse prediction gain | 32-bit Q16-Q30, 32 x 32 products | two-word values, 32 x 32 products as four 16 x 16 partial products recombined in the accumulator (`wide.zig`), bit-exact |
+| SILK gains | Q16 32-bit | two words; 32 x 16 products as two partial products |
+| SILK excitation, LPC state | Q14 32-bit | two words; each `silk_SMLAWB` tap is two 16 x 16 partial products |
+| SILK LTP state | Q15 32-bit | two words, as above |
+| SILK random seed | 32-bit LCG | three 16 x 16 products (only its sign is used) |
+| Resampler all-pass states | int16 << 10 (27 bits) | two words; each section two partial products |
+| Output gain | `celt_exp2` Q16 gain up to 2^30 | gain split into two words, two products per sample |
+
+A first SILK synthesis in single words (output domain, Q7, the gain applied to the excitation)
+lost up to 60 LSB against libopus: the LPC filter's DC gain amplifies the different rounding.
+It was replaced by libopus's normalised-domain state in two words, which is bit-exact.
+
+## Divisions
+
+sm1 has no divider. Every general division is a restoring division, one compare-and-subtract
+per quotient bit (`range.udiv`, `wide.div32`); `count.zig` counts each and its steps. Divisions
+by a constant are shifts or a reciprocal product.
+
+| Where | libopus | Here | Per frame |
+|---|---|---|---|
+| `ec_decode` (CELT and SILK symbols with a non-power-of-two total) | rng / ft, val / ext | `udiv` | a few per frame |
+| CELT allocation | band widths, balance (`celt_sudiv`), fine-energy denominator | `udiv`, `sudiv` | per band |
+| CELT split angle | itheta * 16384 / qn; (1 + pulses) / n0 | `udiv` | per split band |
+| CELT stereo angle (step pdf) | fs / 3 | (fs * 43691) >> 17, exact for fs < 390 | per stereo split |
+| CELT gain normalisation | `celt_rcp`, `celt_rsqrt_norm` | the same Newton/polynomial approximations, no division | - |
+| SILK NLSF residuals | `silk_DIV32_16` by the weights | `wide.div32` | 10 or 16 |
+| SILK `LPC_fit` | chirp numerator / denominator | `wide.div32` | rare (unstable filters) |
+| SILK `LPC_inv_pred_gain` | `silk_INVERSE32_varQ` per order step | one 32 / 16 restoring division and a refinement | 10 or 16 |
+| SILK gain change | `silk_DIV32_varQ`, `silk_INVERSE32_varQ` | each one 32 / 16 restoring division and a refinement | up to 2 per subframe |
+| CBR packets (code 3) | len / count | `udiv` | once per packet |
+| Resampler ratio | (Fs_in << 15) / 48000 | computed at compile time | - |
+
+## Operation counts
+
+From `opusdec --count` (`count.zig`): per 20 ms frame, mean and (max) over the stream. `mul`
+counts every 24 x 24 product, so a two-word product counts two or four; `div` the restoring
+divisions, `div_steps` their quotient bits; `sym` the range decoder symbols and raw reads.
+
+| Stream | Frames | mul | lut | div | div steps | sym |
+|---|---|---|---|---|---|---|
+| podcast clip, 24k mono, hybrid FB | 2758 | 45090 (55537) | 881 (1280) | 77 (200) | 888 (2433) | 295 (486) |
+| podcast clip, 24k mono, CELT FB | 243 | 20991 (28016) | 770 (1129) | 125 (224) | 1251 (2386) | 146 (204) |
+| speech fixture, 12k mono, SILK WB | 302 | 26314 (30671) | 366 (849) | 44 (93) | 531 (1311) | 172 (382) |
+| speech fixture, 24k stereo, SILK WB | 293 | 38285 (45474) | 524 (1498) | 42 (123) | 510 (1770) | 238 (527) |
+| tone fixture, 64k stereo, CELT FB | 201 | 41801 (49804) | 3340 (3550) | 497 (594) | 5972 (6836) | 514 (523) |
+
+For the podcast case that is about 2.3 M products and 44 k division steps per second of audio,
+before loads, stores and control. The SILK side's share is dominated by the two-word LPC
+synthesis (16 taps x 2 partial products per sample at 16 kHz) and the resampler.
+
+## Validation
+
+`tools/opusdec/gen.sh` builds `testdata/opus/` and prints the table; the RFC 8251 vectors are
+checked with `opusdec --demo` and `opuscompare`.
+
+1. RFC 8251 vectors 01-12, decoded to stereo and to mono: every packet's final range matches
+   the encoder's (**MEASURED**), and each decode passes `opus_compare` against `testvectorNN.dec`
+   or `testvectorNNm.dec`, as libopus's `run_vectors.sh` accepts. Against libopus 1.5.2 fixed
+   built from source the output differs by at most 2 LSB; SILK-only vectors 02-04 are
+   bit-identical.
+2. MP4 fixtures (ffmpeg libopus: 6 to 128 kbps, `voip`, `audio`, `lowdelay`, frames of 2.5 to
+   60 ms, mono and stereo; one afconvert encode): max abs diff at most 12 LSB against ffmpeg's
+   PCM, SNR 52 to 79 dB, SILK-only streams bit-identical, `opus_compare` passing on all.
+3. The podcast clip (60 s, 24 kbps mono, 92% hybrid): kept samples match ffmpeg's count
+   exactly; the host decodes it in 0.08 s (ReleaseFast, Apple M-series), which says nothing of
+   sm1. Against libopus fixed it is within 3 LSB (opus_compare 99.1%). Against ffmpeg's PCM it
+   passes `opus_compare` with a low metric (10.3%, SNR 49.9 dB): libopus fixed scores the
+   same. ffmpeg's decode is libopus float, whose 16-bit output is soft-clipped; the clip is
+   mastered hot, and around the few hundred overshooting samples the soft clip reshapes whole
+   half-waves. Away from them the SNR to ffmpeg is 81 dB. A fixed-point soft clip is possible
+   (one division per clipped half-wave) but is not in libopus's fixed decoder: **OPEN** whether
+   the device should have it.
+4. Unit tests (`zig build test`): range decoder, TOC and packings, FFT against a DFT, the
+   two-word helpers against 64-bit arithmetic, dOps and trimming, and six packets each of SILK,
+   hybrid and CELT from the RFC vectors checked against their final ranges.
+
+## Open questions
+
+- Q39: does the device's audio path accept 48 kHz, or must Opus output be resampled (to
+  44.1 kHz) on sm1 or the host?
+- Soft clipping, above.
+- Loss concealment: the device's behaviour on a missing packet is not defined here.
+
+## References
+
+- [RFC 6716](https://www.rfc-editor.org/rfc/rfc6716), [RFC 8251](https://www.rfc-editor.org/rfc/rfc8251)
+  and its test vectors.
+- [libopus v1.5.2](https://github.com/xiph/opus/tree/v1.5.2), `third_party/libopus`.
+- [Encapsulation of Opus in ISO Base Media File Format](https://opus-codec.org/docs/opus_in_isobmff.html).
