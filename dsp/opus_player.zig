@@ -7,7 +7,7 @@ const aac = @import("aac_player.zig");
 const opus = @import("opus");
 
 /// The libraries the decoder pass includes, in order.
-pub const libs = [_][]const u8{ "bitcore", "stream", "mem", "ring", "opus_map", "opus_rd", "opus_celt", "opus" };
+pub const libs = [_][]const u8{ "bitcore", "stream", "mem", "ring", "opus_map", "opus_rd", "opus_celt", "opus_side", "opus" };
 
 /// ec_tell_frac's thresholds (RFC 6716 4.1.6, libopus entcode.c).
 pub const tell_corr = [8]i32{ 35733, 38967, 42495, 46340, 50535, 55109, 60097, 65535 };
@@ -33,6 +33,14 @@ pub fn stage(st: *h.emu.State, gpa: std.mem.Allocator) !void {
         try putBytes(st, gpa, map.at("YT_EPROB") + @as(u32, @intCast(84 * lm + 42 * intra)), &ct.e_prob_model[lm][intra]);
     };
     std.debug.assert(map.at("YT_CORR") + 8 == map.at("YT_END"));
+    for (0..4) |lm| for (ct.tf_select_table[lm], 0..) |v, k| {
+        try h.putY(st, gpa, map.at("YT_TFSEL") + @as(u32, @intCast(8 * lm + k)), v);
+    };
+    try putBytes(st, gpa, map.at("YT_SPREAD"), &ct.spread_icdf);
+    try putBytes(st, gpa, map.at("YT_TRIM"), &ct.trim_icdf);
+    for (ct.ebands, 0..) |v, k| try h.putY(st, gpa, map.at("YT_EB") + @as(u32, @intCast(k)), v);
+    try putBytes(st, gpa, map.at("YT_CAPS"), &ct.cache_caps);
+    std.debug.assert(map.at("YT_CAPS") + ct.cache_caps.len == map.at("YT2_END"));
 }
 
 fn putBytes(st: *h.emu.State, gpa: std.mem.Allocator, at: u32, bytes: []const u8) !void {

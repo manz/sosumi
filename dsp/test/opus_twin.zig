@@ -336,16 +336,16 @@ pub fn stageRange(st: *h.emu.State, gpa: std.mem.Allocator, pkt: []const u8, fb:
         const lo: i32 = if (j + 1 < pkt.len) pkt[j + 1] else 0;
         try h.putY(st, gpa, map.at("PKT") + @as(u32, @intCast(j / 2)), @as(i32, pkt[j]) << 8 | lo);
     }
-    const x = [_]struct { []const u8, u32 }{
-        .{ "RS_RH", d.rng >> 15 },        .{ "RS_RL", d.rng & 0x7FFF },
-        .{ "RS_VH", d.val >> 15 },        .{ "RS_VL", d.val & 0x7FFF },
-        .{ "RS_EH", d.ext >> 15 },        .{ "RS_EL", d.ext & 0x7FFF },
-        .{ "RS_REM", d.rem },             .{ "RS_OFFS", d.offs },
-        .{ "RS_STOR", d.storage },        .{ "RS_NBT", sw(d.nbits_total) },
-        .{ "RS_EBIT", d.end_offs * 8 - d.nend_bits }, .{ "RS_FB", fb },
-        .{ "RS_RET", 0 },                 .{ "RS_K", 0 },
+    // RS_RH .. RS_K, in opus_map.sm's order
+    const x = [_]u32{
+        d.rng >> 15,                  d.rng & 0x7FFF, d.val >> 15, d.val & 0x7FFF,
+        d.ext >> 15,                  d.ext & 0x7FFF, d.rem,       d.offs,
+        d.storage,                    sw(d.nbits_total),
+        d.end_offs * 8 - d.nend_bits, fb,             0,           0,
     };
-    inline for (x) |kv| try h.putX(st, gpa, map.at(kv[0]), @bitCast(@as(i24, @bitCast(@as(u24, @truncate(kv[1]))))));
+    comptime std.debug.assert(map.at("RS_K") == map.at("RS_RH") + 13);
+    for (x, 0..) |v, k| try h.putX(st, gpa, map.at("RS_RH") + @as(u32, @intCast(k)), @as(i24, @bitCast(@as(u24, @truncate(v)))));
+
 }
 
 /// Checks sm1's range decoder state at X:RS against `d` (rng, val, the cursors).

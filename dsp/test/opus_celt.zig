@@ -179,7 +179,8 @@ test "opus_packet runs a mono CELT frame's opening" {
             const got: u32 = st.readX(map.at("EB_OLD") + @as(u32, @intCast(i))) orelse 0xDEAD;
             try testing.expectEqual(@as(u32, @as(u24, @bitCast(@as(i24, @intCast(s.old_coarse[i]))))), got);
         }
-        try twin.expectRange(&st, s.rd_coarse);
+        try testing.expectEqual(@as(i32, @intCast(s.spread)), h.sx16(st.getY(map.at("CL_SPREAD"))));
+        try twin.expectRange(&st, s.rd_trim);
     }
     std.debug.print("opus_packet celt: {d} frames, worst {d} bundles\n", .{ fs.len, worst });
 }

@@ -174,8 +174,9 @@ checked with `opusdec --demo` and `opuscompare`.
 Status: the packet path, the range decoder and CELT's frame opening (flags, post-filter
 parameters, coarse energy) run on sm1, bit-exact with the oracle (**MEASURED** in x17). The
 rest of CELT and all of SILK do not yet. opus_packet runs the opening on a mono CELT-only
-packet of one frame (code 0), then outputs silence of its length (OPK_ST 4); every other
-packet is silence of its length (OPK_ST 3). `zig build sm1` builds
+packet of one frame (code 0) and the side information after it, then outputs silence of
+its length (OPK_ST 4); every other packet is silence of its length (OPK_ST 3). `zig build sm1`
+builds
 `zig-out/sm1/opus.x17i` (`dsp/opus_player.zig`, `tools/sm1image opus`).
 
 ### Host contract
@@ -253,6 +254,11 @@ multiple of 256, so alpha times a Q10 energy, shifted by 8, is an exact one-word
 Q17 predictor state and beta's product fit a word for |qi| < 64, which the Laplace decoder's
 values stay within on real streams (an overflow there is **OPEN** for hostile ones).
 
+`dsp/lib/opus_side.sm` `celt_side`: tf_decode (tf_change bits, tf_select, tf_res through
+tf_select_table), spread, init_caps, the dynalloc boosts, the allocation trim and the
+anti-collapse reserve, into Y:CB_TF, CB_CAP, CB_OFFS and the CL_ scalars, and X:XC_BITS (the
+bits the allocation shares out, past Y's 16 bits). opus_packet runs it after celt_front.
+
 ### Size
 
 Measured syllables (x17 asm), the range decoder:
@@ -261,6 +267,25 @@ Measured syllables (x17 asm), the range decoder:
 |---|---|---|---|---|
 | macros over the leaves (299f389) | 1,123 | 291 | 140 | 2,718 |
 | chains, pinned words | 850 (+79 for rd_pin, once) | 9 | 9 | 983 |
+
+The running budget (the decoder pass's syllables, `zig-out/sm1/opus.json`; a stage's share
+is the syllables its macro adds at its one site):
+
+| | syllables |
+|---|---|
+| packet path, framing, out_zero, the ring | about 410 |
+| range decoder: leaves, rd_pin | 929 |
+| celt_front (flags, coarse energy) | 576 |
+| celt_side (tf, spread, caps, boosts, trim) | 613 |
+| decoder pass | 2,550 |
+
+Projection (**ESTIMATED**): those cover about 600 of the oracle's lines on the CELT path
+(range.zig, packet.zig, decoder.zig's opening, the coarse energy), at about 4.3 syllables a
+line; the CELT path is about 2,900 lines without tables, SILK and the resampler about 1,270
+(0.44 of it). At that density the full decoder is about 12,300 + 5,400 = 17,700 syllables,
+over the 16,128 a pass has. The control code written so far is the costly kind (Y scalars
+reloaded around every leaf call, 2 nops a branch): it is compacted before more stages land.
+
 
 
 ### Twin and tests

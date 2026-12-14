@@ -46,6 +46,8 @@
 .const EB_LOGE = XV + 90        ; their minimum over the last frames (oldLogE), 2 x 21
 .const EB_LOGE2 = XV + 132      ; and the frame before's (oldLogE2), 2 x 21
 .const CL_PREV = XV + 174       ; coarse energy's prediction state, Q17
+.const XC_TOTB = XV + 175       ; dynalloc's total_bits (1/8 bits; past Y's 16 bits)
+.const XC_BITS = XV + 176       ; the bits the allocation shares out (1/8 bits)
 
 ; ---- Y, 16-bit words ----
 .const YV      = 0x0008         ; scalars, 0x08..0x7F (Y:0..6 are the ring's header and entry)
@@ -86,5 +88,32 @@
 .const RU_UL   = 0x0024
 .const RL_FS   = 0x0025         ; rd_lap: fs, decay
 .const RL_DEC  = 0x0026
-.const PKT     = 0x2400         ; the packet, two bytes a word, big-endian (the Y window)
+; CELT side information (opus_side.sm), Y
+.const CS_BUD  = 0x0030         ; tf_decode: the budget, logp, tf_select_rsv, tf_changed, curr,
+.const CS_LOGP = 0x0031         ; the tf_select_table row
+.const CS_RSV  = 0x0032
+.const CS_CHG  = 0x0033
+.const CS_CUR  = 0x0034
+.const CS_ROW  = 0x0035
+.const CS_DLOGP = 0x0036        ; dynalloc: dynalloc_logp, quanta, the loop's logp, the boost
+.const CS_QUANTA = 0x0037
+.const CS_LL   = 0x0038
+.const CS_BOOST = 0x0039
+.const CL_SPREAD = 0x003A       ; spread, alloc_trim, the anti-collapse reserve (1/8 bits)
+.const CL_TRIM = 0x003B
+.const CL_ACRSV = 0x003C
+; CELT per-band arrays (Y, 21 words each, one 32-word row apart)
+.const CB      = 0x0C00
+.const CB_TF   = CB             ; tf_res
+.const CB_CAP  = CB + 0x20      ; cap (1/8 bits)
+.const CB_OFFS = CB + 0x40      ; the dynalloc boosts (1/8 bits)
+; CELT tables (Y, dsp/opus_player.zig `stage`)
+.const YT2     = 0x0D80
+.const YT_TFSEL = YT2           ; tf_select_table, [LM][8], signed
+.const YT_SPREAD = YT2 + 32     ; spread_icdf (4), trim_icdf (11)
+.const YT_TRIM = YT2 + 36
+.const YT_EB   = YT2 + 47       ; eBands (22)
+.const YT_CAPS = YT2 + 69       ; cache_caps (168)
+.const YT2_END = YT2 + 237
+.const PKT     = 0x2400        ; the packet, two bytes a word, big-endian (the Y window)
 .const PKT_MAX = 1280           ; bytes
