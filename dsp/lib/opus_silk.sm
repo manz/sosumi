@@ -1,0 +1,5 @@
+; Twin: dsp/test/silk_twin.zig (ref/opus/silk/decoder.zig, params.zig, core.zig; RFC 6716 4.2).
+; SILK on sm1, mono: the memory map, the constants and the stages' macros. Needs
+; lib/bitcore.sm, lib/mem.sm, lib/opus_map.sm, lib/opus_rd.sm.
+
+.const LSR     = 8              ; alu head: b >> a, logical (b as unsigned 24 bits)

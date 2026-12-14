@@ -40,6 +40,8 @@ pub const libs = [_]struct { path: []const u8, text: []const u8 }{
     .{ .path = "lib/opus_pvq.sm", .text = @embedFile("lib/opus_pvq.sm") },
     .{ .path = "lib/opus_vq.sm", .text = @embedFile("lib/opus_vq.sm") },
     .{ .path = "lib/opus.sm", .text = @embedFile("lib/opus.sm") },
+    .{ .path = "lib/opus_silk.sm", .text = @embedFile("lib/opus_silk.sm") },
+    .{ .path = "lib/opus_silks.sm", .text = @embedFile("lib/opus_silks.sm") },
 };
 
 fn load(ctx: ?*anyopaque, gpa: std.mem.Allocator, path: []const u8) anyerror!?[]u8 {
