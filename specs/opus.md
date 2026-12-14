@@ -174,7 +174,9 @@ checked with `opusdec --demo` and `opuscompare`.
 Status: the packet path, the range decoder and CELT up to the fine energies (flags,
 post-filter parameters, coarse energy, tf, spread, boosts, trim, the allocation, the fine
 energies; the final energies as a stage) run on sm1, bit-exact with the oracle (**MEASURED**
-in x17). The shapes, the synthesis and all of SILK do not yet. opus_packet runs those stages
+in x17). One band's shape (the PVQ codeword, its normalisation and gain, the collapse mask,
+the spreading rotation) runs as a stage, bit-exact, but not yet inside opus_packet;
+quant_all_bands' recursion, anti-collapse, the synthesis and all of SILK do not yet. opus_packet runs those stages
 on a mono CELT-only packet of one frame (code 0), then outputs silence of its length (OPK_ST
 4); every other packet is silence of its length (OPK_ST 3). `zig build sm1` builds
 `zig-out/sm1/opus.x17i` (`dsp/opus_player.zig`, `tools/sm1image opus`).
@@ -184,7 +186,21 @@ on a mono CELT-only packet of one frame (code 0), then outputs silence of its le
 - Mode 3 (fact 960, 961): X 0..0x20FF, Y 0..0x227F and the window Y:0x2400..0x267F, which only
   DSP stores reach. One output slot of 960 stereo frames at Y:0x80 (1920 words), the ring's
   table at Y:0..4 and the entry at Y:5, 6, as ALAC's image (Q33). Output is 48 kHz s16
-  interleaved stereo, a mono stream on both sides.
+  interleaved stereo, a mono stream on both sides. 48 kHz is fine: the host sets the DAC's
+  rate per track, and a slot's length is samples times the program's channel count, so a mono
+  program may output mono (**DIRECT**, coordinator). Decision: mono streams stay mono, 960
+  units a 20 ms frame, half the slot and no duplicating loop; stereo streams output
+  interleaved. **OPEN** for step 5: a 120 ms packet is 5,760 units mono, past one 1,920-word
+  slot; either a frame a slot (six slots a packet) or a larger slot under a custom map.
+- P is 16,384 syllables, a hardware ceiling (fact 771; fact 1184: P's usable top is q
+  0x3FFF). The init pass is data plus a stub at row 0 and the program sits at row 0x40, so
+  the decoder pass's budget, about 16,128 syllables, is hard.
+- The packet's length is not in the parameter block the program can read (+0x9A8, fact 806);
+  it may be a host convention at Y:0xFD86 (**INFERRED**). The two-byte prefix stays.
+- Fact 1185: a descriptor table the host writes itself takes effect, so a custom X/Y map up
+  to the SRAM is possible (X 0x2000 cells plus entry 3, Y to 0x3F7F, plus 0xFD80..0xFDFF).
+  Data memory is then no longer the constraint; tables that replace code are preferred.
+  Builds and tests stay in mode 3 until a map is chosen ("Wanted map").
 - Input: the host's parameter block carries no length the program can read (Q37; fact 788's
   word is OPEN), so each packet travels behind its own length: two big-endian bytes, then the
   packet. `opusdec --dump=out.pkts` writes that, in `x17 play -p`'s framing. The program reads
@@ -311,18 +327,82 @@ and the coarse loop walking X:EB_OLD by A7 (x02 load and store with the step, in
 address bundle per access), rd_tell_sub's narrower contract (s1..s4) so a call's two slots
 carry the comparison's operands, and filled delay slots.
 
-Projection (**ESTIMATED**): the decoder pass and celt_final cover about 880 of the oracle's
-lines on the CELT path (range.zig, packet.zig, decoder.zig's opening, energy.zig, rate.zig's
-mono path), 3,590 syllables, about 4.1 a line; the CELT path is about 2,900 lines without
-tables, SILK and the resampler about 1,270 (0.44 of it). At that density the full decoder is
-about 11,900 + 5,200 = 17,100 syllables: **over** the 16,128 a pass has. The allocation is
-the densest code so far (about 4 syllables a line of rate.zig: Y arrays indexed by s15 cost
-an address bundle per access); the next step is compacting it (al_acc as a shared leaf,
-walking e pointers instead of cb_at) before more stages land. The DSP stages (IMDCT, PVQ,
-the comb filter) are expected below the average, but that is not yet measured.
+Size levers, measured on the decoder pass (x17 asm; handbook "Keeping P small"):
 
+| lever | syllables |
+|---|---|
+| `stk eN, sM` (st1, one syllable; facts 61, 101) for `x17.sty` (three) | -152 |
+| `ealu eN, sM, #1, #5` (two; fact 132) for `x17.mve` (three) | -67 |
+| init-pass table generation | 0 |
+| decoder pass after both (b927a0b) | 3,442 -> 3,223 |
 
+Init-pass generation saves no decoder syllables: the tables already ship as `.xdata` and
+`.ydata`, which cost no P, and the assembler refuses an init pass that reaches row 0x40 (a
+stub of about 248 syllables). It would only save load time and image bytes. Whether the init
+stub's rows stay resident under the decoder pass, so leaves could live there, is **OPEN**.
 
+The PVQ band (`dsp/lib/opus_pvq.sm`, `dsp/lib/opus_vq.sm`, leaves in `opus_cls.sm`):
+
+| | syllables |
+|---|---|
+| pu_sub (U(n, k) from X:PVQU through Y:YT_PVQR; rows 0..2 computed) | 68 |
+| pvq_cwrs (cwrsi: one search for libopus's three loops) | 204 |
+| pvq_unquant (blocks, ryy, collapse mask, rsqrt, gain) + rsq_sub | 143 + 49 |
+| pvq_rot (exp_rotation's gain, theta, stride2, the passes) | 302 |
+| cos_sub, rot_sub (cosPi2; one rotation1 pass, forward and backward) | 176 |
+| the band | 942 |
+
+The four leaves are resident in the decoder pass now (3,516 with them); the three macros
+come when quant_all_bands calls them. rotation1's sums are two x18.macf taps from a low
+word of 2^23 (exact 48 bits, then the high word is PSHR(., 15)); rot_sub's forward and
+backward loops are copies (about 30 syllables to fold), and pvq_rot sites its rot2 pass
+twice (about 70 to fold into a loop over the two strides).
+
+Projection (**ESTIMATED**): what is written covers about 1,120 of the oracle's lines
+(range.zig, packet.zig, decoder.zig's opening, energy.zig, rate.zig's mono path, cwrs.zig,
+vq.zig, mathops.zig's PVQ helpers) in 4,532 syllables (the decoder pass, celt_final and the
+three PVQ macros), about 4.0 a line. The oracle without tables is about 4,170 lines (CELT
+about 2,900, SILK and the resampler about 1,270); at 4.0 a line the full decoder is about
+16,900 syllables, **over** the 16,128 a pass has by about 5%. Options, none cutting a
+feature:
+
+- fold the copies named above, and walk e pointers instead of cb_at's address bundles
+  (43 sites at four syllables);
+- fill the call slots still holding nops (about 200 syllables of nops in the pass);
+- tables over code where a map has room ("Wanted map"): SILK's and CELT's derived tables
+  (cache_bits, the logN and band widths per LM, PVQ U's rows 0..2, the rotation gains per
+  (spread, k, n) class) precomputed into data;
+- the DSP stages (IMDCT, comb filter, SILK's LPC synthesis, the resampler) are loops of a
+  few dense bundles and should come in under 4 a line; mdct.zig (387 lines) at 2 a line
+  would bring the projection to about 16,100;
+- the init stub's rows as leaf space, if they stay resident (OPEN, above).
+
+Run time: one band's pvq_unquant with the rotation takes at most 27,056 bundles (n = 176,
+the largest), the codeword alone 15,426 (pu_sub's address path per U fetch).
+
+### Wanted map
+
+Fact 1185 allows a map of the host's own making. What the full decoder would want, X in
+24-bit words, Y in 16-bit words (**ESTIMATED** from libopus's state and the oracle's
+tables):
+
+| | X | Y |
+|---|---|---|
+| CELT synthesis memory, 2 channels (2048 + 120) | 4,336 | |
+| shapes and MDCT coefficients, 2 channels | 1,920 | |
+| folding copy (norm), 2 channels | 1,248 | |
+| PVQ pulses, MDCT/FFT tables, PVQ U rows 3..14 | 176 + 2,160 + 1,494 | |
+| CELT energies, predictor, range decoder, scalars | 512 | 256 |
+| SILK state, 2 channels (LPC, LTP history, NLSF), and its frame scratch | 2,400 | 1,280 |
+| resampler state and its FIR history, 2 channels | | 512 |
+| byte and word tables (CELT, SILK icdfs and codebooks) | | 7,000 |
+| output slot, a 20 ms stereo frame | | 1,920 |
+| the packet (a 120 ms code 3 packet of 1275-byte frames, two bytes a word) | | 3,825 |
+| total | about 14,250 | about 14,800 |
+
+Mode 3 has 8,448 X and 8,832 + 640 Y words, so stereo, 120 ms packets and SILK need the
+custom map: X up to 0x2000 cells plus entry 3, Y to 0x3F7F with the packet in the window.
+Until it is chosen, builds and tests run in mode 3, mono, a frame a slot.
 
 ### Twin and tests
 
@@ -343,6 +423,12 @@ coded bands; the fine and final energies, the anti-collapse bit; rng, val and th
 after each). A test in `opus_celt.zig` runs the whole program (packet, framing, range
 decoder initialisation, the stages to the fine energies) on each frame against the twin:
 worst 72,869 bundles a frame so far (**MEASURED** in x17).
+`dsp/test/opus_pvq.zig` decodes 1,920 random valid (n, k) codewords on range decoders over
+the clip's packets against cwrs.decode, and `dsp/test/opus_vq.zig` 1,280 bands (random n, k,
+B, gain, spread) against vq.unquant: pulses, shape, collapse mask, rng and val all equal.
+Silicon caution: MULT16_16_Q15 is `x16.mul a, b << 8, #1` (a b >> 23, the floor in x17);
+its rounding of a negative product on the device is unmeasured (**OPEN**), and rcp, cosPi2
+and the gain lean on it.
 
 
 ## Open questions
