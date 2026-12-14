@@ -6,6 +6,7 @@ const map = @import("map.zig");
 const aac = @import("aac_player.zig");
 const opus = @import("opus");
 const memmap = @import("asm").memmap;
+const syn = @import("opus_syn.zig");
 
 /// The mono podcast map (specs/opus.md, "Host contract"; facts 1185, 1188): X 0..0x247F in
 /// 4-byte cells, Y 0..0x25FF in 2-byte cells from the host's ring base.
@@ -31,7 +32,7 @@ pub fn monoTable() memmap.Table {
 pub const host_len = 0xFD86;
 
 /// The libraries the decoder pass includes, in order.
-pub const libs = [_][]const u8{ "bitcore", "stream", "mem", "ring", "opus_map", "opus_rd", "opus_celt", "opus_side", "opus_alloc", "opus_fine", "opus" };
+pub const libs = [_][]const u8{ "bitcore", "stream", "mem", "ring", "opus_map", "opus_rd", "opus_celt", "opus_side", "opus_alloc", "opus_fine", "opus_syn", "opus_mdct", "opus" };
 
 /// ec_tell_frac's thresholds (RFC 6716 4.1.6, libopus entcode.c).
 pub const tell_corr = [8]i32{ 35733, 38967, 42495, 46340, 50535, 55109, 60097, 65535 };
@@ -75,6 +76,8 @@ pub fn stage(st: *h.emu.State, gpa: std.mem.Allocator) !void {
     }
     std.debug.assert(2 * (ct.pvq_u_data.len - ct.pvq_u_row[3]) == map.at("PVQU_LEN"));
     for (3..15) |a| try h.putY(st, gpa, map.at("YT_PVQR") + @as(u32, @intCast(a)), @intCast(map.at("PVQU") - 2 + 2 * (@as(u32, ct.pvq_u_row[a]) - ct.pvq_u_row[3])));
+    // the synthesis: the IMDCT's tables and descriptors (opus_syn.zig)
+    try syn.stage(st, gpa);
 }
 
 fn putBytes(st: *h.emu.State, gpa: std.mem.Allocator, at: u32, bytes: []const u8) !void {
