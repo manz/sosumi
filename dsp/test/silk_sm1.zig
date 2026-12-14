@@ -63,6 +63,17 @@ pub fn stageState(st: *h.emu.State, gpa: std.mem.Allocator, si: *const twin.Silk
     try putY(st, gpa, "SK_LGI", 0, c.ps.last_gain_index);
     try putY(st, gpa, "SK_FFAR", 0, @intFromBool(c.ps.first_frame_after_reset));
     for (0..16) |k| try putY(st, gpa, "SK_PNLSF", k, c.ps.prev_nlsf_q15[k]);
+    // the synthesis' state: out_buf, slpc_q14 two-word, prev_gain_q16 as m 2^e
+    for (0..480) |k| try putY(st, gpa, "SK_OB", k, c.core.out_buf[k]);
+    for (0..16) |k| {
+        const v = c.core.slpc_q14[k];
+        try putY(st, gpa, "SK_SLPC", 2 * k, v >> 16);
+        try putY(st, gpa, "SK_SLPC", 2 * k + 1, (v & 0xFFFF) - 32768);
+    }
+    const g: u32 = @intCast(c.core.prev_gain_q16);
+    const e: u5 = @intCast(31 - @clz(g) - 7);
+    try putY(st, gpa, "SK_PGM", 0, @intCast(g >> e));
+    try putY(st, gpa, "SK_PGE", 0, e);
     for (0..3) |k| {
         try putY(st, gpa, "SK_VAD", k, @intFromBool(c.vad_flags[k]));
         try putY(st, gpa, "SK_LBRR", k, @intFromBool(c.lbrr_flags[k]));
@@ -117,7 +128,20 @@ fn expectParams(st: *h.emu.State, s: *const twin.Snap, nsub: usize, order: usize
     try expectEq(c.ltp_scale_q14, getY(st, "SK_LSQ", 0), "ltp_scale", 0);
 }
 
-const Check = enum { entropy, params };
+/// Checks the frame at the internal rate and the synthesis' state after it (core.zig decode).
+fn expectCore(st: *h.emu.State, s: *const twin.Snap, len: usize) !void {
+    for (0..len) |k| try expectEq(s.xq[k], getY(st, "SK_XQ", 2 + k), "xq", k);
+    const a = &s.core_after;
+    for (0..16) |k| try expectEq(a.slpc_q14[k], get2(st, "SK_SLPC", k), "slpc", k);
+    for (0..480) |k| try expectEq(a.out_buf[k], getY(st, "SK_OB", k), "out_buf", k);
+    const g: u32 = @intCast(a.prev_gain_q16);
+    const e: u5 = @intCast(31 - @clz(g) - 7);
+    try expectEq(@intCast(g >> e), getY(st, "SK_PGM", 0), "prev_gain m", 0);
+    try expectEq(e, getY(st, "SK_PGE", 0), "prev_gain e", 0);
+    try expectEq(0, getY(st, "SK_FFAR", 0), "first_frame_after_reset", 0);
+}
+
+const Check = enum { entropy, params, core };
 
 fn runFile(gpa: std.mem.Allocator, prog: []const u32, bytes: []const u8, worst: *u64, check: Check) !usize {
     const pkts = try pk.split(gpa, bytes);
@@ -150,6 +174,7 @@ fn runFile(gpa: std.mem.Allocator, prog: []const u32, bytes: []const u8, worst: 
                 try ot.expectRange(&st, s.rd_pulses);
             },
             .params => try expectParams(&st, s, si.ch[0].ps.nb_subfr, s.ps_idx.lpc_order),
+            .core => try expectCore(&st, s, si.ch[0].frame_length),
         }
     }
     return cs.len;
@@ -186,4 +211,28 @@ test "silk_params decodes gains, LPC filters, pitch lags and LTP filters as the 
         std.debug.print("silk_params {s}: {d} calls\n", .{ f, n });
     }
     std.debug.print("silk_params: worst {d} bundles\n", .{worst});
+    const base = try h.assemble(gpa, progSrc(""));
+    defer gpa.free(base);
+    std.debug.print("silk_params: {d} syllables over the bare program\n", .{prog.len - base.len});
+}
+
+test "silk_core synthesizes the frame and keeps its state as the twin" {
+    const gpa = testing.allocator;
+    const prog = try h.assemble(gpa, progSrc(
+        \\        silk_setup()
+        \\        silk_entropy()
+        \\        silk_params()
+        \\        silk_core()
+        \\
+    ));
+    defer gpa.free(prog);
+    var worst: u64 = 0;
+    inline for (.{ "silk_wb.pkts", "silk_wb10.pkts", "silk_wb60.pkts", "modes.pkts", "silk_nb.pkts", "silk_mb.pkts" }) |f| {
+        const n = try runFile(gpa, prog, @embedFile(f), &worst, .core);
+        std.debug.print("silk_core {s}: {d} calls\n", .{ f, n });
+    }
+    std.debug.print("silk_core: worst {d} bundles\n", .{worst});
+    const base = try h.assemble(gpa, progSrc(""));
+    defer gpa.free(base);
+    std.debug.print("silk_core: {d} syllables over the bare program\n", .{prog.len - base.len});
 }
