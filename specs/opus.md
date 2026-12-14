@@ -171,12 +171,12 @@ checked with `opusdec --demo` and `opuscompare`.
 
 ## sm1 program
 
-Status: the packet path, the range decoder and CELT's frame opening (flags, post-filter
-parameters, coarse energy) run on sm1, bit-exact with the oracle (**MEASURED** in x17). The
-rest of CELT and all of SILK do not yet. opus_packet runs the opening on a mono CELT-only
-packet of one frame (code 0) and the side information after it, then outputs silence of
-its length (OPK_ST 4); every other packet is silence of its length (OPK_ST 3). `zig build sm1`
-builds
+Status: the packet path, the range decoder and CELT up to the fine energies (flags,
+post-filter parameters, coarse energy, tf, spread, boosts, trim, the allocation, the fine
+energies; the final energies as a stage) run on sm1, bit-exact with the oracle (**MEASURED**
+in x17). The shapes, the synthesis and all of SILK do not yet. opus_packet runs those stages
+on a mono CELT-only packet of one frame (code 0), then outputs silence of its length (OPK_ST
+4); every other packet is silence of its length (OPK_ST 3). `zig build sm1` builds
 `zig-out/sm1/opus.x17i` (`dsp/opus_player.zig`, `tools/sm1image opus`).
 
 ### Host contract
@@ -259,6 +259,22 @@ tf_select_table), spread, init_caps, the dynalloc boosts, the allocation trim an
 anti-collapse reserve, into Y:CB_TF, CB_CAP, CB_OFFS and the CL_ scalars, and X:XC_BITS (the
 bits the allocation shares out, past Y's 16 bits). opus_packet runs it after celt_front.
 
+`dsp/lib/opus_alloc.sm` `celt_alloc`: clt_compute_allocation for one channel (no intensity
+or dual-stereo reservation): thresh and trim_offset, the bisection over band_allocation's
+rows, bits1 and bits2, interp_bits2pulses' six-step bisection, the skip loop (the only range
+decoder reads), the share of what is left per coefficient, then each coded band's fine bits,
+priority and the balance carried on. Out: Y:CB_PUL, CB_FQ, CB_FP, CL_CODED, X:XC_BAL. Its
+state stays in registers except across the skip bits (psum and total in X, past 16 bits).
+The bits per band are Y words: a band's share above 32,767 eighths (4,095 bits) would wrap,
+which needs more than one frame's worth at Opus's rates for any band (**INFERRED**: the caps
+hold the shape bits under 1,500 bits a band). Two CELT leaves (`dsp/lib/opus_cls.sm`):
+cl_udiv_sub (restoring division, ref/opus/range.zig `udiv`) and al_row_sub / al_trim_sub (a
+band's bits from a band_allocation row, trimmed).
+
+`dsp/lib/opus_fine.sm`: `celt_fine` (unquant_fine_energy), `celt_final` (the anti-collapse
+bit, then unquant_energy_finalise's two priority passes over the bits left). opus_packet
+runs celt_fine after the allocation; celt_final waits for the shapes, which come between.
+
 ### Size
 
 Measured syllables (x17 asm), the range decoder:
@@ -280,19 +296,30 @@ is the syllables its macro adds at its one site):
 | celt_side (tf, spread, caps, boosts, trim) | 613 | 474 |
 | decoder pass | 2,550 | 2,339 |
 
+With the allocation and the fine energies (written to the compacted rules):
+
+| | syllables |
+|---|---|
+| celt_alloc (+ al_row_sub, al_trim_sub, cl_udiv_sub: 67) | 964 |
+| celt_fine | 69 |
+| celt_final (not yet in opus_packet) | 148 |
+| decoder pass | 3,442 |
+
 The compaction: the band index in s15 (the leaves keep it), the hot frame scalars behind
 pinned e registers (one-syllable ldy), total_bits behind a pinned A4, the mono energy maximum
 and the coarse loop walking X:EB_OLD by A7 (x02 load and store with the step, instead of an
 address bundle per access), rd_tell_sub's narrower contract (s1..s4) so a call's two slots
 carry the comparison's operands, and filled delay slots.
 
-Projection (**ESTIMATED**): the decoder pass covers about 600 of the oracle's lines on the
-CELT path (range.zig, packet.zig, decoder.zig's opening, the coarse energy), at about 3.9
-syllables a line; the CELT path is about 2,900 lines without tables, SILK and the resampler
-about 1,270 (0.44 of it). At that density the full decoder is about 11,300 + 4,950 = 16,250
-syllables, at the 16,128 a pass has with nothing to spare. Every further stage is written to
-the compacted rules from the start, and the per-line density is tracked here as stages land;
-the DSP stages (IMDCT, PVQ, the comb filter) are expected below it, the allocation above.
+Projection (**ESTIMATED**): the decoder pass and celt_final cover about 880 of the oracle's
+lines on the CELT path (range.zig, packet.zig, decoder.zig's opening, energy.zig, rate.zig's
+mono path), 3,590 syllables, about 4.1 a line; the CELT path is about 2,900 lines without
+tables, SILK and the resampler about 1,270 (0.44 of it). At that density the full decoder is
+about 11,900 + 5,200 = 17,100 syllables: **over** the 16,128 a pass has. The allocation is
+the densest code so far (about 4 syllables a line of rate.zig: Y arrays indexed by s15 cost
+an address bundle per access); the next step is compacting it (al_acc as a shared leaf,
+walking e pointers instead of cb_at) before more stages land. The DSP stages (IMDCT, PVQ,
+the comb filter) are expected below the average, but that is not yet measured.
 
 
 
@@ -310,8 +337,12 @@ each, against the oracle's own steps restated, and checks the flags, the 21 ener
 `dsp/test/opus_twin.zig` restates the oracle's mono CELT frame (celt/decoder.zig `decode`)
 with a snapshot after each stage, checked word for word against `decode` on those frames;
 the stage tests stage the snapshot before a stage into sm1 memory and compare the one after.
-The same file's test in `opus_celt.zig` runs the whole program (packet, framing, range decoder
-initialisation, opening) on each frame: worst 35,796 bundles a frame so far.
+`opus_side.zig`, `opus_alloc.zig` and `opus_fine.zig` are those stage tests (all 99 frames
+equal: tf_res, spread, caps, boosts, trim, reserve; bits, fine_quant, fine_priority, balance,
+coded bands; the fine and final energies, the anti-collapse bit; rng, val and the cursors
+after each). A test in `opus_celt.zig` runs the whole program (packet, framing, range
+decoder initialisation, the stages to the fine energies) on each frame against the twin:
+worst 72,869 bundles a frame so far (**MEASURED** in x17).
 
 
 ## Open questions

@@ -1,0 +1,55 @@
+; Twin: ref/opus/range.zig `udiv`, ref/opus/celt/rate.zig `compute`. CELT's leaves on sm1
+; (after the program's last halt, beside lib/opus_rds.sm): called from CELT's main code like
+; the range decoder's, never from another leaf. Needs lib/opus_rd.sm (callx, retx).
+
+; s1 = s1 / s2 (0 <= s1 < 2^23, 0 < s2), by restoring steps from bit 22 down. Uses s1..s5.
+cl_udiv_sub:
+        alu s3, s1, s0, #OP_ADD ; the remainder
+        ldi s1, #0
+        ldi s5, #22             ; k
+cud_k:  alu s4, s5, s3, #ASR    ; r >> k
+        alu s4, s4, s2, #OP_SUB
+        ptst p3, s0, #LT4, #PTST
+        jmp #3, #3, cud_n
+        alu s1, s1, s1, #OP_ADD ; (delay slot) q <<= 1
+        alu s4, s0, s5, #OP_SUB ; (delay slot) -k
+        alu s4, s4, s2, #ASR    ; d << k (at most r: no overflow)
+        alu s3, s3, s4, #OP_SUB
+        alu s1, s1, s14, #OP_ADD
+cud_n:  alu s5, s5, s14, #OP_SUB
+        alu s4, s5, s0, #OP_ADD
+        ptst p3, s0, #LT4, #PTST
+        jmp #IF_NOT, #3, cud_k
+        nop()
+        nop()
+        retx()
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+
+; s3 = band s15's bits from band_allocation row s7, trimmed (rate.zig compute: (width
+; alloc[row][j] << lm) >> 2, then, when nonzero, max(0, that + trim_offset[j])). s2 = the
+; band's width (eBands, no LM). Uses s3, s4, s5, s13, e6.
+al_row_sub:
+        ldi s4, #21
+        x18.mpy s3, s5, s7, s4
+        cb_at(YT_ALLOC)
+        alu s3, s3, s13, #OP_ADD
+        x17.mve e6, s3
+        ldy s3, e6
+        x18.mpy s3, s5, s3, s2
+        ldy s4, e3
+        alu s4, s0, s4, #OP_SUB
+        alu s3, s4, s3, #ASR    ; << lm
+        ldi s5, #2
+        alu s4, s5, s3, #ASR    ; >> 2
+; s3 = s4 trimmed: max(0, s4 + trim_offset[s15]) when s4 > 0, else 0. Uses s3, s4, s13, e6.
+al_trim_sub:
+        cb_at(CB_TOFF)
+        ptst p3, s0, #LE4, #PTST
+        jmp #IF_NOT, #3, alr_n
+        ldy s3, e6              ; (delay slot)
+        alu s3, s4, s3, #OP_ADD ; (delay slot)
+        ldi s3, #0
+alr_n:  retx()
+        relu(s3)                ; (delay slot)
+        nop()                   ; (delay slot)

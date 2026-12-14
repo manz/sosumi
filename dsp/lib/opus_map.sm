@@ -48,6 +48,9 @@
 .const CL_PREV = XV + 174       ; coarse energy's prediction state, Q17
 .const XC_TOTB = XV + 175       ; dynalloc's total_bits (1/8 bits; past Y's 16 bits)
 .const XC_BITS = XV + 176       ; the bits the allocation shares out (1/8 bits)
+.const XC_TOTAL = XV + 177      ; the allocation's total and psum, the balance after it
+.const XC_PSUM = XV + 178
+.const XC_BAL  = XV + 179
 
 ; ---- Y, 16-bit words ----
 .const YV      = 0x0008         ; scalars, 0x08..0x7F (Y:0..6 are the ring's header and entry)
@@ -102,11 +105,25 @@
 .const CL_SPREAD = 0x003A       ; spread, alloc_trim, the anti-collapse reserve (1/8 bits)
 .const CL_TRIM = 0x003B
 .const CL_ACRSV = 0x003C
+.const CL_SKRSV = 0x003D        ; the allocation: skip_rsv, skip_start, a band's bits, coded_bands
+.const CL_SKIP = 0x003E
+.const CL_BB   = 0x003F
+.const CL_CODED = 0x0040
+.const CL_ACON = 0x0041         ; the anti-collapse bit; finalise's bits left and pass
+.const CL_BL   = 0x0042
+.const CL_PRIO = 0x0043
 ; CELT per-band arrays (Y, 21 words each, one 32-word row apart)
 .const CB      = 0x0C00
 .const CB_TF   = CB             ; tf_res
 .const CB_CAP  = CB + 0x20      ; cap (1/8 bits)
 .const CB_OFFS = CB + 0x40      ; the dynalloc boosts (1/8 bits)
+.const CB_THR  = CB + 0x60      ; the allocation: thresh, trim_offset, bits1, bits2 (1/8 bits)
+.const CB_TOFF = CB + 0x80
+.const CB_B1   = CB + 0xA0
+.const CB_B2   = CB + 0xC0
+.const CB_PUL  = CB + 0xE0      ; the shape's bits (1/8 bits), fine_quant, fine_priority
+.const CB_FQ   = CB + 0x100
+.const CB_FP   = CB + 0x120
 ; CELT tables (Y, dsp/opus_player.zig `stage`)
 .const YT2     = 0x0D80
 .const YT_TFSEL = YT2           ; tf_select_table, [LM][8], signed
@@ -114,6 +131,9 @@
 .const YT_TRIM = YT2 + 36
 .const YT_EB   = YT2 + 47       ; eBands (22)
 .const YT_CAPS = YT2 + 69       ; cache_caps (168)
-.const YT2_END = YT2 + 237
+.const YT_ALLOC = YT2 + 237     ; band_allocation (11 x 21)
+.const YT_LOGN = YT2 + 468      ; logN (21)
+.const YT2_END = YT2 + 489
+
 .const PKT     = 0x2400        ; the packet, two bytes a word, big-endian (the Y window)
 .const PKT_MAX = 1280           ; bytes

@@ -206,6 +206,8 @@ put:    yst(OPK_NF)
         call(rd_init_sub)
         celt_front()
         celt_side()
+        celt_alloc()
+        celt_fine()
         ldi s3, #ST_CELT
         yst(OPK_ST)
 noc:

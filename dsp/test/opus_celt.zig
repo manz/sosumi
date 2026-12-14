@@ -138,8 +138,9 @@ test "celt_front decodes the oracle's flags and coarse energies" {
     std.debug.print("celt_front: {d} frames, {d} intra, {d} post-filtered\n", .{ frames, intra, pf });
 }
 
-test "opus_packet runs a mono CELT frame's opening" {
+test "opus_packet runs a mono CELT frame to its fine energies" {
     const twin = @import("opus_twin.zig");
+    const side = @import("opus_side.zig");
     const gpa = testing.allocator;
     var src: std.Io.Writer.Allocating = .init(gpa);
     defer src.deinit();
@@ -178,10 +179,11 @@ test "opus_packet runs a mono CELT frame's opening" {
         try testing.expectEqual(@as(i32, @intFromBool(s.intra)), h.sx16(st.getY(map.at("CL_INTRA"))));
         for (0..nb) |i| {
             const got: u32 = st.readX(map.at("EB_OLD") + @as(u32, @intCast(i))) orelse 0xDEAD;
-            try testing.expectEqual(@as(u32, @as(u24, @bitCast(@as(i24, @intCast(s.old_coarse[i]))))), got);
+            try testing.expectEqual(@as(u32, @as(u24, @bitCast(@as(i24, @intCast(s.old_fine[i]))))), got);
         }
         try testing.expectEqual(@as(i32, @intCast(s.spread)), h.sx16(st.getY(map.at("CL_SPREAD"))));
-        try twin.expectRange(&st, s.rd_trim);
+        try side.expectY(&st, map.at("CL_CODED"), s.alloc.coded_bands, "coded", 0);
+        try twin.expectRange(&st, s.rd_fine);
     }
     std.debug.print("opus_packet celt: {d} frames, worst {d} bundles\n", .{ fs.len, worst });
 }
