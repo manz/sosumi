@@ -113,7 +113,8 @@ pub fn parse(data: []const u8) Error!Packet {
                     last -= s.bytes + s.len;
                 }
             } else {
-                last = len / p.count;
+                // one division per CBR packet, as restoring steps
+                last = @import("range.zig").udiv(@intCast(len), @intCast(p.count));
                 if (last * p.count != len) return error.InvalidPacket;
                 for (0..p.count - 1) |i| sizes[i] = last;
             }

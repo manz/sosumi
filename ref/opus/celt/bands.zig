@@ -73,7 +73,8 @@ fn computeTheta(ctx: *Ctx, n: i32, b: *i32, bb: u5, b0: i32, lm: i32, stereo: bo
             const x0 = @divTrunc(qn, 2);
             const ft: u32 = @intCast(p0 * (x0 + 1) + x0);
             const fs: i32 = @intCast(dec.decode(ft));
-            const x: i32 = if (fs < (x0 + 1) * p0) @divTrunc(fs, p0) else x0 + 1 + (fs - (x0 + 1) * p0);
+            // fs / 3 for fs < 3 (qn / 2 + 1) <= 3 * 129: (fs * 43691) >> 17 is exact there
+            const x: i32 = if (fs < (x0 + 1) * p0) (fs * 43691) >> 17 else x0 + 1 + (fs - (x0 + 1) * p0);
             const fl: i32 = if (x <= x0) p0 * x else (x - 1 - x0) + (x0 + 1) * p0;
             const fh: i32 = if (x <= x0) p0 * (x + 1) else (x - x0) + (x0 + 1) * p0;
             dec.update(@intCast(fl), @intCast(fh), ft);
