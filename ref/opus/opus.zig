@@ -16,8 +16,17 @@ pub const celt = struct {
     pub const postfilter = @import("celt/postfilter.zig");
     pub const decoder = @import("celt/decoder.zig");
 };
+pub const silk = struct {
+    pub const tables = @import("silk/tables.zig");
+    pub const wide = @import("silk/wide.zig");
+    pub const params = @import("silk/params.zig");
+    pub const core = @import("silk/core.zig");
+    pub const decoder = @import("silk/decoder.zig");
+};
+pub const resampler = @import("resampler.zig");
 
 test {
     @import("std").testing.refAllDecls(@This());
     @import("std").testing.refAllDecls(celt);
+    @import("std").testing.refAllDecls(silk);
 }
