@@ -21,7 +21,7 @@ const std = @import("std");
 const ref = @import("ref");
 const dsp = @import("dsp");
 
-const mp4 = ref.alac.mp4;
+const mp4 = ref.mp4;
 
 const bundle_ns = 37.4;
 
