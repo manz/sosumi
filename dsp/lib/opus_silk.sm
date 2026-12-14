@@ -3177,3 +3177,28 @@ skr_d:  ; delay_buf[0 .. d] = in[L - d ..], the sample before the next frame
         sk_ycopy(e11)
 skr_e:
 }
+
+; ---- the entry ----
+; One SILK frame, mono (decoder.zig `decode` for one internal channel, dec_API.c): the
+; set-up, the header and LBRR frames on a packet's first call, the indices, the pulses, the
+; parameters, the synthesis at the internal rate and the resampler to 48 kHz.
+;   In:  the range decoder at the SILK layer (rd_init on the frame, rd_pin and s14 = 1 done);
+;        Y:SK_RATE the internal rate in kHz (8, 12, 16: the TOC's bandwidth, 16 in hybrid);
+;        Y:SK_PMS the packet's frame in ms (10, 20, 40, 60); Y:SK_FIRST 1 on a packet's first
+;        call; Y:SK_OUTA the Y address of the 240 nb_subfr 48 kHz samples it writes (stores
+;        them, the caller adds CELT's after it in hybrid).
+;   Out: the 48 kHz samples; the range decoder just past SILK's symbols, where CELT goes on in
+;        hybrid (start band 17). SK_NFD counts the packet's frames.
+; silk_reset before the first call and wherever libopus resets SILK (a CELT-only frame
+; before, opus_decoder_ctl reset). Uses every s, e6, e7, e11..e13, A5..A15 but A14's
+; contents, A3 (the leaves) and X:XSILK..XSK_END.
+.macro silk_decode() {
+        silk_setup()
+        silk_entropy()
+        silk_params()
+        silk_core()
+        silk_resample()
+        yget(s1, SK_NFD)
+        alu s1, s1, s14, #OP_ADD
+        yput(SK_NFD, s1)
+}

@@ -75,6 +75,7 @@ pub fn stage(st: *h.emu.State, gpa: std.mem.Allocator) !void {
     }
     std.debug.assert(2 * (ct.pvq_u_data.len - ct.pvq_u_row[3]) == map.at("PVQU_LEN"));
     for (3..15) |a| try h.putY(st, gpa, map.at("YT_PVQR") + @as(u32, @intCast(a)), @intCast(map.at("PVQU") - 2 + 2 * (@as(u32, ct.pvq_u_row[a]) - ct.pvq_u_row[3])));
+    try @import("silk_stage.zig").stage(st, gpa);
 }
 
 fn putBytes(st: *h.emu.State, gpa: std.mem.Allocator, at: u32, bytes: []const u8) !void {

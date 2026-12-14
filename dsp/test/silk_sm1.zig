@@ -5,7 +5,6 @@ const std = @import("std");
 const h = @import("../harness.zig");
 const map = @import("../map.zig");
 const player = @import("../opus_player.zig");
-const sstage = @import("../silk_stage.zig");
 const pk = @import("opus_pkts.zig");
 const ot = @import("opus_twin.zig");
 const twin = @import("silk_twin.zig");
@@ -181,7 +180,6 @@ fn runFile(gpa: std.mem.Allocator, prog: []const u32, bytes: []const u8, worst: 
         var st: h.emu.State = .{};
         defer st.deinit(gpa);
         try player.stage(&st, gpa);
-        try sstage.stage(&st, gpa);
         try ot.stageRange(&st, gpa, c.pkt, 1, c.rd);
         try stageState(&st, gpa, &c.before, c.ctl);
         const n = try h.emu.runFrom(gpa, &st, prog, 0, 1 << 24);
@@ -195,7 +193,10 @@ fn runFile(gpa: std.mem.Allocator, prog: []const u32, bytes: []const u8, worst: 
             },
             .params => try expectParams(&st, s, si.ch[0].ps.nb_subfr, s.ps_idx.lpc_order),
             .core => try expectCore(&st, s, si.ch[0].frame_length),
-            .out => try expectOut(&st, s, si.ch[0].frame_length),
+            .out => {
+                try expectOut(&st, s, si.ch[0].frame_length);
+                try expectEq(@intCast(si.ch[0].n_frames_decoded), getY(&st, "SK_NFD", 0), "n_frames_decoded", 0);
+            },
         }
     }
     return cs.len;
@@ -258,24 +259,20 @@ test "silk_core synthesizes the frame and keeps its state as the twin" {
     std.debug.print("silk_core: {d} syllables over the bare program\n", .{prog.len - base.len});
 }
 
-test "silk_resample makes the twin's 48 kHz output and resampler state" {
+test "silk_decode makes the twin's 48 kHz output and resampler state" {
     const gpa = testing.allocator;
     const prog = try h.assemble(gpa, progSrc(
-        \\        silk_setup()
-        \\        silk_entropy()
-        \\        silk_params()
-        \\        silk_core()
-        \\        silk_resample()
+        \\        silk_decode()
         \\
     ));
     defer gpa.free(prog);
     var worst: u64 = 0;
     inline for (.{ "silk_wb.pkts", "silk_wb10.pkts", "silk_wb60.pkts", "modes.pkts", "silk_nb.pkts", "silk_mb.pkts" }) |f| {
         const n = try runFile(gpa, prog, @embedFile(f), &worst, .out);
-        std.debug.print("silk_resample {s}: {d} calls\n", .{ f, n });
+        std.debug.print("silk_decode {s}: {d} calls\n", .{ f, n });
     }
-    std.debug.print("silk_resample: worst {d} bundles\n", .{worst});
+    std.debug.print("silk_decode: worst {d} bundles\n", .{worst});
     const base = try h.assemble(gpa, progSrc(""));
     defer gpa.free(base);
-    std.debug.print("silk_resample: {d} syllables over the bare program\n", .{prog.len - base.len});
+    std.debug.print("silk_decode: {d} syllables over the bare program\n", .{prog.len - base.len});
 }
