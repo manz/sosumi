@@ -31,7 +31,7 @@ pub fn monoTable() memmap.Table {
 pub const host_len = 0xFD86;
 
 /// The libraries the decoder pass includes, in order.
-pub const libs = [_][]const u8{ "bitcore", "stream", "mem", "ring", "opus_map", "opus_rd", "opus_celt", "opus_side", "opus_alloc", "opus_fine", "opus" };
+pub const libs = [_][]const u8{ "bitcore", "stream", "mem", "ring", "opus_map", "opus_rd", "opus_celt", "opus_side", "opus_alloc", "opus_fine", "opus_pvq", "opus_vq", "opus_bands", "opus" };
 
 /// ec_tell_frac's thresholds (RFC 6716 4.1.6, libopus entcode.c).
 pub const tell_corr = [8]i32{ 35733, 38967, 42495, 46340, 50535, 55109, 60097, 65535 };
@@ -112,6 +112,7 @@ pub fn program(w: *std.Io.Writer, lib: []const u8) !void {
     );
     try w.print(".include \"{s}/opus_rds.sm\"\n", .{lib});
     try w.print(".include \"{s}/opus_cls.sm\"\n", .{lib});
+    try w.print(".include \"{s}/opus_bls.sm\"\n", .{lib});
 }
 
 /// opus_packet's x17 image source: the init pass, then the decoder pass, its libraries from

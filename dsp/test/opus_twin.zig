@@ -368,6 +368,8 @@ pub fn stageCelt(st: *h.emu.State, gpa: std.mem.Allocator, c: *const Celt) !void
         try h.putX(st, gpa, map.at("EB_LOGE") + k, c.old_loge[i]);
         try h.putX(st, gpa, map.at("EB_LOGE2") + k, c.old_loge2[i]);
     }
+    try h.putX(st, gpa, map.at("XQ_SH"), @intCast(c.rng >> 16));
+    try h.putX(st, gpa, map.at("XQ_SL"), @intCast(c.rng & 0xFFFF));
 }
 
 test "the twin restates the oracle's CELT frame" {

@@ -205,6 +205,11 @@ put:    ys(OPK_NF)
         celt_side()
         celt_alloc()
         celt_fine()
+        celt_bands()
+        celt_final()
+        celt_ac()
+        celt_dnm()
+        celt_post()
         ldi s3, #ST_CELT
         ys(OPK_ST)
 noc:

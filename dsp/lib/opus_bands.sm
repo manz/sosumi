@@ -1688,3 +1688,110 @@ dbg:    eb(s1, s15)
         alu s3, s3, s1, #OP_SUB
 d0:     xput(XD_E, s3)
 }
+
+; X:[base + idx] = src (idx, src registers, not s11, s13). Uses s11, s13, e6, R7, A3, A14.
+.macro xput_at(base, idx, src) {
+        ldi s11, #base
+        alu s11, s11, idx, #OP_ADD
+        amov(A3, s11)
+        stx A3, src
+}
+
+; The CELT state after a frame (ref/opus/celt/decoder.zig `decode`'s end, libopus
+; celt_decode_with_ec): silence's energies -28 in Q10, the second channel's copy, oldLogE and
+; oldLogE2 moved on (or the minimum on a transient), the bands outside start .. end reset, and
+; the folding seed for the next frame from the range decoder's rng.
+.macro celt_post() {
+        ldi s3, #-28
+        ldi s2, #-10
+        alu s3, s2, s3, #ASR
+        yld(s4, CL_SIL)
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, ps1
+        ldi s1, #EB_OLD         ; (delay slot)
+        ldi s12, #42            ; (delay slot)
+        amov(A9, s1)
+        xfill()
+ps1:    ldi s1, #EB_OLD
+        amov(A9, s1)
+        ldi s1, #EB_OLD + 21
+        amov(A10, s1)
+        ldi s12, #21
+pc:     pk(s1, A9, s0, s0, s0, 0, s0, s0, 0, 0)
+        alu s12, s12, s14, #OP_SUB
+        ptst p3, s0, #LE12, #PTST
+        jmp #IF_NOT, #3, pc
+        pks(1, A10, 0, s0, s0, 0) ; (delay slot)
+        nop()                   ; (delay slot)
+        ldi s1, #EB_OLD
+        amov(A9, s1)
+        ldi s1, #EB_LOGE
+        amov(A10, s1)
+        ldi s1, #EB_LOGE2
+        amov(A11, s1)
+        ldi s12, #42
+        yld(s4, CL_TRANS)
+        ptst p3, s0, #EQ4, #PTST
+        jmp #IF_NOT, #3, pt
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+pl:     pk(s2, A9, s0, s0, s0, 0, s0, s0, 0, 0)
+        dld s1, A10, s0, e15
+        pks(1, A11, 0, s0, s0, 0) ; oldLogE2 = oldLogE
+        alu s12, s12, s14, #OP_SUB
+        ptst p3, s0, #LE12, #PTST
+        jmp #IF_NOT, #3, pl
+        pks(2, A10, 0, s0, s0, 0) ; (delay slot) oldLogE = E
+        nop()                   ; (delay slot)
+        jmp #ALWAYS, #0, pr
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+pt:     pk(s2, A9, s0, s0, s0, 0, s0, s0, 0, 0)
+        dld s1, A10, s0, e15
+        smin(s1, s2)
+        alu s12, s12, s14, #OP_SUB
+        ptst p3, s0, #LE12, #PTST
+        jmp #IF_NOT, #3, pt
+        pks(1, A10, 0, s0, s0, 0) ; (delay slot) oldLogE = min(oldLogE, E)
+        nop()                   ; (delay slot)
+pr:     ldi s15, #0
+pb:     yld(s4, CL_START)
+        alu s4, s15, s4, #OP_SUB
+        ptst p3, s0, #LT4, #PTST
+        jmp #3, #3, pz
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        yld(s4, CL_END)
+        alu s4, s15, s4, #OP_SUB
+        ptst p3, s0, #LT4, #PTST
+        jmp #3, #3, pn
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+pz:     ldi s12, #-28
+        ldi s2, #-10
+        alu s12, s2, s12, #ASR
+        ldi s10, #0
+        xput_at(EB_OLD, s15, s10)
+        xput_at(EB_OLD + 21, s15, s10)
+        xput_at(EB_LOGE, s15, s12)
+        xput_at(EB_LOGE + 21, s15, s12)
+        xput_at(EB_LOGE2, s15, s12)
+        xput_at(EB_LOGE2 + 21, s15, s12)
+pn:     alu s15, s15, s14, #OP_ADD
+        ldi s4, #21
+        alu s4, s15, s4, #OP_SUB
+        ptst p3, s0, #LT4, #PTST
+        jmp #3, #3, pb
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        ; the seed: rng as 16-bit halves from its hi/lo15 split
+        xget(s1, RS_RH)
+        xget(s2, RS_RL)
+        alu s3, s14, s1, #ASR
+        xput(XQ_SH, s3)
+        x18.and s1, s1, s14
+        ldi s3, #-15
+        alu s1, s3, s1, #ASR
+        x18.or s1, s1, s2
+        xput(XQ_SL, s1)
+}

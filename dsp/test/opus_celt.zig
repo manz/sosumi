@@ -138,7 +138,7 @@ test "celt_front decodes the oracle's flags and coarse energies" {
     std.debug.print("celt_front: {d} frames, {d} intra, {d} post-filtered\n", .{ frames, intra, pf });
 }
 
-test "opus_packet runs a mono CELT frame to its fine energies" {
+test "opus_packet runs a mono CELT frame to its MDCT coefficients" {
     const twin = @import("opus_twin.zig");
     const side = @import("opus_side.zig");
     const gpa = testing.allocator;
@@ -174,13 +174,23 @@ test "opus_packet runs a mono CELT frame to its fine energies" {
         try testing.expectEqual(@as(u32, 4), st.getY(map.at("OPK_ST")).?);
         try testing.expectEqual(s.pf_pitch, h.sx16(st.getY(map.at("CL_PFP"))));
         try testing.expectEqual(@as(i32, @intFromBool(s.intra)), h.sx16(st.getY(map.at("CL_INTRA"))));
-        for (0..nb) |i| {
-            const got: u32 = st.readX(map.at("EB_OLD") + @as(u32, @intCast(i))) orelse 0xDEAD;
-            try testing.expectEqual(@as(u32, @as(u24, @bitCast(@as(i24, @intCast(s.old_fine[i]))))), got);
-        }
         try testing.expectEqual(@as(i32, @intCast(s.spread)), h.sx16(st.getY(map.at("CL_SPREAD"))));
         try side.expectY(&st, map.at("CL_CODED"), s.alloc.coded_bands, "coded", 0);
-        try twin.expectRange(&st, s.rd_fine);
+        try twin.expectRange(&st, s.rd_final);
+        for (0..960) |j| try testing.expectEqual(w24(s.freq[j]), st.readX(map.at("XS") + @as(u32, @intCast(j))).?);
+        try testing.expectEqual(w24(s.freq_e), st.readX(map.at("XD_E")).?);
+        // the state after: energies, their history, the next frame's seed
+        for (0..2 * nb) |i| {
+            const k: u32 = @intCast(i);
+            try testing.expectEqual(w24(s.after.old_ebands[i]), st.readX(map.at("EB_OLD") + k).?);
+            try testing.expectEqual(w24(s.after.old_loge[i]), st.readX(map.at("EB_LOGE") + k).?);
+            try testing.expectEqual(w24(s.after.old_loge2[i]), st.readX(map.at("EB_LOGE2") + k).?);
+        }
+        try testing.expectEqual(s.after.rng, (st.readX(map.at("XQ_SH")).? << 16) | st.readX(map.at("XQ_SL")).?);
     }
-    std.debug.print("opus_packet celt: {d} frames, worst {d} bundles\n", .{ fs.len, worst });
+    std.debug.print("opus_packet celt: {d} frames, worst {d} bundles, {d} syllables\n", .{ fs.len, worst, prog.len });
+}
+
+fn w24(v: i32) u32 {
+    return @as(u24, @bitCast(@as(i24, @intCast(v))));
 }
