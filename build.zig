@@ -138,6 +138,17 @@ pub fn build(b: *std.Build) void {
     });
     b.installArtifact(aacdec);
 
+    const opusdec = b.addExecutable(.{
+        .name = "opusdec",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("tools/opusdec/main.zig"),
+            .target = target,
+            .optimize = optimize,
+            .imports = &.{ .{ .name = "opus", .module = opus_mod }, .{ .name = "ref", .module = ref_mod } },
+        }),
+    });
+    b.installArtifact(opusdec);
+
     const opuscompare = b.addExecutable(.{
         .name = "opuscompare",
         .root_module = b.createModule(.{
