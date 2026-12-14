@@ -84,12 +84,11 @@ pub fn stage(st: *h.emu.State, gpa: std.mem.Allocator) !void {
     try h.putAllX(st, gpa, map.at("TRIG240"), &trig(240));
     try h.putAllX(st, gpa, map.at("WINDOW"), &mdct.window);
     try h.putAllX(st, gpa, map.at("TWID"), &twiddles());
-    // the comb's cross-fade weight f = window^2 >> 31 (Q15), times 2^7; past the overlap 2^15
+    // the comb's cross-fade weight f = window^2 >> 31 (Q15), times 2^8 (postfilter.zig comb)
     for (0..t.overlap) |i| {
         const w: i64 = mdct.window[i];
-        try putx(st, gpa, "XF", i, @intCast((w * w) >> 31 << 7));
+        try putx(st, gpa, "XF", i, @intCast((w * w) >> 31 << 8));
     }
-    try putx(st, gpa, "XF", t.overlap, 1 << 22);
     // radix-3 and radix-5 constants (mdct.zig bfly3, bfly5)
     const ks = [_]Word{ q23(0.30901699437), q23(-0.80901699437), q23(-0.95105651630), q23(-0.58778525229), -q23(-0.58778525229), -q23(-0.95105651630), q23(-0.86602540378) };
     for (ks, 0..) |v, k| try putx(st, gpa, "SX_K", k, v);

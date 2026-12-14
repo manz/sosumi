@@ -1,7 +1,8 @@
 //! dsp/lib/opus_mdct.sm, opus_syn.sm against the oracle's CELT synthesis (ref/opus/celt/mdct.zig
-//! `backward`, decoder.zig `synthesis`; RFC 6716 4.3.7), on the podcast clip's mono CELT frames:
-//! each frame's denormalised coefficients and decode_mem before the IMDCT staged, decode_mem
-//! after the IMDCTs and SIG_SAT compared word for word.
+//! `backward`, decoder.zig `synthesis` and `deemphasis`, postfilter.zig `comb`; RFC 6716 4.3.7,
+//! 4.3.7.1) on the podcast clip's mono CELT frames: each stage from the twin's snapshot before
+//! it (opus_twin.zig `frame`), its result compared word for word with the snapshot after it,
+//! then the whole frame from the state before it.
 const std = @import("std");
 const h = @import("../harness.zig");
 const map = @import("../map.zig");
@@ -11,24 +12,40 @@ const pk = @import("opus_pkts.zig");
 const twin = @import("opus_twin.zig");
 
 const testing = std.testing;
+const Word = twin.fx.Word;
 
-const imdct_src =
+const Stage = enum { imdct, post, deemph, frame };
+
+fn source(comptime text: []const u8) []const u8 {
+    return
     \\.include "lib/bitcore.sm"
     \\.include "lib/mem.sm"
     \\.include "lib/opus_map.sm"
     \\.include "lib/opus_rd.sm"
+    \\.include "lib/opus_celt.sm"
     \\.include "lib/opus_syn.sm"
     \\.include "lib/opus_mdct.sm"
     \\dsp_entry:
     \\        ldi s14, #1
     \\        rd_pin()
-    \\        syn_imdct()
-    \\        syn_clamp()
-    \\        x17.halt
+    \\        cl_pin()
     \\
-;
+    ++ text ++
+        \\        x17.halt
+        \\
+    ;
+}
 
-fn expectX(st: *h.emu.State, base: u32, want: []const twin.fx.Word, what: []const u8, f: usize) !void {
+fn body(comptime s: Stage) []const u8 {
+    return switch (s) {
+        .imdct => "        syn_imdct()\n        syn_clamp()\n",
+        .post => "        syn_post()\n",
+        .deemph => "        syn_deemph()\n",
+        .frame => "",
+    };
+}
+
+fn expectX(st: *h.emu.State, base: u32, want: []const Word, what: []const u8, f: usize) !void {
     for (want, 0..) |v, k| {
         const got = st.readX(base + @as(u32, @intCast(k))) orelse 0xDEAD;
         if (got != @as(u24, @bitCast(v))) {
@@ -38,11 +55,20 @@ fn expectX(st: *h.emu.State, base: u32, want: []const twin.fx.Word, what: []cons
     }
 }
 
-test "syn_imdct inverts the coefficients as the oracle" {
+fn expectY(st: *h.emu.State, base: u32, want: []const i32, what: []const u8, f: usize) !void {
+    for (want, 0..) |v, k| {
+        const got = h.sx16(st.getY(base + @as(u32, @intCast(k))));
+        if (got != v) {
+            std.debug.print("{s}: frame {d} word {d}: got {d} want {d}\n", .{ what, f, k, got, v });
+            return error.TestExpectedEqual;
+        }
+    }
+}
+
+fn run(comptime stage: Stage) !void {
     const gpa = testing.allocator;
-    const prog = try h.assemble(gpa, imdct_src);
+    const prog = try h.assemble(gpa, comptime source(body(stage)));
     defer gpa.free(prog);
-    std.debug.print("syn_imdct: {d} syllables\n", .{prog.len});
     const pkts = try pk.split(gpa, @embedFile("modes.pkts"));
     defer gpa.free(pkts);
     const fs = try twin.frames(gpa, pkts);
@@ -52,73 +78,61 @@ test "syn_imdct inverts the coefficients as the oracle" {
     const c = try gpa.create(twin.Celt);
     defer gpa.destroy(c);
     var worst: [2]u64 = .{ 0, 0 };
+    var combs: usize = 0;
     for (fs, 0..) |f, fi| {
         c.* = f.before;
         var d = twin.range.Decoder.init(f.pkt[1..]);
         s.* = .{};
         twin.frame(c, &d, f.pkt.len - 1, 960, s);
+        if (f.before.postfilter_gain != 0 or s.pf_gain != 0) combs += 1;
         var st: h.emu.State = .{};
         defer st.deinit(gpa);
         try player.stage(&st, gpa);
-        try h.putAllX(&st, gpa, map.at("DM"), &s.mem_shifted);
+        try syn.stageState(&st, gpa, &f.before);
         try syn.stageFrame(&st, gpa, &s.freq, s.freq_e, s.transient, s.pf_pitch, s.pf_gain, s.pf_tapset);
+        const dm = map.at("DM");
+        switch (stage) {
+            .imdct => try h.putAllX(&st, gpa, dm, &s.mem_shifted),
+            .post => try h.putAllX(&st, gpa, dm, &s.mem_imdct),
+            .deemph => try h.putAllX(&st, gpa, dm, &s.mem_comb),
+            .frame => {},
+        }
         const cyc = try h.emu.runFrom(gpa, &st, prog, 0, 1 << 24);
         try testing.expect(st.halted);
         const k = @intFromBool(s.transient);
         worst[k] = @max(worst[k], cyc);
-        try expectX(&st, map.at("DM"), &s.mem_imdct, "imdct", fi);
+        const a = &s.after;
+        const pf = [_]i32{ a.postfilter_period_old, a.postfilter_gain_old, @intCast(a.postfilter_tapset_old), a.postfilter_period, a.postfilter_gain, @intCast(a.postfilter_tapset) };
+        switch (stage) {
+            .imdct => try expectX(&st, dm, &s.mem_imdct, "imdct", fi),
+            .post => {
+                try expectX(&st, dm, &s.mem_comb, "comb", fi);
+                try expectY(&st, map.at("PF"), &pf, "post-filter state", fi);
+            },
+            .deemph => {},
+            .frame => {
+                try expectX(&st, dm, &a.decode_mem[0], "decode_mem", fi);
+                try expectY(&st, map.at("PF"), &pf, "post-filter state", fi);
+            },
+        }
+        if (stage == .deemph or stage == .frame) {
+            var pcm: [960]i32 = undefined;
+            for (&pcm, s.pcm) |*o, v| o.* = v;
+            try expectY(&st, map.at("OUT"), &pcm, "pcm", fi);
+            try expectX(&st, map.at("SX_DEM"), &.{a.preemph_mem[0]}, "preemph_mem", fi);
+        }
     }
-    std.debug.print("syn_imdct: {d} frames, worst {d} bundles long, {d} transient\n", .{ fs.len, worst[0], worst[1] });
+    std.debug.print("syn {s}: {d} syllables, {d} frames ({d} filtered), worst {d} bundles long, {d} transient\n", .{ @tagName(stage), prog.len, fs.len, combs, worst[0], worst[1] });
 }
 
-const deemph_src =
-    \\.include "lib/bitcore.sm"
-    \\.include "lib/mem.sm"
-    \\.include "lib/opus_map.sm"
-    \\.include "lib/opus_rd.sm"
-    \\.include "lib/opus_syn.sm"
-    \\dsp_entry:
-    \\        ldi s14, #1
-    \\        rd_pin()
-    \\        syn_deemph()
-    \\        x17.halt
-    \\
-;
+test "syn_imdct inverts the coefficients as the oracle" {
+    try run(.imdct);
+}
+
+test "syn_post combs decode_mem as the oracle" {
+    try run(.post);
+}
 
 test "syn_deemph de-emphasises into the slot as the oracle" {
-    const gpa = testing.allocator;
-    const prog = try h.assemble(gpa, deemph_src);
-    defer gpa.free(prog);
-    const pkts = try pk.split(gpa, @embedFile("modes.pkts"));
-    defer gpa.free(pkts);
-    const fs = try twin.frames(gpa, pkts);
-    defer gpa.free(fs);
-    const s = try gpa.create(twin.Snap);
-    defer gpa.destroy(s);
-    const c = try gpa.create(twin.Celt);
-    defer gpa.destroy(c);
-    var worst: u64 = 0;
-    for (fs, 0..) |f, fi| {
-        c.* = f.before;
-        var d = twin.range.Decoder.init(f.pkt[1..]);
-        s.* = .{};
-        twin.frame(c, &d, f.pkt.len - 1, 960, s);
-        var st: h.emu.State = .{};
-        defer st.deinit(gpa);
-        try player.stage(&st, gpa);
-        try h.putAllX(&st, gpa, map.at("DM"), &s.mem_comb);
-        try h.putX(&st, gpa, map.at("SX_DEM"), f.before.preemph_mem[0]);
-        const cyc = try h.emu.runFrom(gpa, &st, prog, 0, 1 << 24);
-        try testing.expect(st.halted);
-        worst = @max(worst, cyc);
-        for (s.pcm, 0..) |v, k| {
-            const got = h.sx16(st.getY(map.at("OUT") + @as(u32, @intCast(k))));
-            if (got != v) {
-                std.debug.print("deemph: frame {d} sample {d}: got {d} want {d}\n", .{ fi, k, got, v });
-                return error.TestExpectedEqual;
-            }
-        }
-        try expectX(&st, map.at("SX_DEM"), &.{s.after.preemph_mem[0]}, "preemph_mem", fi);
-    }
-    std.debug.print("syn_deemph: worst {d} bundles\n", .{worst});
+    try run(.deemph);
 }
