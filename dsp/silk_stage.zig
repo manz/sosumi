@@ -70,11 +70,11 @@ pub fn stage(st: *h.emu.State, gpa: std.mem.Allocator) !void {
     try putAt(st, gpa, A.at("ST_WB_SEL"), &t.wb_cb2_select);
     try putAt(st, gpa, A.at("ST_WB_PRED"), &t.wb_pred_q8);
     std.debug.assert(A.at("ST_WB_PRED") + t.wb_pred_q8.len == A.at("ST_CFG"));
-    // per rate, SK_CFG's 16 words (decoder_set_fs.c, resampler.c's init)
+    // per rate, SK_CFG's 20 words (decoder_set_fs.c, resampler.c's init)
     for ([3]u8{ 8, 12, 16 }, 0..) |fs, r| {
         const wb = fs == 16;
         const rs = opus.resampler.Resampler.init(@as(u32, fs) * 1000);
-        const row = [16]i32{
+        const row = [20]i32{
             5 * @as(i32, fs),
             20 * @as(i32, fs),
             if (wb) 16 else 10,
@@ -82,9 +82,9 @@ pub fn stage(st: *h.emu.State, gpa: std.mem.Allocator) !void {
             @intCast((if (wb) A.at("ST_WB_ECI") else A.at("ST_NB_ECI")) - 1),
             @intCast(if (wb) A.at("ST_WB_SEL") else A.at("ST_NB_SEL")),
             @intCast(if (wb) A.at("ST_WB_PRED") else A.at("ST_NB_PRED")),
-            0, // cb1_q8, cb1_wght_q9, delta_min_q15: with the parameters
-            0,
-            0,
+            @intCast(if (wb) A.at("ST_WB_Q8") else A.at("ST_NB_Q8")),
+            @intCast(if (wb) A.at("ST_WB_W") else A.at("ST_NB_W")),
+            @intCast(if (wb) A.at("ST_WB_DMIN") else A.at("ST_NB_DMIN")),
             if (wb) t.nlsf_cb_wb.quant_step_size_q16 else t.nlsf_cb_nb_mb.quant_step_size_q16,
             @intCast((switch (fs) {
                 8 => A.at("ST_U4"),
@@ -95,18 +95,64 @@ pub fn stage(st: *h.emu.State, gpa: std.mem.Allocator) !void {
             rs.input_delay,
             rs.inv_ratio_q16 >> 16,
             rs.inv_ratio_q16 & 0xFFFF,
+            @intCast((if (wb) A.at("ST_ORD16") else A.at("ST_ORD10")) - 1),
+            2 * @as(i32, fs),
+            18 * @as(i32, fs),
+            0,
         };
-        for (row, 0..) |v, k| try put(st, gpa, A.at("ST_CFG") + 16 * @as(u32, @intCast(r)) + @as(u32, @intCast(k)), v);
+        for (row, 0..) |v, k| try put(st, gpa, A.at("ST_CFG") + 20 * @as(u32, @intCast(r)) + @as(u32, @intCast(k)), v);
     }
     // per 2 (8 kHz) + (4 subframes), SK_CONT's 4 words (decoder_set_fs.c, decode_pitch.c)
+    const lags = A.at("ST_LAGS");
     const ctab = [4][3]i32{
-        .{ @intCast(A.at("ST_CONT10") - 1), 12, 0 },
-        .{ @intCast(A.at("ST_CONT") - 1), 34, 0 },
-        .{ @intCast(A.at("ST_CONT10NB") - 1), 3, 0 },
-        .{ @intCast(A.at("ST_CONTNB") - 1), 11, 0 },
+        .{ @intCast(A.at("ST_CONT10") - 1), 12, @intCast(lags + 6 - 1) },
+        .{ @intCast(A.at("ST_CONT") - 1), 34, @intCast(lags + 74 - 1) },
+        .{ @intCast(A.at("ST_CONT10NB") - 1), 3, @intCast(lags - 1) },
+        .{ @intCast(A.at("ST_CONTNB") - 1), 11, @intCast(lags + 30 - 1) },
     };
     for (ctab, 0..) |row, r| for (row, 0..) |v, k| {
         try put(st, gpa, A.at("ST_CTAB") + 4 * @as(u32, @intCast(r)) + @as(u32, @intCast(k)), v);
     };
-    std.debug.assert(A.at("ST_CTAB") + 16 == A.at("SKT_END"));
+    std.debug.assert(A.at("ST_CTAB") + 16 == A.at("ST_NB_Q8"));
+    // the NLSF codebooks: cb1_q8 two bytes a word, the weights, delta_min with its last less 1
+    for ([2]*const t.NlsfCb{ &t.nlsf_cb_nb_mb, &t.nlsf_cb_wb }, [2][]const u8{ "ST_NB_Q8", "ST_WB_Q8" }, 0..) |cb, _, i| {
+        const q8 = if (i == 0) A.at("ST_NB_Q8") else A.at("ST_WB_Q8");
+        const w = if (i == 0) A.at("ST_NB_W") else A.at("ST_WB_W");
+        const dm = if (i == 0) A.at("ST_NB_DMIN") else A.at("ST_WB_DMIN");
+        var k: usize = 0;
+        while (k < cb.cb1_q8.len) : (k += 2) try put(st, gpa, q8 + @as(u32, @intCast(k / 2)), @as(i32, cb.cb1_q8[k]) << 8 | cb.cb1_q8[k + 1]);
+        for (cb.cb1_wght_q9, 0..) |v, j| try put(st, gpa, w + @as(u32, @intCast(j)), v);
+        for (cb.delta_min_q15, 0..) |v, j| try put(st, gpa, dm + @as(u32, @intCast(j)), if (j == cb.order) v - 1 else v);
+    }
+    std.debug.assert(A.at("ST_WB_DMIN") + 17 == A.at("ST_COS"));
+    for (t.lsf_cos_q12, 0..) |v, j| try put(st, gpa, A.at("ST_COS") + @as(u32, @intCast(j)), v);
+    var at = A.at("ST_LTPVQ");
+    for (t.ltp_vq_q7) |row| for (row) |v| {
+        try put(st, gpa, at, @as(i32, v) << 7);
+        at += 1;
+    };
+    std.debug.assert(at == A.at("ST_LAGS"));
+    for ([_][]const i8{ &t.cb_lags_stage2_10ms, &t.cb_lags_stage3_10ms, &t.cb_lags_stage2, &t.cb_lags_stage3 }) |row| for (row) |v| {
+        try put(st, gpa, at, v);
+        at += 1;
+    };
+    std.debug.assert(at == A.at("ST_QOFF"));
+    for (t.quant_offsets_q10, 0..) |v, j| try put(st, gpa, A.at("ST_QOFF") + @as(u32, @intCast(j)), v);
+    for (t.ltp_scales_q14, 0..) |v, j| try put(st, gpa, A.at("ST_LSCL") + @as(u32, @intCast(j)), v);
+    const ord16 = [16]u8{ 0, 15, 8, 7, 4, 11, 12, 3, 2, 13, 10, 5, 6, 9, 14, 1 };
+    const ord10 = [10]u8{ 0, 9, 6, 3, 4, 5, 8, 1, 2, 7 };
+    try putAt(st, gpa, A.at("ST_ORD16"), &ord16);
+    try putAt(st, gpa, A.at("ST_ORD10"), &ord10);
+    // log2lin of each gain index: gain m 2^e, m | e << 8
+    for (0..64) |p| {
+        const lg = opus.silk.wide.smulwb(1907825, @intCast(p)) + 2090;
+        const g = opus.silk.params.log2lin(lg);
+        const e: u5 = @intCast((lg >> 7) - 7);
+        const m = g >> e;
+        std.debug.assert(m << e == g and m >= 128 and m < 256);
+        try put(st, gpa, A.at("ST_GTAB") + @as(u32, @intCast(p)), m | @as(i32, e) << 8);
+    }
+    for (t.frac_fir_12, 0..) |v, j| try put(st, gpa, A.at("ST_FIR") + @as(u32, @intCast(j)), v);
+    for (t.up2_hq_0 ++ t.up2_hq_1, 0..) |v, j| try put(st, gpa, A.at("ST_UP2") + @as(u32, @intCast(j)), v);
+    std.debug.assert(A.at("ST_UP2") + 6 == A.at("SKT_END"));
 }

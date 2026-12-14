@@ -20,7 +20,7 @@
 .const SK_NFPP = SY + 5         ; frames per packet
 .const SK_NFD  = SY + 6         ; frames decoded in this packet
 .const SK_LEN  = SY + 7         ; frame_length
-.const SK_CFG  = SY + 8         ; 16 words by the rate (ST_CFG):
+.const SK_CFG  = SY + 8         ; 20 words by the rate (ST_CFG):
 .const SK_SUBL = SY + 8         ; subfr_length
 .const SK_LTPM = SY + 9         ; ltp_mem_length
 .const SK_ORD  = SY + 10        ; lpc_order
@@ -37,9 +37,12 @@
 .const SK_RDLY = SY + 21        ; the resampler: input_delay, inv_ratio_q16 (h, l)
 .const SK_RIRH = SY + 22
 .const SK_RIRL = SY + 23
-.const SK_CONT = SY + 24        ; 4 words by (8 kHz, 4 subframes) (ST_CTAB): pitch_contour_icdf - 1,
-.const SK_CSZ  = SY + 25        ; the lag codebook's row size and its base - 1
-.const SK_CLAG = SY + 26
+.const SK_ORDT = SY + 24        ; NLSF2A's ordering - 1
+.const SK_MINL = SY + 25        ; the pitch lag's bounds, 2 fs_khz and 18 fs_khz
+.const SK_MAXL = SY + 26
+.const SK_CONT = SY + 28        ; 4 words by (8 kHz, 4 subframes) (ST_CTAB): pitch_contour_icdf - 1,
+.const SK_CSZ  = SY + 29        ; the lag codebook's row size and its base - 1
+.const SK_CLAG = SY + 30
 ; the parameter state (params.zig State) and the packet's flags
 .const SK_PST  = SY + 32        ; ec_prev_signal_type
 .const SK_PLAG = SY + 33        ; ec_prev_lag_index
@@ -74,7 +77,13 @@
 .const SY_END  = SY + 0x1E8
 
 ; ---- Y: tables (dsp/silk_stage.zig), icdfs one byte a word ----
-.const ST      = SY + 0x1E8
+.const SK_W2   = SY + 0x1E8     ; two-word work (h, then l + 2^15 a word; 132):
+.const SK_COS  = SK_W2          ; NLSF2A: cos_qa (16), P and Q (9 each), a32 (16)
+.const SK_PP   = SK_W2 + 32
+.const SK_QQ   = SK_W2 + 50
+.const SK_A32  = SK_W2 + 68
+.const SK_LA   = SK_W2 + 100    ; LPC_inverse_pred_gain's A (16)
+.const ST      = SY + 0x26C
 .const ST_GAIN   = ST + 0    ; gain_icdf (3 x 8)
 .const ST_DGAIN  = ST + 24   ; delta_gain_icdf
 .const ST_U8     = ST + 65   ; uniform8_icdf
@@ -113,9 +122,26 @@
 .const ST_WB_ECI = ST + 1561 ; wb_cb2_icdf
 .const ST_WB_SEL = ST + 1633 ; wb_cb2_select
 .const ST_WB_PRED = ST + 1889 ; wb_pred_q8
-.const ST_CFG    = ST + 1919 ; by rate (8, 12, 16 kHz) the 16 words of SK_CFG
-.const ST_CTAB   = ST + 1967 ; by 2 (8 kHz) + (4 subframes) the 4 words of SK_CONT
-.const SKT_END    = ST + 1983
+.const ST_CFG    = ST + 1919 ; by rate (8, 12, 16 kHz) the 20 words of SK_CFG
+.const ST_CTAB   = ST + 1979 ; by 2 (8 kHz) + (4 subframes) the 4 words of SK_CONT
+.const ST_NB_Q8  = ST + 1995 ; nb_cb1_q8, two bytes a word (high first)
+.const ST_WB_Q8  = ST + 2155 ; wb_cb1_q8, the same
+.const ST_NB_W   = ST + 2411 ; nb_cb1_wght_q9
+.const ST_WB_W   = ST + 2731 ; wb_cb1_wght_q9
+.const ST_NB_DMIN = ST + 3243 ; nb_delta_min_q15, the last less 1 (against 32767, not 2^15)
+.const ST_WB_DMIN = ST + 3254 ; wb_delta_min_q15, the same
+.const ST_COS    = ST + 3271 ; lsf_cos_q12 (129)
+.const ST_LTPVQ  = ST + 3400 ; ltp_vq_0, _1, _2 << 7 (Q14)
+.const ST_LAGS   = ST + 3680 ; cb_lags_stage2_10ms, stage3_10ms, stage2, stage3
+.const ST_QOFF   = ST + 3890 ; quant_offsets_q10
+.const ST_LSCL   = ST + 3894 ; ltp_scales_q14
+.const ST_ORD16  = ST + 3897 ; NLSF2A's orderings
+.const ST_ORD10  = ST + 3913
+.const ST_GTAB   = ST + 3923 ; log2lin of each gain index (gain_quant.c): m | e << 8, gain m 2^e
+.const ST_FIR    = ST + 3987 ; resampler_frac_FIR_12
+.const ST_UP2    = ST + 4035 ; resampler_up2_hq_0, _1
+.const SKT_END   = ST + 4041
+.const SK_XQ     = SKT_END    ; the frame at the internal rate, after the sample before (322)
 
 ; s = Y:[addr], Y:[addr] = s. Use e6.
 .macro yget(dst, addr) {
@@ -223,14 +249,15 @@ sks_nf: yget(s4, SK_NFD)
         lde e11, #SK_CONT
         ldi s15, #4
         sk_ycopy(e11)
-        ; the rate's configuration: ST_CFG + 16 ((fs >> 2) - 2) = ST_CFG - 32 + 4 fs
+        ; the rate's configuration: ST_CFG + 20 ((fs >> 2) - 2) = ST_CFG - 40 + 5 fs
         yget(s1, SK_RATE)
         ldi s2, #-2
         alu s2, s2, s1, #ASR
-        ldi s3, #ST_CFG - 33
+        alu s2, s2, s1, #OP_ADD
+        ldi s3, #ST_CFG - 41
         alu s2, s3, s2, #OP_ADD
         lde e11, #SK_CFG
-        ldi s15, #16
+        ldi s15, #20
         sk_ycopy(e11)
         ; frame_length = nsub subfr_length
         yget(s1, SK_NSUB)
@@ -727,4 +754,1379 @@ skp_sn: alu s15, s15, s14, #OP_ADD
         jmp #3, #3, skp_s
         nop()                   ; (delay slot)
         nop()                   ; (delay slot)
+}
+
+; ---- Y: the rest of SILK's state, from SY2 ----
+.const SY2     = 0x0970
+.const SK_OB   = SY2            ; out_buf (480)
+.const SK_SMID = SY2 + 480      ; the resampler's sample before the frame (stereo s_mid[1])
+.const SK_RDB  = SY2 + 481      ; the resampler's delay_buf (16), s_fir (8)
+.const SK_RFIR = SY2 + 497
+.const SK_PNLSF = SY2 + 512     ; prev_nlsf_q15 (16)
+.const SK_NLP  = SY2 + 528      ; 0, the NLSFs (16), 32767
+.const SK_NL0  = SY2 + 546      ; the interpolated NLSFs (16)
+.const SK_AQ   = SY2 + 562      ; pred_coef_q12, 2 x 16
+.const SK_LTPC = SY2 + 594      ; ltp_coef_q14 (20)
+.const SK_PIT  = SY2 + 614      ; pitch_l (4)
+.const SK_G2   = SY2 + 618      ; gains_q16, two-word (4)
+.const SK_GM   = SY2 + 626      ; each gain as m 2^e (128 <= m < 256): m (4), e (4)
+.const SK_GE   = SY2 + 630
+.const SK_LSQ  = SY2 + 634      ; ltp_scale_q14
+.const SK_PGM  = SY2 + 635      ; prev_gain_q16 as m, e (core.zig State)
+.const SK_PGE  = SY2 + 636
+.const SY2_END = SY2 + 637
+
+; the parameters' scalars, over the pulses' block sums (free after the pulses)
+.const SK_OUTQ = SY + 0x60
+.const SK_K    = SY + 0x61
+.const SK_N    = SY + 0x62
+.const SK_NIN  = SY + 0x63      ; NLSF2A: its NLSFs - 1, its a_q12 - 1, where it returns
+.const SK_NOUT = SY + 0x64
+.const SK_NMODE = SY + 0x65
+.const SK_FP   = SY + 0x66      ; find_poly: 0 for P, 1 for Q; its out - 1, its c - 1
+.const SK_FOUT = SY + 0x67
+.const SK_FC   = SY + 0x68
+.const SK_IT   = SY + 0x69      ; LPC_fit's and the stability loop's count
+.const SK_STBL = SY + 0x6A      ; 1: stable
+.const SK_M2Q  = SY + 0x6B      ; mult2Q
+.const SK_IDX  = SY + 0x6C
+.const SK_DC   = SY + 0x6D
+.const SK_V0   = SY + 0x6E
+.const SK_FH2  = SY + 0x70      ; two-word scalars: f, rc, rc_mult1, inv_gain, rc_mult2,
+.const SK_RC2  = SY + 0x72      ; t1, t2, v1, the maximum
+.const SK_RM1  = SY + 0x74
+.const SK_IG2  = SY + 0x76
+.const SK_RM2  = SY + 0x78
+.const SK_T12  = SY + 0x7A
+.const SK_T22  = SY + 0x7C
+.const SK_V12  = SY + 0x7E
+.const SK_MX2  = SY + 0x80
+
+; ---- two-word values: v = h 2^16 + l, 0 <= l < 2^16; in Y as h, then l - 2^15 ----
+
+; (H, L) = the two-word at Y:[R + 1]; R kept unless it is L. Uses e7, T.
+.macro ld2(H, L, R, T) {
+        ealu e7, R, #1, #5
+        ldy H, e7
+        alu L, R, s14, #OP_ADD
+        ealu e7, L, #1, #5
+        ldy L, e7
+        ldi T, #-32768
+        alu L, L, T, #OP_SUB
+}
+
+; Y:[R + 1 ..] = (H, L). Uses e7, T (T may be R).
+.macro st2(R, H, L, T) {
+        ealu e7, R, #1, #5
+        stk e7, H
+        alu T, R, s14, #OP_ADD
+        ealu e7, T, #1, #5
+        ldi T, #-32768
+        alu T, L, T, #OP_ADD
+        stk e7, T
+}
+
+.macro ld2k(H, L, A, T) {
+        ldi T, #A - 1
+        ld2(H, L, T, T)
+}
+
+.macro st2k(A, H, L, T) {
+        ldi T, #A - 1
+        st2(T, H, L, T)
+}
+
+; L's carry into H, L back to 0..0xFFFF. Uses T.
+.macro norm2(H, L, T) {
+        ldi T, #16
+        alu T, T, L, #ASR
+        alu H, H, T, #OP_ADD
+        ldi T, #-8
+        alu L, T, L, #ASR
+        ldi T, #8
+        alu L, T, L, #LSR
+}
+
+.macro neg2(H, L, T) {
+        alu L, s0, L, #OP_SUB
+        alu H, s0, H, #OP_SUB
+        norm2(H, L, T)
+}
+
+; (H, L) <<= N (a constant, 1..15). Uses T.
+.macro shl2k(H, L, N, T) {
+        ldi T, #-N
+        alu H, T, H, #ASR
+        ldi T, #16 - N
+        alu T, T, L, #ASR
+        alu H, H, T, #OP_ADD
+        ldi T, #-(N + 8)
+        alu L, T, L, #ASR
+        ldi T, #8
+        alu L, T, L, #LSR
+}
+
+; (H, L) <<= N (a register, 0..15). Uses T, U.
+.macro shl2r(H, L, N, T, U) {
+        alu T, s0, N, #OP_SUB
+        alu H, T, H, #ASR
+        ldi U, #16
+        alu U, U, N, #OP_SUB
+        alu U, U, L, #ASR
+        alu H, H, U, #OP_ADD
+        ldi U, #-8
+        alu T, T, U, #OP_ADD
+        alu L, T, L, #ASR
+        ldi T, #8
+        alu L, T, L, #LSR
+}
+
+; H to 16 bits, signed (a 32-bit value's wrap). Uses T.
+.macro wrap16(H, T) {
+        ldi T, #-8
+        alu H, T, H, #ASR
+        ldi T, #8
+        alu H, T, H, #ASR
+}
+
+; (s1, s2) = floor((floor(a b / 2^15) + R 2^(P - 1)) / 2^P), a = (s1, s2), b = (s3, s4).
+.macro mul2(P, R) {
+        callx(sk_mul_sub)
+        ldi s5, #P              ; (delay slot)
+        ldi s6, #R              ; (delay slot)
+}
+
+; D = min(D, X). Uses T.
+.macro smin3(D, X, T) {
+        alu T, D, X, #OP_SUB
+        relu(T)
+        alu D, D, T, #OP_SUB
+}
+
+; params.zig gainsDequant (gain_quant.c) and log2lin (through ST_GTAB): SK_G2 (gains_q16),
+; SK_GM, SK_GE, SK_LGI.
+.macro sk_gains() {
+        lde e11, #SK_G2
+        lde e12, #SK_GM
+        lde e13, #SK_GE
+        ldi s15, #0
+skg_l:  ldi s3, #SK_GI - 1
+        alu s3, s3, s15, #OP_ADD
+        yidx(s1, s3)            ; the index
+        yget(s2, SK_LGI)        ; the previous
+        yget(s3, SK_COND)
+        alu s4, s3, s15, #OP_ADD
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, skg_f       ; the first, coded independently
+        ldi s3, #4              ; (delay slot)
+        alu s3, s1, s3, #OP_SUB ; (delay slot) tmp = ind - 4
+        ldi s5, #8
+        alu s5, s5, s2, #OP_ADD ; thresh = 2 * 36 - 64 + prev
+        alu s4, s3, s5, #OP_SUB
+        relu(s4)
+        alu s2, s2, s3, #OP_ADD
+        jmp #ALWAYS, #0, skg_c
+        alu s2, s2, s4, #OP_ADD ; (delay slot) tmp > thresh: + 2 tmp - thresh
+        nop()                   ; (delay slot)
+skg_f:  ldi s3, #-16
+        alu s2, s2, s3, #OP_ADD
+        alu s4, s1, s2, #OP_SUB
+        relu(s4)
+        alu s2, s2, s4, #OP_ADD ; max(ind, prev - 16)
+skg_c:  relu(s2)
+        ldi s3, #63
+        smin3(s2, s3, s4)
+        yput(SK_LGI, s2)
+        ldi s3, #ST_GTAB - 1
+        alu s3, s3, s2, #OP_ADD
+        yidx(s1, s3)
+        ldi s3, #255
+        x18.and s5, s1, s3      ; m
+        ldi s3, #8
+        alu s6, s3, s1, #ASR    ; e
+        x17.styi e12, #5, #0, e12
+        x17.styi e13, #6, #0, e13
+        ldi s3, #16
+        alu s3, s3, s6, #OP_SUB
+        alu s7, s3, s5, #ASR    ; h = m >> (16 - e)
+        alu s3, s0, s6, #OP_SUB
+        alu s9, s3, s5, #ASR    ; m << e, wrapped
+        ldi s3, #-8
+        alu s9, s3, s9, #ASR
+        ldi s3, #8
+        alu s9, s3, s9, #LSR    ; l
+        ldi s3, #-32768
+        alu s9, s9, s3, #OP_ADD ; biased
+        x17.styi e11, #7, #0, e11
+        x17.styi e11, #1, #1, e11
+        alu s15, s15, s14, #OP_ADD
+        yget(s2, SK_NSUB)
+        alu s4, s15, s2, #OP_SUB
+        ptst p3, s0, #LT4, #PTST
+        jmp #3, #3, skg_l
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+}
+
+; params.zig nlsfDecode (NLSF_decode.c, NLSF_unpack.c): the backward prediction of the
+; residuals, each NLSF from its residual over its weight and its codebook entry, into
+; SK_NLP + 1.., then nlsfStabilize.
+.macro sk_nlsf() {
+        yget(s1, SK_NI)
+        yget(s2, SK_ORD)
+        x18.mpy s1, s3, s1, s2
+        yput(SK_V0, s1)         ; cb1 order
+        ldi s3, #0
+        yput(SK_OUTQ, s3)
+        yget(s15, SK_ORD)
+skn_l:  alu s15, s15, s14, #OP_SUB ; i, down
+        yget(s1, SK_V0)
+        alu s2, s1, s15, #OP_ADD
+        alu s2, s14, s2, #ASR
+        yget(s3, SK_SEL)
+        alu s3, s3, s2, #OP_ADD
+        alu s3, s3, s14, #OP_SUB
+        yidx(s4, s3)            ; the selector byte
+        alu s6, s14, s15, #ASR
+        alu s6, s6, s6, #OP_ADD
+        alu s5, s15, s6, #OP_SUB ; i & 1
+        ldi s6, #-2
+        alu s6, s6, s5, #ASR
+        alu s4, s6, s4, #ASR
+        alu s6, s14, s4, #ASR
+        alu s6, s6, s6, #OP_ADD
+        alu s4, s4, s6, #OP_SUB ; its predictor bit
+        yget(s2, SK_ORD)
+        alu s2, s2, s14, #OP_SUB
+        x18.mpy s4, s3, s4, s2
+        alu s4, s4, s15, #OP_ADD
+        yget(s3, SK_PRED)
+        alu s3, s3, s14, #OP_SUB
+        alu s3, s3, s4, #OP_ADD
+        yidx(s5, s3)            ; pred_q8
+        yget(s1, SK_OUTQ)
+        ldi s3, #-7
+        alu s1, s3, s1, #ASR
+        ldi s3, #-8
+        alu s5, s3, s5, #ASR
+        x16.mul s6, s1, s5, #1  ; (out pred_q8) >> 8
+        ldi s3, #SK_NI
+        alu s3, s3, s15, #OP_ADD
+        yidx(s1, s3)
+        ldi s3, #-10
+        alu s1, s3, s1, #ASR    ; ind << 10, 102 (0.1 in Q10) toward zero
+        ldi s3, #23
+        alu s4, s3, s1, #ASR    ; -1 when negative
+        alu s7, s0, s1, #OP_SUB
+        alu s7, s3, s7, #ASR    ; -1 when positive
+        ldi s3, #102
+        x18.and s7, s7, s3
+        x18.and s4, s4, s3
+        alu s1, s1, s7, #OP_SUB
+        alu s1, s1, s4, #OP_ADD
+        ldi s3, #-7
+        alu s1, s3, s1, #ASR
+        yget(s2, SK_STEP)
+        x16.mul s1, s1, s2, #1  ; (x quant_step_size_q16) >> 16
+        alu s1, s1, s6, #OP_ADD
+        yput(SK_OUTQ, s1)
+        ; div32(out << 14, w): out << 14 as h = out >> 2, l = (out << 14) mod 2^16
+        ldi s3, #2
+        alu s2, s3, s1, #ASR
+        ldi s4, #-22
+        alu s3, s4, s1, #ASR
+        ldi s4, #8
+        alu s3, s4, s3, #LSR
+        yget(s4, SK_V0)
+        alu s4, s4, s15, #OP_ADD
+        yget(s5, SK_WGHT)
+        alu s5, s5, s4, #OP_ADD
+        alu s5, s5, s14, #OP_SUB
+        yidx(s4, s5)
+        callx(sk_div_sub)
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        ; + cb1_q8 << 7: byte cb1 order + i of the packed row (the high byte at even)
+        yget(s4, SK_V0)
+        alu s4, s4, s15, #OP_ADD
+        alu s5, s14, s4, #ASR
+        yget(s6, SK_CBQ8)
+        alu s6, s6, s5, #OP_ADD
+        alu s6, s6, s14, #OP_SUB
+        yidx(s7, s6)
+        alu s5, s5, s5, #OP_ADD
+        alu s5, s4, s5, #OP_SUB
+        ldi s6, #-3
+        alu s6, s6, s5, #ASR
+        ldi s8, #8
+        alu s6, s8, s6, #OP_SUB
+        alu s7, s6, s7, #ASR
+        ldi s8, #255
+        x18.and s7, s7, s8
+        ldi s8, #-7
+        alu s7, s8, s7, #ASR
+        alu s1, s1, s7, #OP_ADD
+        relu(s1)
+        ldi s8, #32767
+        smin3(s1, s8, s4)
+        ldi s3, #SK_NLP
+        alu s3, s3, s15, #OP_ADD
+        ealu e7, s3, #1, #5
+        stk e7, s1
+        alu s4, s15, s0, #OP_ADD
+        ptst p3, s0, #LE4, #PTST
+        jmp #IF_NOT, #3, skn_l
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        ; nlsfStabilize over NLP = 0, nlsf, 32767 (delta_min's last less 1 to match)
+        ldi s3, #0
+        yput(SK_NLP, s3)
+        yget(s1, SK_ORD)
+        ldi s2, #SK_NLP
+        alu s2, s2, s1, #OP_ADD
+        ldi s3, #32767
+        ealu e7, s2, #1, #5
+        stk e7, s3
+        ldi s3, #20
+        yput(SK_IT, s3)
+sks_it: ; the smallest margin d_i = NLP[i + 1] - NLP[i] - dmin[i], i = 0..L, and its index
+        ldi s7, #0x7FFF
+        ldi s9, #0
+        ldi s5, #SK_NLP - 1
+        yget(s6, SK_DMIN)
+        alu s6, s6, s14, #OP_SUB
+        yget(s10, SK_ORD)
+sks_sc: yidx(s1, s5)
+        alu s5, s5, s14, #OP_ADD
+        yidx(s2, s5)
+        yidx(s3, s6)
+        alu s6, s6, s14, #OP_ADD
+        alu s2, s2, s1, #OP_SUB
+        alu s2, s2, s3, #OP_SUB
+        alu s4, s2, s7, #OP_SUB
+        ptst p3, s0, #LT4, #PTST
+        jmp #IF_NOT, #3, sks_nm
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        alu s7, s2, s0, #OP_ADD
+        alu s8, s9, s0, #OP_ADD
+sks_nm: alu s9, s9, s14, #OP_ADD
+        alu s4, s9, s10, #OP_SUB
+        ptst p3, s0, #LE4, #PTST
+        jmp #3, #3, sks_sc
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        alu s4, s7, s0, #OP_ADD
+        ptst p3, s0, #LT4, #PTST
+        jmp #IF_NOT, #3, sks_end
+        alu s4, s8, s0, #OP_ADD ; (delay slot)
+        yget(s6, SK_DMIN)       ; (delay slots)
+        ptst p3, s0, #EQ4, #PTST
+        jmp #IF_NOT, #3, sks_n0
+        alu s6, s6, s14, #OP_SUB ; (delay slot)
+        nop()                   ; (delay slot)
+        ; idx 0: nlsf[0] = dmin[0]
+        yidx(s1, s6)
+        yput(SK_NLP + 1, s1)
+        jmp #ALWAYS, #0, sks_nx
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+sks_n0: alu s4, s8, s10, #OP_SUB
+        ptst p3, s0, #EQ4, #PTST
+        jmp #IF_NOT, #3, sks_mid
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        ; idx L: nlsf[L - 1] = 32767 - dmin'[L]
+        alu s6, s6, s10, #OP_ADD
+        yidx(s1, s6)
+        ldi s2, #32767
+        alu s1, s2, s1, #OP_SUB
+        ldi s3, #SK_NLP - 1
+        alu s3, s3, s10, #OP_ADD
+        ealu e7, s3, #1, #5
+        stk e7, s1
+        jmp #ALWAYS, #0, sks_nx
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        ; between: the centre between min_center and max_center
+sks_mid: ldi s1, #0              ; sum dmin[0 .. idx)
+        ldi s2, #0              ; sum dmin'[0 .. L]
+        ldi s9, #0
+        alu s5, s6, s0, #OP_ADD
+sks_sm: yidx(s3, s5)
+        alu s5, s5, s14, #OP_ADD
+        alu s2, s2, s3, #OP_ADD
+        alu s4, s9, s8, #OP_SUB
+        ptst p3, s0, #LT4, #PTST
+        jmp #IF_NOT, #3, sks_s2
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        alu s1, s1, s3, #OP_ADD
+sks_s2: alu s9, s9, s14, #OP_ADD
+        alu s4, s9, s10, #OP_SUB
+        ptst p3, s0, #LE4, #PTST
+        jmp #3, #3, sks_sm
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        alu s5, s6, s8, #OP_ADD
+        yidx(s11, s5)           ; dmin[idx]
+        alu s2, s2, s1, #OP_SUB
+        alu s2, s2, s11, #OP_SUB ; sum dmin'(idx .. L]
+        alu s13, s14, s11, #ASR ; dmin[idx] >> 1
+        alu s1, s1, s13, #OP_ADD ; min_center
+        ldi s3, #32767
+        alu s2, s3, s2, #OP_SUB
+        alu s2, s2, s13, #OP_SUB ; max_center
+        alu s3, s1, s0, #OP_ADD
+        smin3(s3, s2, s4)       ; low
+        alu s4, s2, s1, #OP_SUB
+        relu(s4)
+        alu s4, s1, s4, #OP_ADD ; high
+        ldi s5, #SK_NLP - 1
+        alu s5, s5, s8, #OP_ADD
+        yidx(s6, s5)            ; nlsf[idx - 1]
+        alu s5, s5, s14, #OP_ADD
+        yidx(s7, s5)            ; nlsf[idx]
+        alu s6, s6, s7, #OP_ADD
+        alu s7, s14, s6, #ASR
+        alu s12, s7, s7, #OP_ADD
+        alu s12, s6, s12, #OP_SUB ; sum & 1
+        alu s6, s7, s12, #OP_ADD ; rshift_round(sum, 1)
+        alu s6, s6, s3, #OP_SUB
+        relu(s6)
+        alu s6, s6, s3, #OP_ADD
+        smin3(s6, s4, s7)       ; the centre
+        alu s6, s6, s13, #OP_SUB
+        ldi s5, #SK_NLP - 1
+        alu s5, s5, s8, #OP_ADD
+        ealu e7, s5, #1, #5
+        stk e7, s6
+        alu s6, s6, s11, #OP_ADD
+        alu s5, s5, s14, #OP_ADD
+        ealu e7, s5, #1, #5
+        stk e7, s6
+sks_nx: yget(s4, SK_IT)
+        alu s4, s4, s14, #OP_SUB
+        yput(SK_IT, s4)
+        ptst p3, s0, #LE4, #PTST
+        jmp #IF_NOT, #3, sks_it
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        sk_stabfb()
+sks_end:
+}
+
+; nlsfStabilize's fall-back after 20 passes: insertion sort, then the margins forced up from
+; the bottom and down from the top.
+.macro sk_stabfb() {
+        yget(s10, SK_ORD)
+        ldi s9, #1              ; insertion sort of NLP[1 .. L]
+skf_o:  alu s4, s9, s10, #OP_SUB
+        ptst p3, s0, #LT4, #PTST
+        jmp #IF_NOT, #3, skf_od
+        ldi s5, #SK_NLP         ; (delay slot)
+        alu s5, s5, s9, #OP_ADD ; (delay slot) s5 + 1: NLP[1 + j]
+        yidx(s1, s5)            ; the value
+skf_i:  ldi s3, #SK_NLP
+        alu s4, s5, s3, #OP_SUB
+        ptst p3, s0, #LE4, #PTST
+        jmp #3, #3, skf_ip
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        alu s3, s5, s14, #OP_SUB
+        yidx(s2, s3)            ; the one before
+        alu s4, s1, s2, #OP_SUB
+        ptst p3, s0, #LT4, #PTST
+        jmp #IF_NOT, #3, skf_ip
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        ealu e7, s5, #1, #5
+        stk e7, s2
+        jmp #ALWAYS, #0, skf_i
+        alu s5, s5, s14, #OP_SUB ; (delay slot)
+        nop()                   ; (delay slot)
+skf_ip: ealu e7, s5, #1, #5
+        stk e7, s1
+        jmp #ALWAYS, #0, skf_o
+        alu s9, s9, s14, #OP_ADD ; (delay slot)
+        nop()                   ; (delay slot)
+skf_od: ; up: NLP[i + 1] = max(NLP[i + 1], min(32767, NLP[i] + dmin[i])), i = 0 .. L - 1
+        ldi s9, #0
+        ldi s5, #SK_NLP - 1
+        yget(s6, SK_DMIN)
+        alu s6, s6, s14, #OP_SUB
+skf_u:  yidx(s1, s5)
+        alu s5, s5, s14, #OP_ADD
+        yidx(s2, s5)
+        yidx(s3, s6)
+        alu s6, s6, s14, #OP_ADD
+        alu s1, s1, s3, #OP_ADD
+        ldi s3, #32767
+        smin3(s1, s3, s4)
+        alu s4, s1, s2, #OP_SUB
+        relu(s4)
+        alu s2, s2, s4, #OP_ADD
+        ealu e7, s5, #1, #5
+        stk e7, s2
+        alu s9, s9, s14, #OP_ADD
+        alu s4, s9, s10, #OP_SUB
+        ptst p3, s0, #LT4, #PTST
+        jmp #3, #3, skf_u
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        ; down: NLP[i] = min(NLP[i], NLP[i + 1] - dmin[i]), i = L .. 1 (NLP[L + 1] = 32767)
+        ldi s5, #SK_NLP
+        alu s5, s5, s10, #OP_ADD ; s5 + 1: NLP[L + 1]
+        yget(s6, SK_DMIN)
+        alu s6, s6, s10, #OP_ADD
+        alu s6, s6, s14, #OP_SUB
+skf_d:  yidx(s1, s5)
+        alu s5, s5, s14, #OP_SUB
+        yidx(s2, s5)
+        yidx(s3, s6)
+        alu s6, s6, s14, #OP_SUB
+        alu s1, s1, s3, #OP_SUB
+        smin3(s2, s1, s4)
+        ealu e7, s5, #1, #5
+        stk e7, s2
+        alu s10, s10, s14, #OP_SUB
+        alu s4, s10, s0, #OP_ADD
+        ptst p3, s0, #LE4, #PTST
+        jmp #IF_NOT, #3, skf_d
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+}
+
+.const SK_BWM  = SY + 0x82      ; bwexpander's caller: 0 LPC_fit, 1 the stability loop
+.const SK_CHIRP = SY + 0x83     ; its chirp and chirp's start, less 2^15
+.const SK_CHIRP0 = SY + 0x84
+.const SK_QM   = SY + 0x85      ; the Q12 conversion's caller: 0 LPC_fit, 1 the stability loop
+
+; params.zig decodeParameters (decode_parameters.c): gains, NLSFs, the two LPC filters
+; (NLSF2A.c, LPC_fit.c, LPC_inv_pred_gain.c, bwexpander_32.c), the pitch lags
+; (decode_pitch.c), the LTP filters and scale.
+.macro silk_params() {
+        sk_gains()
+        sk_nlsf()
+        ldi s3, #SK_NLP
+        yput(SK_NIN, s3)
+        ldi s3, #SK_AQ + 15
+        yput(SK_NOUT, s3)
+        ldi s3, #0
+        jmp #ALWAYS, #0, skz
+        yput(SK_NMODE, s3)      ; (delay slots)
+        ; the first half's filter: interpolated NLSFs when nlsf_interp_q2 < 4 (forced 4 after a
+        ; reset), else the second half's
+skp_r0: yget(s4, SK_FFAR)
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, skp_i1
+        ldi s3, #4              ; (delay slot)
+        nop()                   ; (delay slot)
+        yput(SK_INTERP, s3)
+skp_i1: yget(s1, SK_INTERP)
+        ldi s2, #4
+        alu s4, s1, s2, #OP_SUB
+        ptst p3, s0, #LT4, #PTST
+        jmp #IF_NOT, #3, skp_cp
+        ldi s15, #0             ; (delay slot)
+        nop()                   ; (delay slot)
+skp_il: ldi s3, #SK_PNLSF - 1
+        alu s3, s3, s15, #OP_ADD
+        yidx(s5, s3)
+        ldi s3, #SK_NLP
+        alu s3, s3, s15, #OP_ADD
+        yidx(s6, s3)
+        alu s6, s6, s5, #OP_SUB
+        yget(s1, SK_INTERP)
+        x18.mpy s6, s3, s6, s1
+        ldi s3, #2
+        alu s6, s3, s6, #ASR
+        alu s6, s6, s5, #OP_ADD
+        ldi s3, #SK_NL0 - 1
+        alu s3, s3, s15, #OP_ADD
+        ealu e7, s3, #1, #5
+        stk e7, s6
+        alu s15, s15, s14, #OP_ADD
+        yget(s2, SK_ORD)
+        alu s4, s15, s2, #OP_SUB
+        ptst p3, s0, #LT4, #PTST
+        jmp #3, #3, skp_il
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        ldi s3, #SK_NL0 - 1
+        yput(SK_NIN, s3)
+        ldi s3, #SK_AQ - 1
+        yput(SK_NOUT, s3)
+        ldi s3, #1
+        jmp #ALWAYS, #0, skz
+        yput(SK_NMODE, s3)      ; (delay slots)
+skp_cp: ldi s2, #SK_AQ + 15
+        lde e11, #SK_AQ
+        ldi s15, #16
+        sk_ycopy(e11)
+skp_r1: ; prev_nlsf_q15 = the NLSFs
+        ldi s2, #SK_NLP
+        lde e11, #SK_PNLSF
+        yget(s15, SK_ORD)
+        sk_ycopy(e11)
+        ; voiced: the lags and LTP filters, else zeros
+        yget(s1, SK_TYPE)
+        ldi s2, #2
+        alu s4, s2, s1, #ASR
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, skp_uv
+        ldi s15, #0             ; (delay slot)
+        lde e11, #SK_PIT        ; (delay slot)
+skp_pl: yget(s1, SK_CSZ)
+        x18.mpy s1, s3, s1, s15
+        yget(s2, SK_CTR)
+        alu s1, s1, s2, #OP_ADD
+        yget(s2, SK_CLAG)
+        alu s2, s2, s1, #OP_ADD
+        yidx(s3, s2)
+        yget(s5, SK_MINL)
+        yget(s6, SK_LAG)
+        alu s3, s3, s6, #OP_ADD ; lag_index + cb (the min added after the max)
+        relu(s3)
+        alu s3, s3, s5, #OP_ADD
+        yget(s6, SK_MAXL)
+        smin3(s3, s6, s7)
+        x17.styi e11, #3, #0, e11
+        alu s15, s15, s14, #OP_ADD
+        yget(s2, SK_NSUB)
+        alu s4, s15, s2, #OP_SUB
+        ptst p3, s0, #LT4, #PTST
+        jmp #3, #3, skp_pl
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        lde e11, #SK_LTPC
+        ldi s3, #0
+        yput(SK_K, s3)
+skp_ll: yget(s1, SK_PER)
+        alu s2, s14, s1, #ASR
+        alu s1, s1, s2, #OP_ADD
+        ldi s2, #40
+        x18.mpy s1, s3, s1, s2  ; the codebook: 40 (per + (per >> 1))
+        yget(s2, SK_K)
+        ldi s3, #SK_LTPI - 1
+        alu s3, s3, s2, #OP_ADD
+        yidx(s4, s3)
+        ldi s3, #-2
+        alu s3, s3, s4, #ASR
+        alu s4, s4, s3, #OP_ADD ; 5 row
+        alu s1, s1, s4, #OP_ADD
+        ldi s2, #ST_LTPVQ - 1
+        alu s2, s2, s1, #OP_ADD
+        ldi s15, #5
+        sk_ycopy(e11)
+        yget(s1, SK_K)
+        alu s1, s1, s14, #OP_ADD
+        yput(SK_K, s1)
+        yget(s2, SK_NSUB)
+        alu s4, s1, s2, #OP_SUB
+        ptst p3, s0, #LT4, #PTST
+        jmp #3, #3, skp_ll
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        yget(s1, SK_LSC)
+        ldi s2, #ST_LSCL - 1
+        alu s2, s2, s1, #OP_ADD
+        yidx(s3, s2)
+        jmp #ALWAYS, #0, skp_end
+        yput(SK_LSQ, s3)        ; (delay slots)
+skp_uv: ldi s3, #0
+        lde e11, #SK_LTPC       ; ltp_coef_q14 (20) and pitch_l (4), the scale, per_index
+        ldi s15, #24
+skp_z:  x17.styi e11, #3, #0, e11
+        sk_next(skp_z)
+        yput(SK_LSQ, s3)
+        yput(SK_PER, s3)
+        jmp #ALWAYS, #0, skp_end
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+skz:    ldi s15, #0
+skz_c:  yget(s1, SK_NIN)
+        alu s1, s1, s15, #OP_ADD
+        yidx(s2, s1)            ; nlsf[k]
+        ldi s3, #8
+        alu s4, s3, s2, #ASR    ; f_int
+        ldi s3, #-8
+        alu s5, s3, s4, #ASR
+        alu s5, s2, s5, #OP_SUB ; f_frac
+        ldi s3, #ST_COS - 1
+        alu s3, s3, s4, #OP_ADD
+        yidx(s6, s3)
+        alu s3, s3, s14, #OP_ADD
+        yidx(s7, s3)
+        alu s7, s7, s6, #OP_SUB
+        x18.mpy s7, s8, s7, s5
+        ldi s3, #-8
+        alu s6, s3, s6, #ASR
+        alu s6, s6, s7, #OP_ADD
+        ldi s3, #3
+        alu s6, s3, s6, #ASR
+        alu s6, s6, s14, #OP_ADD
+        alu s6, s14, s6, #ASR   ; rshift_round(., 4)
+        ldi s3, #16
+        alu s8, s3, s6, #ASR
+        ldi s3, #-8
+        alu s9, s3, s6, #ASR
+        ldi s3, #8
+        alu s9, s3, s9, #LSR
+        yget(s3, SK_ORDT)
+        alu s3, s3, s15, #OP_ADD
+        yidx(s4, s3)
+        alu s4, s4, s4, #OP_ADD
+        ldi s3, #SK_COS - 1
+        alu s3, s3, s4, #OP_ADD
+        st2(s3, s8, s9, s10)    ; cos_qa[ordering[k]]
+        alu s15, s15, s14, #OP_ADD
+        yget(s2, SK_ORD)
+        alu s4, s15, s2, #OP_SUB
+        ptst p3, s0, #LT4, #PTST
+        jmp #3, #3, skz_c
+        ldi s3, #0              ; (delay slot)
+        nop()                   ; (delay slot)
+        ; find_poly for P (from cos_qa[0], every other) then Q (from cos_qa[1])
+        yput(SK_FP, s3)
+skz_f:  yget(s1, SK_FP)
+        ldi s2, #18
+        x18.mpy s2, s3, s1, s2
+        ldi s3, #SK_PP - 1
+        alu s2, s2, s3, #OP_ADD
+        yput(SK_FOUT, s2)
+        alu s3, s1, s1, #OP_ADD
+        ldi s4, #SK_COS - 1
+        alu s3, s3, s4, #OP_ADD
+        yput(SK_FC, s3)
+        ldi s4, #1
+        ldi s5, #0
+        st2(s2, s4, s5, s6)     ; out[0] = 1 << 16
+        yget(s3, SK_FC)
+        ld2(s4, s5, s3, s6)
+        neg2(s4, s5, s6)
+        yget(s2, SK_FOUT)
+        ldi s6, #2
+        alu s2, s2, s6, #OP_ADD
+        st2(s2, s4, s5, s6)     ; out[1] = -c[0]
+        ldi s3, #1
+        yput(SK_K, s3)
+skz_k:  yget(s1, SK_K)
+        yget(s2, SK_ORD)
+        alu s2, s14, s2, #ASR   ; dd
+        alu s4, s1, s2, #OP_SUB
+        ptst p3, s0, #LT4, #PTST
+        jmp #IF_NOT, #3, skz_fd
+        ldi s2, #-2             ; (delay slot)
+        alu s2, s2, s1, #ASR    ; (delay slot) 4 k
+        yget(s3, SK_FC)
+        alu s3, s3, s2, #OP_ADD
+        ld2(s4, s5, s3, s6)
+        st2k(SK_FH2, s4, s5, s6) ; f = c[2 k]
+        ; out[k + 1] = (out[k - 1] << 1) - poly_mul(f, out[k])
+        yget(s5, SK_K)
+        alu s5, s5, s5, #OP_ADD
+        yget(s6, SK_FOUT)
+        alu s6, s6, s5, #OP_ADD
+        ld2(s3, s4, s6, s7)
+        ld2k(s1, s2, SK_FH2, s7)
+        mul2(1, 1)
+        yget(s5, SK_K)
+        alu s5, s5, s5, #OP_ADD
+        yget(s6, SK_FOUT)
+        alu s6, s6, s5, #OP_ADD
+        ldi s7, #2
+        alu s6, s6, s7, #OP_SUB
+        ld2(s3, s4, s6, s7)
+        shl2k(s3, s4, 1, s7)
+        alu s3, s3, s1, #OP_SUB
+        alu s4, s4, s2, #OP_SUB
+        norm2(s3, s4, s7)
+        ldi s7, #4
+        alu s6, s6, s7, #OP_ADD
+        st2(s6, s3, s4, s7)
+        ; out[n] += out[n - 2] - poly_mul(f, out[n - 1]), n = k .. 2
+        yget(s15, SK_K)
+skz_n:  alu s4, s15, s14, #OP_SUB
+        ptst p3, s0, #LE4, #PTST
+        jmp #3, #3, skz_nd
+        alu s5, s15, s15, #OP_ADD ; (delay slot)
+        yget(s6, SK_FOUT)       ; (delay slots)
+        alu s6, s6, s5, #OP_ADD
+        ldi s7, #2
+        alu s6, s6, s7, #OP_SUB
+        ld2(s3, s4, s6, s7)     ; out[n - 1]
+        ld2k(s1, s2, SK_FH2, s7)
+        mul2(1, 1)
+        alu s5, s15, s15, #OP_ADD
+        yget(s6, SK_FOUT)
+        alu s6, s6, s5, #OP_ADD
+        ldi s7, #4
+        alu s6, s6, s7, #OP_SUB
+        ld2(s3, s4, s6, s7)     ; out[n - 2]
+        alu s3, s3, s1, #OP_SUB
+        alu s4, s4, s2, #OP_SUB
+        ldi s7, #4
+        alu s6, s6, s7, #OP_ADD
+        ld2(s1, s2, s6, s7)     ; out[n]
+        alu s1, s1, s3, #OP_ADD
+        alu s2, s2, s4, #OP_ADD
+        norm2(s1, s2, s7)
+        st2(s6, s1, s2, s7)
+        jmp #ALWAYS, #0, skz_n
+        alu s15, s15, s14, #OP_SUB ; (delay slot)
+        nop()                   ; (delay slot)
+skz_nd: yget(s6, SK_FOUT)       ; out[1] -= f
+        ldi s7, #2
+        alu s6, s6, s7, #OP_ADD
+        ld2(s1, s2, s6, s7)
+        ld2k(s3, s4, SK_FH2, s7)
+        alu s1, s1, s3, #OP_SUB
+        alu s2, s2, s4, #OP_SUB
+        norm2(s1, s2, s7)
+        st2(s6, s1, s2, s7)
+        yget(s1, SK_K)
+        alu s1, s1, s14, #OP_ADD
+        jmp #ALWAYS, #0, skz_k
+        yput(SK_K, s1)          ; (delay slots)
+skz_fd: yget(s1, SK_FP)
+        alu s1, s1, s14, #OP_ADD
+        yput(SK_FP, s1)
+        ldi s2, #2
+        alu s4, s1, s2, #OP_SUB
+        ptst p3, s0, #LT4, #PTST
+        jmp #3, #3, skz_f
+        ldi s15, #0             ; (delay slot)
+        nop()                   ; (delay slot)
+        ; a32[k] = -qt - pt, a32[d - k - 1] = qt - pt; pt = P[k + 1] + P[k], qt = Q[k + 1] - Q[k]
+skz_a:  alu s5, s15, s15, #OP_ADD
+        ldi s6, #SK_PP - 1
+        alu s6, s6, s5, #OP_ADD
+        ld2(s1, s2, s6, s7)
+        ldi s7, #2
+        alu s6, s6, s7, #OP_ADD
+        ld2(s3, s4, s6, s7)
+        alu s1, s1, s3, #OP_ADD
+        alu s2, s2, s4, #OP_ADD
+        ldi s6, #SK_QQ - 1
+        alu s6, s6, s5, #OP_ADD
+        ld2(s8, s9, s6, s7)
+        ldi s7, #2
+        alu s6, s6, s7, #OP_ADD
+        ld2(s10, s11, s6, s7)
+        alu s10, s10, s8, #OP_SUB
+        alu s11, s11, s9, #OP_SUB
+        alu s8, s0, s10, #OP_SUB
+        alu s8, s8, s1, #OP_SUB
+        alu s9, s0, s11, #OP_SUB
+        alu s9, s9, s2, #OP_SUB
+        norm2(s8, s9, s7)
+        ldi s6, #SK_A32 - 1
+        alu s6, s6, s5, #OP_ADD
+        st2(s6, s8, s9, s7)
+        alu s10, s10, s1, #OP_SUB
+        alu s11, s11, s2, #OP_SUB
+        norm2(s10, s11, s7)
+        yget(s3, SK_ORD)
+        alu s3, s3, s15, #OP_SUB
+        alu s3, s3, s14, #OP_SUB
+        alu s3, s3, s3, #OP_ADD
+        ldi s6, #SK_A32 - 1
+        alu s6, s6, s3, #OP_ADD
+        st2(s6, s10, s11, s7)
+        alu s15, s15, s14, #OP_ADD
+        yget(s2, SK_ORD)
+        alu s2, s14, s2, #ASR
+        alu s4, s15, s2, #OP_SUB
+        ptst p3, s0, #LT4, #PTST
+        jmp #3, #3, skz_a
+        ldi s3, #0              ; (delay slot)
+        nop()                   ; (delay slot)
+        ; LPC_fit: at most 10 bandwidth expansions while the largest |a32| >> 5 passes 16 bits
+        yput(SK_IT, s3)
+skz_ft: ldi s3, #0
+        ldi s4, #0
+        st2k(SK_MX2, s3, s4, s5)
+        yput(SK_IDX, s3)
+        ldi s15, #0
+skz_m:  alu s5, s15, s15, #OP_ADD
+        ldi s6, #SK_A32 - 1
+        alu s6, s6, s5, #OP_ADD
+        ld2(s8, s1, s6, s7)
+        ptst p3, s0, #LT8, #PTST
+        jmp #IF_NOT, #3, skz_mp
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        neg2(s8, s1, s7)
+skz_mp: ld2k(s9, s2, SK_MX2, s7)
+        alu s3, s1, s2, #OP_SUB
+        ldi s7, #16
+        alu s7, s7, s3, #ASR    ; the borrow
+        alu s9, s8, s9, #OP_SUB
+        alu s9, s9, s7, #OP_ADD ; dh
+        ldi s4, #-16
+        alu s7, s4, s7, #ASR
+        alu s3, s3, s7, #OP_SUB ; the low half's difference, 0..0xFFFF
+        alu s9, s9, s14, #OP_ADD
+        relu(s9)
+        alu s9, s9, s14, #OP_SUB ; dh >= -1
+        alu s7, s9, s14, #OP_SUB
+        relu(s7)
+        alu s9, s9, s7, #OP_SUB ; dh <= 1
+        ldi s7, #-16
+        alu s9, s7, s9, #ASR
+        alu s4, s9, s3, #OP_ADD ; > 0 when |a32[k]| is larger
+        ptst p3, s0, #LE4, #PTST
+        jmp #3, #3, skz_mn
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        st2k(SK_MX2, s8, s1, s7)
+        yput(SK_IDX, s15)
+skz_mn: alu s15, s15, s14, #OP_ADD
+        yget(s2, SK_ORD)
+        alu s4, s15, s2, #OP_SUB
+        ptst p3, s0, #LT4, #PTST
+        jmp #3, #3, skz_m
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        ; maxabs = rshift_round(max, 5) (its high half clamped: the same past 16 bits)
+        ld2k(s1, s2, SK_MX2, s7)
+        ldi s3, #4095
+        smin3(s1, s3, s4)
+        ldi s3, #-11
+        alu s1, s3, s1, #ASR
+        ldi s3, #16
+        alu s2, s2, s3, #OP_ADD
+        ldi s3, #5
+        alu s2, s3, s2, #ASR
+        alu s1, s1, s2, #OP_ADD
+        ldi s3, #32767
+        alu s4, s1, s3, #OP_SUB
+        ptst p3, s0, #LE4, #PTST
+        jmp #3, #3, skz_fe      ; fits
+        ldi s3, #0              ; (delay slot)
+        nop()                   ; (delay slot)
+        ldi s3, #20480
+        ldi s2, #-3
+        alu s3, s2, s3, #ASR
+        ldi s2, #2
+        alu s3, s3, s2, #OP_SUB ; 163838
+        smin3(s1, s3, s4)
+        ; chirp = 65470 - div32((maxabs - 32767) << 14, (maxabs (idx + 1)) >> 2)
+        yget(s5, SK_IDX)
+        alu s5, s5, s14, #OP_ADD
+        x18.mpy s4, s5, s1, s5
+        ldi s5, #2
+        alu s4, s5, s4, #ASR
+        ldi s3, #32767
+        alu s1, s1, s3, #OP_SUB
+        ldi s5, #2
+        alu s2, s5, s1, #ASR
+        ldi s5, #-22
+        alu s3, s5, s1, #ASR
+        ldi s5, #8
+        alu s3, s5, s3, #LSR
+        callx(sk_div_sub)
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        ldi s3, #32702          ; 65470 - 2^15
+        alu s1, s3, s1, #OP_SUB
+        ldi s3, #0
+        yput(SK_BWM, s3)
+        jmp #ALWAYS, #0, skb
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+skb_r0: yget(s1, SK_IT)
+        alu s1, s1, s14, #OP_ADD
+        yput(SK_IT, s1)
+        ldi s2, #10
+        alu s4, s1, s2, #OP_SUB
+        ptst p3, s0, #LT4, #PTST
+        jmp #3, #3, skz_ft
+        ldi s3, #0              ; (delay slot)
+        nop()                   ; (delay slot)
+skz_fe: yput(SK_QM, s3)
+        ; a_q12 = sat16(rshift_round(a32, 5)); after 10 expansions a32 = a_q12 << 5 too
+skz_q:  ldi s15, #0
+skz_ql: alu s5, s15, s15, #OP_ADD
+        ldi s6, #SK_A32 - 1
+        alu s6, s6, s5, #OP_ADD
+        ld2(s1, s2, s6, s7)
+        ldi s3, #4095
+        smin3(s1, s3, s4)
+        ldi s3, #4096
+        alu s1, s1, s3, #OP_ADD
+        relu(s1)
+        alu s1, s1, s3, #OP_SUB
+        ldi s3, #-11
+        alu s1, s3, s1, #ASR
+        ldi s3, #16
+        alu s2, s2, s3, #OP_ADD
+        ldi s3, #5
+        alu s2, s3, s2, #ASR
+        alu s1, s1, s2, #OP_ADD
+        ldi s3, #32767
+        smin3(s1, s3, s4)
+        ldi s3, #-32768
+        alu s1, s1, s3, #OP_SUB
+        relu(s1)
+        alu s1, s1, s3, #OP_ADD
+        yget(s3, SK_NOUT)
+        alu s3, s3, s15, #OP_ADD
+        ealu e7, s3, #1, #5
+        stk e7, s1
+        yget(s2, SK_IT)
+        yget(s3, SK_QM)
+        ldi s4, #100
+        x18.mpy s3, s4, s3, s4
+        alu s3, s3, s2, #OP_ADD
+        ldi s4, #10
+        alu s4, s3, s4, #OP_SUB
+        ptst p3, s0, #EQ4, #PTST
+        jmp #IF_NOT, #3, skz_qn
+        ldi s3, #11             ; (delay slot)
+        alu s2, s3, s1, #ASR    ; (delay slot)
+        ldi s3, #-13
+        alu s3, s3, s1, #ASR
+        ldi s4, #8
+        alu s3, s4, s3, #LSR
+        st2(s6, s2, s3, s7)
+skz_qn: alu s15, s15, s14, #OP_ADD
+        yget(s2, SK_ORD)
+        alu s4, s15, s2, #OP_SUB
+        ptst p3, s0, #LT4, #PTST
+        jmp #3, #3, skz_ql
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        yget(s4, SK_QM)
+        ptst p3, s0, #EQ4, #PTST
+        jmp #IF_NOT, #3, skz_qi
+        yget(s1, SK_IT)         ; (delay slots)
+        ldi s1, #-1
+skz_qi: alu s1, s1, s14, #OP_ADD
+        yput(SK_IT, s1)
+        ; the stability loop: while unstable and fewer than 16 passes, expand by
+        ; 65536 - 2 << i and convert again
+        ldi s3, #0
+        yput(SK_DC, s3)
+        ldi s15, #0
+skt_a:  yget(s1, SK_NOUT)
+        alu s1, s1, s15, #OP_ADD
+        yidx(s2, s1)
+        yget(s3, SK_DC)
+        alu s3, s3, s2, #OP_ADD
+        yput(SK_DC, s3)
+        ldi s3, #4
+        alu s4, s3, s2, #ASR
+        ldi s3, #-20
+        alu s5, s3, s2, #ASR
+        ldi s3, #8
+        alu s5, s3, s5, #LSR    ; a << 12
+        alu s6, s15, s15, #OP_ADD
+        ldi s7, #SK_LA - 1
+        alu s6, s6, s7, #OP_ADD
+        st2(s6, s4, s5, s7)
+        alu s15, s15, s14, #OP_ADD
+        yget(s2, SK_ORD)
+        alu s4, s15, s2, #OP_SUB
+        ptst p3, s0, #LT4, #PTST
+        jmp #3, #3, skt_a
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        yget(s4, SK_DC)
+        ldi s3, #4096
+        alu s4, s4, s3, #OP_SUB
+        ptst p3, s0, #LT4, #PTST
+        jmp #IF_NOT, #3, skt_no
+        ldi s1, #16384          ; (delay slot)
+        ldi s2, #0              ; (delay slot)
+        st2k(SK_IG2, s1, s2, s3) ; inv_gain = 2^30
+        yget(s15, SK_ORD)
+        alu s15, s15, s14, #OP_SUB
+skt_k:  alu s5, s15, s15, #OP_ADD
+        ldi s6, #SK_LA - 1
+        alu s6, s6, s5, #OP_ADD
+        ld2(s8, s9, s6, s7)
+        alu s10, s8, s0, #OP_ADD
+        alu s11, s9, s0, #OP_ADD
+        ptst p3, s0, #LT8, #PTST
+        jmp #IF_NOT, #3, skt_p
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        neg2(s10, s11, s7)
+skt_p:  ldi s7, #30800          ; |A[k]| >= 0.99975 in Q24 + 1 = 255 2^16 + 61599: unstable
+        alu s7, s7, s7, #OP_ADD
+        alu s7, s7, s14, #OP_SUB
+        alu s11, s11, s7, #OP_SUB
+        ldi s7, #16
+        alu s11, s7, s11, #ASR
+        ldi s7, #255
+        alu s12, s10, s7, #OP_SUB
+        alu s12, s12, s11, #OP_ADD
+        ptst p3, s0, #LT12, #PTST
+        jmp #IF_NOT, #3, skt_no
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        shl2k(s8, s9, 7, s7)
+        neg2(s8, s9, s7)        ; rc = -(A[k] << 7)
+        st2k(SK_RC2, s8, s9, s7)
+        alu s1, s8, s0, #OP_ADD
+        alu s2, s9, s0, #OP_ADD
+        alu s3, s8, s0, #OP_ADD
+        alu s4, s9, s0, #OP_ADD
+        mul2(17, 0)             ; smmul(rc, rc)
+        neg2(s1, s2, s7)
+        ldi s7, #16384
+        alu s1, s1, s7, #OP_ADD ; rc_mult1 = 2^30 - that
+        st2k(SK_RM1, s1, s2, s7)
+        alu s3, s1, s0, #OP_ADD
+        alu s4, s2, s0, #OP_ADD
+        ld2k(s1, s2, SK_IG2, s7)
+        mul2(17, 0)
+        shl2k(s1, s2, 2, s7)    ; inv_gain = smmul(inv_gain, rc_mult1) << 2
+        st2k(SK_IG2, s1, s2, s7)
+        ldi s7, #20919          ; below 107374 = 2^16 + 41838: unstable
+        alu s7, s7, s7, #OP_ADD
+        alu s2, s2, s7, #OP_SUB
+        ldi s7, #16
+        alu s2, s7, s2, #ASR
+        alu s8, s1, s14, #OP_SUB
+        alu s8, s8, s2, #OP_ADD
+        ptst p3, s0, #LT8, #PTST
+        jmp #3, #3, skt_no
+        alu s4, s15, s0, #OP_ADD ; (delay slot)
+        nop()                   ; (delay slot)
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, skt_yes     ; k = 0: done
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        ; mult2Q = 32 - clz(rc_mult1)
+        ld2k(s1, s2, SK_RM1, s7)
+        alu.m s3, s0, s1, #0x19, #5, #0
+        alu.m s4, s0, s2, #0x19, #5, #0
+        ldi s5, #40
+        alu s5, s5, s3, #OP_SUB
+        alu s8, s1, s0, #OP_ADD
+        ptst p3, s0, #EQ8, #PTST
+        jmp #IF_NOT, #3, skt_q
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        ldi s5, #24
+        alu s5, s5, s4, #OP_SUB
+skt_q:  yput(SK_M2Q, s5)
+        ; rc_mult2 = inverse32_varQ(rc_mult1, mult2Q + 30): lshift 0, from b_nrm = rc_mult1 <<
+        ; (31 - mult2Q) and b_inv = div32(2^29 - 1, b_nrm >> 16)
+        ldi s6, #31
+        alu s6, s6, s5, #OP_SUB
+        shl2r(s1, s2, s6, s7, s8)
+        st2k(SK_V12, s1, s2, s7)
+        alu s4, s1, s0, #OP_ADD
+        ldi s2, #0x1FFF
+        ldi s3, #-1
+        ldi s5, #8
+        alu s3, s5, s3, #LSR
+        callx(sk_div_sub)
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        yput(SK_V0, s1)
+        alu s4, s1, s0, #OP_ADD
+        ldi s3, #0
+        ld2k(s1, s2, SK_V12, s7)
+        mul2(1, 0)              ; smulwb(b_nrm, b_inv)
+        neg2(s1, s2, s7)
+        ldi s7, #8192
+        alu s1, s1, s7, #OP_ADD
+        shl2k(s1, s2, 3, s7)
+        wrap16(s1, s7)          ; err_Q32 = (2^29 - that) << 3, wrapped
+        yget(s4, SK_V0)
+        ldi s3, #0
+        mul2(1, 0)
+        yget(s3, SK_V0)
+        alu s1, s1, s3, #OP_ADD ; (b_inv << 16) + smulww(err, b_inv)
+        st2k(SK_RM2, s1, s2, s7)
+        ldi s3, #0
+        yput(SK_N, s3)
+skt_n:  yget(s1, SK_N)
+        alu s2, s15, s14, #OP_ADD
+        alu s2, s14, s2, #ASR
+        alu s4, s1, s2, #OP_SUB
+        ptst p3, s0, #LT4, #PTST
+        jmp #IF_NOT, #3, skt_nd
+        alu s5, s1, s1, #OP_ADD ; (delay slot)
+        ldi s3, #0              ; (delay slot)
+        yput(SK_IDX, s3)
+        ldi s6, #SK_LA - 1
+        alu s6, s6, s5, #OP_ADD
+        ld2(s8, s9, s6, s7)
+        st2k(SK_T12, s8, s9, s7) ; t1 = A[n]
+        yget(s1, SK_N)
+        alu s5, s15, s1, #OP_SUB
+        alu s5, s5, s14, #OP_SUB
+        alu s5, s5, s5, #OP_ADD
+        ldi s6, #SK_LA - 1
+        alu s6, s6, s5, #OP_ADD
+        ld2(s8, s9, s6, s7)
+        st2k(SK_T22, s8, s9, s7) ; t2 = A[k - n - 1]
+        ; v = round_var(sub_sat32(x, mul_round(y, rc, 31)), rc_mult2, mult2Q): (x, y) = (t1, t2)
+        ; into V12, then (t2, t1) into MX2
+skt_v:  yget(s1, SK_IDX)
+        alu s1, s1, s1, #OP_ADD
+        ldi s6, #SK_T22 - 1
+        alu s6, s6, s1, #OP_SUB
+        ld2(s1, s2, s6, s7)
+        ld2k(s3, s4, SK_RC2, s7)
+        mul2(16, 1)
+        yget(s5, SK_IDX)
+        alu s5, s5, s5, #OP_ADD
+        ldi s6, #SK_T12 - 1
+        alu s6, s6, s5, #OP_ADD
+        ld2(s3, s4, s6, s7)
+        alu s3, s3, s1, #OP_SUB
+        alu s4, s4, s2, #OP_SUB
+        norm2(s3, s4, s7)
+        ldi s7, #32767
+        alu s8, s3, s7, #OP_SUB
+        ptst p3, s0, #LE8, #PTST
+        jmp #3, #3, skt_s1
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        alu s3, s7, s0, #OP_ADD
+        ldi s4, #-1
+        ldi s7, #8
+        alu s4, s7, s4, #LSR
+skt_s1: ldi s7, #-32768
+        alu s8, s3, s7, #OP_SUB
+        ptst p3, s0, #LT8, #PTST
+        jmp #IF_NOT, #3, skt_s2
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        alu s3, s7, s0, #OP_ADD
+        ldi s4, #0
+skt_s2: alu s1, s3, s0, #OP_ADD
+        alu s2, s4, s0, #OP_ADD
+        ld2k(s3, s4, SK_RM2, s7)
+        yget(s5, SK_M2Q)
+        ldi s6, #15
+        alu s5, s5, s6, #OP_SUB
+        callx(sk_mul_sub)
+        ldi s6, #1              ; (delay slot)
+        nop()                   ; (delay slot)
+        ldi s7, #23
+        alu s8, s7, s1, #ASR
+        alu s8, s3, s8, #OP_SUB ; 0 when it fits 32 bits
+        ptst p3, s0, #EQ8, #PTST
+        jmp #IF_NOT, #3, skt_no
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        yget(s5, SK_IDX)
+        alu s5, s5, s5, #OP_ADD
+        ldi s6, #SK_V12 - 1
+        alu s6, s6, s5, #OP_ADD
+        st2(s6, s1, s2, s7)
+        yget(s4, SK_IDX)
+        alu s4, s4, s14, #OP_ADD
+        yput(SK_IDX, s4)
+        ldi s3, #2
+        alu s4, s4, s3, #OP_SUB
+        ptst p3, s0, #LT4, #PTST
+        jmp #3, #3, skt_v
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        yget(s1, SK_N)
+        alu s5, s1, s1, #OP_ADD
+        ldi s6, #SK_LA - 1
+        alu s6, s6, s5, #OP_ADD
+        ld2k(s8, s9, SK_V12, s7)
+        st2(s6, s8, s9, s7)
+        yget(s1, SK_N)
+        alu s5, s15, s1, #OP_SUB
+        alu s5, s5, s14, #OP_SUB
+        alu s5, s5, s5, #OP_ADD
+        ldi s6, #SK_LA - 1
+        alu s6, s6, s5, #OP_ADD
+        ld2k(s8, s9, SK_MX2, s7)
+        st2(s6, s8, s9, s7)
+        yget(s1, SK_N)
+        alu s1, s1, s14, #OP_ADD
+        jmp #ALWAYS, #0, skt_n
+        yput(SK_N, s1)          ; (delay slots)
+skt_nd: jmp #ALWAYS, #0, skt_k
+        alu s15, s15, s14, #OP_SUB ; (delay slot)
+        nop()                   ; (delay slot)
+skt_no: ldi s3, #0
+        jmp #ALWAYS, #0, skt_out
+        yput(SK_STBL, s3)       ; (delay slots)
+skt_yes: ldi s3, #1
+        yput(SK_STBL, s3)
+skt_out:
+        yget(s4, SK_STBL)
+        ptst p3, s0, #EQ4, #PTST
+        jmp #IF_NOT, #3, skz_done
+        yget(s1, SK_IT)         ; (delay slots)
+        ldi s2, #16
+        alu s4, s1, s2, #OP_SUB
+        ptst p3, s0, #LT4, #PTST
+        jmp #IF_NOT, #3, skz_done
+        alu s2, s0, s1, #OP_SUB ; (delay slot)
+        ldi s3, #2              ; (delay slot)
+        alu s1, s2, s3, #ASR    ; 2 << i
+        ldi s2, #-32768
+        alu s1, s2, s1, #OP_ADD
+        alu s1, s0, s1, #OP_SUB ; 65536 - (2 << i) - 2^15
+        ldi s3, #1
+        yput(SK_BWM, s3)
+        jmp #ALWAYS, #0, skb
+        yput(SK_QM, s3)         ; (delay slots)
+        ; bwexpander_32 on a32 by chirp (s1, less 2^15)
+skb:    yput(SK_CHIRP, s1)
+        yput(SK_CHIRP0, s1)
+        ldi s15, #0
+skb_l:  alu s5, s15, s15, #OP_ADD
+        ldi s6, #SK_A32 - 1
+        alu s6, s6, s5, #OP_ADD
+        ld2(s3, s4, s6, s7)
+        ldi s1, #0
+        yget(s2, SK_CHIRP)
+        ldi s7, #-32768
+        alu s2, s2, s7, #OP_SUB
+        mul2(1, 0)              ; smulww(chirp, a32[k])
+        alu s5, s15, s15, #OP_ADD
+        ldi s6, #SK_A32 - 1
+        alu s6, s6, s5, #OP_ADD
+        st2(s6, s1, s2, s7)
+        alu s15, s15, s14, #OP_ADD
+        yget(s3, SK_ORD)
+        alu s4, s15, s3, #OP_SUB
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, skb_d
+        yget(s1, SK_CHIRP)      ; (delay slots)
+        ldi s7, #-32768
+        alu s1, s1, s7, #OP_SUB
+        yget(s2, SK_CHIRP0)
+        alu s2, s2, s7, #OP_ADD ; chirp0 - 65536
+        ldi s3, #-7
+        alu s4, s3, s1, #ASR
+        x16.mul s4, s4, s2, #5  ; round(chirp (chirp0 - 65536) / 2^16)
+        alu s1, s1, s4, #OP_ADD
+        alu s1, s1, s7, #OP_ADD
+        jmp #ALWAYS, #0, skb_l
+        yput(SK_CHIRP, s1)      ; (delay slots)
+skb_d:  yget(s4, SK_BWM)
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, skb_r0
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        jmp #ALWAYS, #0, skz_q
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+skz_done:
+        yget(s4, SK_NMODE)
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, skp_r0
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        jmp #ALWAYS, #0, skp_r1
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+skp_end:
 }

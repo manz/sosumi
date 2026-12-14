@@ -1,6 +1,6 @@
 //! dsp/lib/opus_silk.sm against the twin (dsp/test/silk_twin.zig): every mono SILK call of the
 //! SILK and hybrid fixtures, staged from the oracle's state before it, stage by stage (RFC 6716
-//! 4.2.7: the header and LBRR frames, the indices, the pulses).
+//! 4.2.7: the header and LBRR frames, the indices, the pulses, the parameters).
 const std = @import("std");
 const h = @import("../harness.zig");
 const map = @import("../map.zig");
@@ -54,7 +54,7 @@ pub fn stageState(st: *h.emu.State, gpa: std.mem.Allocator, si: *const twin.Silk
     if (c.fs_khz != 0) {
         // the rate's configuration and contour rows, as the set-up copied them
         const r: u32 = c.fs_khz / 4 - 2;
-        for (0..16) |k| try putY(st, gpa, "SK_CFG", k, getY(st, "ST_CFG", 16 * r + k));
+        for (0..20) |k| try putY(st, gpa, "SK_CFG", k, getY(st, "ST_CFG", 20 * r + k));
         const ci: usize = 2 * @as(usize, @intFromBool(c.fs_khz == 8)) + @intFromBool(c.ps.nb_subfr == 4);
         for (0..4) |k| try putY(st, gpa, "SK_CONT", k, getY(st, "ST_CTAB", 4 * ci + k));
     }
@@ -62,6 +62,7 @@ pub fn stageState(st: *h.emu.State, gpa: std.mem.Allocator, si: *const twin.Silk
     try putY(st, gpa, "SK_PLAG", 0, c.ps.ec_prev_lag_index);
     try putY(st, gpa, "SK_LGI", 0, c.ps.last_gain_index);
     try putY(st, gpa, "SK_FFAR", 0, @intFromBool(c.ps.first_frame_after_reset));
+    for (0..16) |k| try putY(st, gpa, "SK_PNLSF", k, c.ps.prev_nlsf_q15[k]);
     for (0..3) |k| {
         try putY(st, gpa, "SK_VAD", k, @intFromBool(c.vad_flags[k]));
         try putY(st, gpa, "SK_LBRR", k, @intFromBool(c.lbrr_flags[k]));
@@ -98,7 +99,27 @@ fn expectEntropy(st: *h.emu.State, s: *const twin.Snap, len: usize, nsub: usize)
     try expectEq(s.ps_par.ec_prev_lag_index, getY(st, "SK_PLAG", 0), "prev lag", 0);
 }
 
-fn runFile(gpa: std.mem.Allocator, prog: []const u32, bytes: []const u8, worst: *u64) !usize {
+fn get2(st: *h.emu.State, comptime name: []const u8, k: usize) i32 {
+    const hi = getY(st, name, 2 * k);
+    const lo = getY(st, name, 2 * k + 1) + 32768;
+    return @bitCast(@as(u32, @bitCast(hi)) << 16 | @as(u32, @intCast(lo)));
+}
+
+/// Checks the frame's parameters (params.zig decodeParameters).
+fn expectParams(st: *h.emu.State, s: *const twin.Snap, nsub: usize, order: usize) !void {
+    const c = &s.ctl;
+    for (0..nsub) |k| try expectEq(c.gains_q16[k], get2(st, "SK_G2", k), "gains_q16", k);
+    try expectEq(s.ps_after.last_gain_index, getY(st, "SK_LGI", 0), "last_gain_index", 0);
+    for (0..order) |k| try expectEq(s.ps_after.prev_nlsf_q15[k], getY(st, "SK_PNLSF", k), "prev_nlsf", k);
+    for ([2]usize{ 1, 0 }) |j| for (0..order) |k| try expectEq(c.pred_coef_q12[j][k], getY(st, "SK_AQ", 16 * j + k), if (j == 0) "a_q12[0]" else "a_q12[1]", k);
+    for (0..nsub) |k| try expectEq(c.pitch_l[k], getY(st, "SK_PIT", k), "pitch_l", k);
+    for (0..5 * nsub) |k| try expectEq(c.ltp_coef_q14[k], getY(st, "SK_LTPC", k), "ltp_coef", k);
+    try expectEq(c.ltp_scale_q14, getY(st, "SK_LSQ", 0), "ltp_scale", 0);
+}
+
+const Check = enum { entropy, params };
+
+fn runFile(gpa: std.mem.Allocator, prog: []const u32, bytes: []const u8, worst: *u64, check: Check) !usize {
     const pkts = try pk.split(gpa, bytes);
     defer gpa.free(pkts);
     const cs = try twin.calls(gpa, pkts);
@@ -123,8 +144,13 @@ fn runFile(gpa: std.mem.Allocator, prog: []const u32, bytes: []const u8, worst: 
         try testing.expect(st.halted);
         worst.* = @max(worst.*, n);
         errdefer std.debug.print("call {d}: lbrr frames {d}\n", .{ ci, s.lbrr_frames });
-        try expectEntropy(&st, s, si.ch[0].frame_length, si.ch[0].ps.nb_subfr);
-        try ot.expectRange(&st, s.rd_pulses);
+        switch (check) {
+            .entropy => {
+                try expectEntropy(&st, s, si.ch[0].frame_length, si.ch[0].ps.nb_subfr);
+                try ot.expectRange(&st, s.rd_pulses);
+            },
+            .params => try expectParams(&st, s, si.ch[0].ps.nb_subfr, s.ps_idx.lpc_order),
+        }
     }
     return cs.len;
 }
@@ -139,8 +165,25 @@ test "silk_entropy decodes the header, LBRR frames, indices and pulses as the tw
     defer gpa.free(prog);
     var worst: u64 = 0;
     inline for (.{ "modes.pkts", "silk_wb.pkts", "silk_wb10.pkts", "silk_wb60.pkts", "silk_nb.pkts", "silk_mb.pkts" }) |f| {
-        const n = try runFile(gpa, prog, @embedFile(f), &worst);
+        const n = try runFile(gpa, prog, @embedFile(f), &worst, .entropy);
         std.debug.print("silk_entropy {s}: {d} calls\n", .{ f, n });
     }
     std.debug.print("silk_entropy: worst {d} bundles\n", .{worst});
+}
+
+test "silk_params decodes gains, LPC filters, pitch lags and LTP filters as the twin" {
+    const gpa = testing.allocator;
+    const prog = try h.assemble(gpa, progSrc(
+        \\        silk_setup()
+        \\        silk_entropy()
+        \\        silk_params()
+        \\
+    ));
+    defer gpa.free(prog);
+    var worst: u64 = 0;
+    inline for (.{ "silk_wb.pkts", "silk_wb10.pkts", "silk_wb60.pkts", "modes.pkts", "silk_nb.pkts", "silk_mb.pkts" }) |f| {
+        const n = try runFile(gpa, prog, @embedFile(f), &worst, .params);
+        std.debug.print("silk_params {s}: {d} calls\n", .{ f, n });
+    }
+    std.debug.print("silk_params: worst {d} bundles\n", .{worst});
 }
