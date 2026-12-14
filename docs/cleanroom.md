@@ -8,7 +8,7 @@ image's own codec programs or from another decoder's source.
 
 - The format standards: ISO/IEC 14496-3 and 13818-7 (AAC), 11172-3 and 13818-3 (MP3), ATSC A/52
   (AC-3), Apple's ALAC package (Apache 2.0) for ALAC, and RFC 6716 with its update RFC 8251
-  (Opus), RFC 7845 and RFC 3533 (Ogg Opus).
+  (Opus), and Xiph's Opus in ISO Base Media File Format (Opus in MP4).
 - `specs/` in this repository.
 - x17's ISA, assembler and emulator, except `src/isa.toml`'s `[tables.*]` sections, which name
   the image's internal table layout.
