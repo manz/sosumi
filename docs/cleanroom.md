@@ -7,14 +7,16 @@ image's own codec programs or from another decoder's source.
 ## Allowed sources
 
 - The format standards: ISO/IEC 14496-3 and 13818-7 (AAC), 11172-3 and 13818-3 (MP3), ATSC A/52
-  (AC-3), and Apple's ALAC package (Apache 2.0) for ALAC.
+  (AC-3), Apple's ALAC package (Apache 2.0) for ALAC, and RFC 6716 with its update RFC 8251
+  (Opus), RFC 7845 and RFC 3533 (Ogg Opus).
 - `specs/` in this repository.
 - x17's ISA, assembler and emulator, except `src/isa.toml`'s `[tables.*]` sections, which name
   the image's internal table layout.
-- Books, papers, vendor DSP application notes, patents, and the ISO conformance bitstreams.
+- Books, papers, vendor DSP application notes, patents, and the ISO and RFC 8251 conformance
+  bitstreams.
 - Permissively licensed decoders, readable and copyable: the OpenCORE AAC decoder (Apache 2.0),
-  minimp3 (CC0), dr_mp3 (public domain / MIT-0). Copied code keeps its licence header and gets a
-  `NOTICE` entry.
+  minimp3 (CC0), dr_mp3 (public domain / MIT-0), libopus (BSD-3, RFC 6716's reference
+  decoder). Copied code keeps its licence header and gets a `NOTICE` entry.
 - Copyleft and restricted decoders as **binaries only**: run `ffmpeg` for reference PCM, never read
   its source, nor FAAD2's, libmad's, liba52's, Rockbox's codecs, Helix's or FDK-AAC's. sosumi is
   Apache 2.0, and their licences are not compatible with that.
