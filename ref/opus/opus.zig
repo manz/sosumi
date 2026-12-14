@@ -3,7 +3,21 @@
 pub const count = @import("count.zig");
 pub const range = @import("range.zig");
 pub const packet = @import("packet.zig");
+pub const fx = @import("fx.zig");
+pub const mathops = @import("mathops.zig");
+pub const celt = struct {
+    pub const tables = @import("celt/tables.zig");
+    pub const rate = @import("celt/rate.zig");
+    pub const energy = @import("celt/energy.zig");
+    pub const cwrs = @import("celt/cwrs.zig");
+    pub const vq = @import("celt/vq.zig");
+    pub const bands = @import("celt/bands.zig");
+    pub const mdct = @import("celt/mdct.zig");
+    pub const postfilter = @import("celt/postfilter.zig");
+    pub const decoder = @import("celt/decoder.zig");
+};
 
 test {
     @import("std").testing.refAllDecls(@This());
+    @import("std").testing.refAllDecls(celt);
 }
