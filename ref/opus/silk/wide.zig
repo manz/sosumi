@@ -1,9 +1,8 @@
-//! The SILK parameter path's two-word arithmetic. libopus keeps LPC polynomials, reflection
-//! coefficients and gains in 32 bits and multiplies them 32 x 32 -> 64 (silk/SigProc_FIX.h,
-//! silk/macros.h). Here a 32-bit value is a two-word quantity, and each such product is four
-//! 16 x 16 partial products in the 48-bit accumulator, recombined exactly: the results equal
-//! libopus's bit for bit. Only the per-frame parameter decode uses these; the per-sample
-//! signal path stays in single words.
+//! SILK's two-word arithmetic. libopus keeps LPC polynomials, reflection coefficients, gains
+//! and the synthesis filter states in 32 bits and multiplies them 32 x 16 or 32 x 32
+//! (silk/SigProc_FIX.h, silk/macros.h). Here a 32-bit value is a two-word quantity; a 32 x 16
+//! product is two 16 x 16 partial products and a 32 x 32 one four, recombined exactly in the
+//! 48-bit accumulator: the results equal libopus's bit for bit.
 const std = @import("std");
 const fx = @import("../fx.zig");
 

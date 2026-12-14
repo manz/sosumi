@@ -3,8 +3,8 @@
 //! concealment or comfort noise: with every frame present libopus's PLC and CNG leave the
 //! output untouched, so they are left out. LBRR (in-band FEC) data is parsed and skipped.
 //!
-//! Buffers per channel: 480 output samples of history, 16 LPC words, 16 NLSFs, a resampler;
-//! per call 320 pulses and 322 samples per channel at the internal rate.
+//! Buffers per channel: 480 output samples of history, 16 two-word LPC states, 16 NLSFs, a
+//! resampler; per call 320 pulses and 322 samples per channel at the internal rate.
 const std = @import("std");
 const fx = @import("../fx.zig");
 const range = @import("../range.zig");
