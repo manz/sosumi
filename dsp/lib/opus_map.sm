@@ -202,19 +202,19 @@
 .const QD_MIN  = QB + 52        ; denormalise: the smallest shift of a band with a gain
 .const CB_DSH  = CB_B1          ; denormalise's shift and gain per band, over the allocation's
 .const CB_DG   = CB_B2          ; bits1 and bits2 (dead after it)
-; quant_all_bands' tables (Y, dsp/opus_player.zig `stage`)
-.const YT_CIDX = 0x1000         ; cache_index (105)
-.const YT_CBITS = 0x1070        ; cache_bits (392)
-.const YT_EXP8 = 0x1200         ; compute_qn's exp2_table8 (8)
-.const YT_ORD  = 0x1208         ; ordery_table (30)
-.const YT_BIL  = 0x1228         ; bit_interleave (16), bit_deinterleave (16)
-.const YT_BDL  = 0x1238
-.const YT_SQN  = 0x1248         ; sqrt(n << 22) (celt_sqrt), n < 177
-.const YT_EMEANS = 0x12F9       ; eMeans (21), Q4
-.const YT4_END = 0x130E
-.const YQS     = 0x1310         ; quant_partition's stack (opus_bands.sm): QF words a split, 5 deep
+; quant_all_bands' tables (Y, dsp/opus_player.zig `stage`), above the synthesis's Y:YS block
+.const YT_CIDX = 0x1380         ; cache_index (105)
+.const YT_CBITS = 0x13F0        ; cache_bits (392)
+.const YT_EXP8 = 0x1580         ; compute_qn's exp2_table8 (8)
+.const YT_ORD  = 0x1588         ; ordery_table (30)
+.const YT_BIL  = 0x15A8         ; bit_interleave (16), bit_deinterleave (16)
+.const YT_BDL  = 0x15B8
+.const YT_SQN  = 0x15C8         ; sqrt(n << 22) (celt_sqrt), n < 177
+.const YT_EMEANS = 0x1679       ; eMeans (21), Q4
+.const YT4_END = 0x168E
+.const YQS     = 0x1690         ; quant_partition's stack (opus_bands.sm): QF words a split, 5 deep
 .const QF      = 18
-.const YQS_END = 0x136A
+.const YQS_END = 0x16EA
 
 .const PKT     = 0x2380         ; the packet, two bytes a word, big-endian, to Y's top
 .const PKT_MAX = 1280           ; bytes
