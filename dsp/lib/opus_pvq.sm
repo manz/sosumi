@@ -42,14 +42,11 @@
         alu s6, s10, s0, #OP_ADD
         callx(pu_sub)
         alu s7, s11, s0, #OP_ADD ; (delay slot)
-        lde e6, #PV_K           ; (delay slot)
-        stk e6, s10
+        nop()                   ; (delay slot)
         alu s8, s1, s0, #OP_ADD
         callx(pu_sub)           ; U(k + 1, n)
         alu s9, s2, s0, #OP_ADD ; (delay slot)
         alu s6, s10, s14, #OP_ADD ; (delay slot)
-        lde e6, #PV_N
-        stk e6, s11
         alu s7, s9, s2, #OP_ADD
         alu s7, s7, s14, #OP_SUB ; V(n, k) - 1, the low half in -1..2^16
         alu s6, s8, s1, #OP_ADD
