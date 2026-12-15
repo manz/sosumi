@@ -37,6 +37,7 @@ pub fn stageFlags(st: *h.emu.State, gpa: std.mem.Allocator, f: twin.Frame, s: *c
     try h.putY(st, gpa, map.at("CL_START"), @intCast(f.before.start));
     try h.putY(st, gpa, map.at("CL_END"), @intCast(f.before.end));
     try h.putY(st, gpa, map.at("CL_LM"), lm);
+    try h.putY(st, gpa, map.at("CL_EBM"), @intCast(map.at("YT_EBM") - 1 + 32 * @as(u32, lm)));
     try h.putY(st, gpa, map.at("CL_SIL"), @intFromBool(s.silence));
     try h.putY(st, gpa, map.at("CL_TRANS"), @intFromBool(s.transient));
     try h.putY(st, gpa, map.at("CL_INTRA"), @intFromBool(s.intra));
@@ -54,9 +55,7 @@ test "celt_side decodes tf, spread, boosts and trim as the twin" {
     const gpa = testing.allocator;
     const prog = try h.assemble(gpa, prog_src);
     defer gpa.free(prog);
-    const pkts = try pk.split(gpa, @embedFile("modes.pkts"));
-    defer gpa.free(pkts);
-    const fs = try twin.frames(gpa, pkts);
+    const fs = try twin.allFrames(gpa);
     defer gpa.free(fs);
     const s = try gpa.create(twin.Snap);
     defer gpa.destroy(s);
@@ -68,16 +67,17 @@ test "celt_side decodes tf, spread, boosts and trim as the twin" {
         c.* = f.before;
         var d = twin.range.Decoder.init(f.pkt[1..]);
         s.* = .{};
-        twin.frame(c, &d, f.pkt.len - 1, 960, s);
+        twin.frame(c, &d, f.pkt.len - 1, f.n, s);
         var st: h.emu.State = .{};
         defer st.deinit(gpa);
         try player.stage(&st, gpa);
         try twin.stageRange(&st, gpa, f.pkt, 1, s.rd_coarse);
-        try stageFlags(&st, gpa, f, s, 3);
+        try stageFlags(&st, gpa, f, s, f.lm);
         const n = try h.emu.runFrom(gpa, &st, prog, 0, 1 << 24);
         try testing.expect(st.halted);
         worst = @max(worst, n);
-        errdefer std.debug.print("frame {d}\n", .{fi});        for (f.before.start..f.before.end) |i| {
+        errdefer std.debug.print("frame {d}\n", .{fi});
+        for (f.before.start..f.before.end) |i| {
             const k: u32 = @intCast(i);
             try expectY(&st, map.at("CB_TF") + k, s.tf_res[i], "tf_res", i);
             try expectY(&st, map.at("CB_CAP") + k, s.cap[i], "cap", i);

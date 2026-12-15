@@ -40,7 +40,7 @@ fn sw(v: i32) u32 {
 /// Stages what celt_bands reads after celt_fine: the flags, spread, tf_res, the allocation, the
 /// seed (the frame's rng before), zeroed shapes and folding copy.
 pub fn stageBands(st: *h.emu.State, gpa: std.mem.Allocator, f: twin.Frame, s: *const twin.Snap) !void {
-    try side.stageFlags(st, gpa, f, s, 3);
+    try side.stageFlags(st, gpa, f, s, f.lm);
     try h.putY(st, gpa, map.at("CL_ACRSV"), s.anti_collapse_rsv);
     try h.putY(st, gpa, map.at("CL_SPREAD"), @intCast(s.spread));
     try h.putY(st, gpa, map.at("CL_CODED"), s.alloc.coded_bands);
@@ -68,9 +68,7 @@ test "celt_bands decodes the shapes as the twin" {
     };
     const bare = try h.assemble(gpa, bare_src);
     defer gpa.free(bare);
-    const pkts = try pk.split(gpa, @embedFile("modes.pkts"));
-    defer gpa.free(pkts);
-    const fs = try twin.frames(gpa, pkts);
+    const fs = try twin.allFrames(gpa);
     defer gpa.free(fs);
     const s = try gpa.create(twin.Snap);
     defer gpa.destroy(s);
@@ -82,7 +80,7 @@ test "celt_bands decodes the shapes as the twin" {
         c.* = f.before;
         var d = twin.range.Decoder.init(f.pkt[1..]);
         s.* = .{};
-        twin.frame(c, &d, f.pkt.len - 1, 960, s);
+        twin.frame(c, &d, f.pkt.len - 1, f.n, s);
         if (s.silence) continue;
         errdefer std.debug.print("frame {d}\n", .{fi});
         var st: h.emu.State = .{};
@@ -100,8 +98,8 @@ test "celt_bands decodes the shapes as the twin" {
                 return e;
             };
         }
-        const lo: usize = 8 * @as(usize, @intCast(eb[f.before.start]));
-        const hi: usize = 8 * @as(usize, @intCast(eb[f.before.end]));
+        const lo: usize = @as(usize, @intCast(eb[f.before.start])) << f.lm;
+        const hi: usize = @as(usize, @intCast(eb[f.before.end])) << f.lm;
         for (lo..hi) |j| {
             const got = st.readX(map.at("XS") + @as(u32, @intCast(j))) orelse 0xDEAD;
             testing.expectEqual(sw(s.x[j]), got) catch |e| {
@@ -146,9 +144,7 @@ test "celt_ac and celt_dnm make the coefficients as the twin" {
     defer gpa.free(ac);
     const both = try h.assemble(gpa, synthSrc("        celt_ac()\n        celt_dnm()\n"));
     defer gpa.free(both);
-    const pkts = try pk.split(gpa, @embedFile("modes.pkts"));
-    defer gpa.free(pkts);
-    const fs = try twin.frames(gpa, pkts);
+    const fs = try twin.allFrames(gpa);
     defer gpa.free(fs);
     const s = try gpa.create(twin.Snap);
     defer gpa.destroy(s);
@@ -159,13 +155,13 @@ test "celt_ac and celt_dnm make the coefficients as the twin" {
         c.* = f.before;
         var d = twin.range.Decoder.init(f.pkt[1..]);
         s.* = .{};
-        twin.frame(c, &d, f.pkt.len - 1, 960, s);
+        twin.frame(c, &d, f.pkt.len - 1, f.n, s);
         errdefer std.debug.print("frame {d}\n", .{fi});
         for ([2][]const u32{ ac, both }, 0..) |prog, k| {
             var st: h.emu.State = .{};
             defer st.deinit(gpa);
             try player.stage(&st, gpa);
-            try side.stageFlags(&st, gpa, f, s, 3);
+            try side.stageFlags(&st, gpa, f, s, f.lm);
             try h.putY(&st, gpa, map.at("CL_ACON"), @intFromBool(s.anti_collapse_on));
             for (0..21) |i| {
                 const q: u32 = @intCast(i);
@@ -185,7 +181,7 @@ test "celt_ac and celt_dnm make the coefficients as the twin" {
             try testing.expect(st.halted);
             worst[k] = @max(worst[k], n);
             const want = if (k == 0) &s.x_ac else &s.freq;
-            for (0..960) |j| {
+            for (0..f.n) |j| {
                 const got = st.readX(map.at("XS") + @as(u32, @intCast(j))) orelse 0xDEAD;
                 testing.expectEqual(sw(want[j]), got) catch |e| {
                     std.debug.print("{s}[{d}]\n", .{ if (k == 0) "x_ac" else "freq", j });

@@ -3,11 +3,6 @@
 ; redundancy flags, the resets and fades of mode switches. Needs lib/opus_rd.sm, the CELT libs,
 ; lib/opus_silk.sm; its leaves are lib/opus_ops.sm, after the program's last halt.
 
-; Far code (dsp/opus_player.zig map_lines): rows from FAR_ROW (q0x7A00..0x7EFF) under P's
-; second window, where the decoder pass's cold, once-a-frame blocks go: dsp/opus_player.zig
-; places them after the main code's halt, each a jump in and a jump back to the label after
-; its site (labels at the program's level: a macro's own are renamed per expansion).
-.const FAR_ROW = 0x1E80
 
 ; ---- Y: the layer's state (ref/opus/decoder.zig Decoder) ----
 .const OP_MODE = 0x0060         ; this packet's mode: 0 SILK, 1 hybrid, 2 CELT
@@ -253,9 +248,4 @@ ordone:
         alu s6, s1, s0, #OP_ADD ; (delay slot) from the silence just written
         alu s8, s7, s0, #OP_ADD ; (delay slot)
 of_done:
-}
-
-; cl_pin's A4 again (celt_synth's end, after the synthesis used it).
-.macro cl_pin_a4() {
-        x03.agu A4, A0, #XC_TOTB, #0, A0
 }

@@ -20,8 +20,14 @@ fn assembleProgram(gpa: std.mem.Allocator) ![]u32 {
 fn run(gpa: std.mem.Allocator, st: *h.emu.State, prog: []const u32, data: []const u8) !u32 {
     try st.hostPutY(gpa, player.host_len, @intCast(data.len));
     try h.stagePacket(gpa, st, data);
-    _ = try h.emu.runFrom(gpa, st, prog, 0, 1 << 24);
-    try testing.expect(st.halted);
+    _ = h.emu.runFrom(gpa, st, prog, 0, 1 << 24) catch |e| {
+        std.debug.print("{s}: {d} bytes, toc {x}\n", .{ @errorName(e), data.len, if (data.len > 0) data[0] else 0 });
+        return e;
+    };
+    testing.expect(st.halted) catch |e| {
+        std.debug.print("not halted: {d} bytes, toc {x}\n", .{ data.len, if (data.len > 0) data[0] else 0 });
+        return e;
+    };
     return st.getY(map.at("RING_E") + 1) orelse 0xDEAD;
 }
 
@@ -48,7 +54,8 @@ test "opus_packet stores the packet and gives one slot of its length" {
     }
     // the framings and sizes of RFC 6716 3 (frame size x frames, at most a slot; else 20 ms)
     const cases = [_]struct { data: []const u8, words: u32, st: u32 }{
-        .{ .data = &.{ 16 << 3, 0xAA }, .words = 120, .st = 3 }, // CELT NB 2.5 ms: not 20 ms, silence
+        .{ .data = &.{ 16 << 3, 0xAA }, .words = 120, .st = 3 }, // CELT NB 2.5 ms of one byte: lost
+        .{ .data = &.{ 16 << 3, 0xAA, 0x55 }, .words = 120, .st = 4 }, // of two: decoded
         .{ .data = &.{ 19 << 3 | 1, 1, 2 }, .words = 1920, .st = 3 }, // CELT 20 ms x 2: a full slot
         .{ .data = &.{ 12 << 3 | 2, 0 }, .words = 960, .st = 3 }, // hybrid SWB 10 ms x 2
         .{ .data = &.{ 0 << 3 | 3, 2 }, .words = 960, .st = 3 }, // SILK NB 10 ms x 2
@@ -58,6 +65,7 @@ test "opus_packet stores the packet and gives one slot of its length" {
         .{ .data = &.{}, .words = 960, .st = 2 }, // empty
     };
     for (cases) |c| {
+        errdefer std.debug.print("case toc {x}\n", .{if (c.data.len > 0) c.data[0] else 0});
         const words = try run(gpa, &st, prog, c.data);
         testing.expectEqual(c.words, words) catch |e| {
             std.debug.print("toc {x}: {d} words\n", .{ if (c.data.len > 0) c.data[0] else 0, words });
@@ -69,6 +77,6 @@ test "opus_packet stores the packet and gives one slot of its length" {
     const long: [1400]u8 = @splat(16 << 3);
     _ = try run(gpa, &st, prog, &long);
     try testing.expectEqual(@as(u32, 1), st.getY(map.at("OPK_ST")).?);
-    try testing.expectEqual(@as(u32, 120), try run(gpa, &st, prog, &.{ 16 << 3, 0xAA }));
-    try testing.expectEqual(@as(u32, 3), st.getY(map.at("OPK_ST")).?);
+    try testing.expectEqual(@as(u32, 120), try run(gpa, &st, prog, &.{ 16 << 3, 0xAA, 0x55 }));
+    try testing.expectEqual(@as(u32, 4), st.getY(map.at("OPK_ST")).?);
 }

@@ -1,7 +1,6 @@
 ; Twin: ref/opus/decoder.zig, packet.zig (RFC 6716 3, 4.5); specs/opus.md "sm1 program".
-; The decoder pass's main code, at the program's level rather than as a macro: its labels stay
-; global, so the far blocks (lib/opus_op.sm FAR_ROW, dsp/opus_player.zig far_blocks) can jump
-; back to them. Included once, after opus_main's pins; ends at the halt.
+; The decoder pass's main code, at the program's level rather than as a macro. Included once,
+; after opus_main's pins; ends at the halt.
 
 ; One packet: read it, frame it; until the decoders are in, every packet is silence of its
 ; length (at most a slot: 1920 samples), mono.
@@ -37,8 +36,8 @@ om_some:
 om_valid:  ldi s3, #ST_SKIP
         ys(OPK_ST)
 ; The packet's frames (RFC 6716 3.2), code 0 so far: one frame from byte 1 through op_frame
-; (lib/opus_op.sm), when this build decodes it: mono, SILK up to a slot (40 ms), hybrid, CELT of
-; 20 ms. OPK_ST is ST_DEC then. A frame of one byte or none is silence (no PLC).
+; (lib/opus_op.sm), when this build decodes it: mono, SILK up to a slot (40 ms), hybrid, CELT
+; of every size. OPK_ST is ST_DEC then. A frame of one byte or none is silence (no PLC).
         yld(s1, OPK_TOC)
         op_mode()
         yld(s1, OPK_TOC)
@@ -55,18 +54,9 @@ om_valid:  ldi s3, #ST_SKIP
         alu s4, s3, s2, #OP_SUB
         ptst p3, s0, #LT4, #PTST ; past the slot
         jmp #3, #3, om_noc
-        yld(s4, OP_MODE)        ; (delay slots)
-        ldi s3, #2
-        alu s4, s4, s3, #OP_SUB
-        ptst p3, s0, #EQ4, #PTST
-        jmp #IF_NOT, #3, om_nocl
-        ldi s3, #960            ; (delay slot)
-        alu s4, s2, s3, #OP_SUB ; (delay slot)
-        ptst p3, s0, #EQ4, #PTST ; CELT: 20 ms only, so far
-        jmp #IF_NOT, #3, om_noc
         nop()                   ; (delay slot)
         nop()                   ; (delay slot)
-om_nocl:   yld(s3, OPK_LEN)
+        yld(s3, OPK_LEN)
         alu s3, s3, s14, #OP_SUB
         alu s4, s3, s14, #OP_SUB
         ptst p3, s0, #LE4, #PTST ; one byte or none: silence
@@ -137,18 +127,7 @@ om_osl:    yld(s1, OP_FOUT)
         yld(s2, OP_DEC)
         alu s3, s1, s2, #OP_ADD
         ys(SK_OUTA)
-        ; silk_decode (lib/opus_silk.sm), its set-up and resampler far
-        jmp #ALWAYS, #0, far_sksetup
-        nop()                   ; (delay slot)
-        nop()                   ; (delay slot)
-far_sksetup_ret:
-        silk_entropy()
-        silk_params()
-        silk_core()
-        silk_resample()
-        yget(s1, SK_NFD)
-        alu s1, s1, s14, #OP_ADD
-        yput(SK_NFD, s1)
+        silk_decode()
         ldi s3, #0
         ys(SK_FIRST)
         yld(s1, SK_PMS)
@@ -212,31 +191,19 @@ om_ocst: ys(CL_START)
         jmp #IF_NOT, #3, om_ocgo
         nop()                   ; (delay slot)
         nop()                   ; (delay slot)
-        jmp #ALWAYS, #0, far_creset
-        nop()                   ; (delay slot)
-        nop()                   ; (delay slot)
-far_creset_ret:
-om_ocgo: ldi s3, #3
-        ys(CL_LM)               ; 20 ms (LM 3); other sizes: opus-lm
-        ; the CELT frame (RFC 6716 4.3; ref/opus/celt/decoder.zig `decode`), its cold blocks far
-        celt_front()
-        celt_side()
-        celt_alloc()
-        celt_fine()
-        celt_bands()
-        celt_final()
-        celt_ac()
-        celt_dnm()
-        celt_post()
-        xget(s3, XD_E)
-        ys(SV_E)
-        ; celt_synth (lib/opus_syn.sm), from the clamp on far
-        syn_shift()
-        syn_imdct()
-        jmp #ALWAYS, #0, far_synth
-        nop()                   ; (delay slot)
-        nop()                   ; (delay slot)
-far_synth_ret:
+        celt_reset()
+om_ocgo: yld(s1, OPK_FS)         ; LM = log2(fs / 120): v = fs >> 7 (0, 1, 3, 7),
+        ldi s2, #7              ; LM = (v + 1) >> 1 - (v >> 2)
+        alu s1, s2, s1, #ASR
+        alu s3, s1, s14, #OP_ADD
+        alu s3, s14, s3, #ASR
+        ldi s2, #2
+        alu s1, s2, s1, #ASR
+        alu s3, s3, s1, #OP_SUB
+        ys(CL_LM)
+        ; the CELT frame (RFC 6716 4.3; ref/opus/celt/decoder.zig `decode`) on the range
+        ; decoder SILK left (hybrid) or set up above (CELT)
+        celt_frame()
 om_ocdone:
         op_fades()
         yld(s3, OP_MODE)

@@ -64,25 +64,14 @@ pub fn programSites(gpa: std.mem.Allocator, sites: ?*std.ArrayList(h.Site)) ![]u
 }
 const syn = @import("opus_syn.zig");
 
-/// The mono podcast map (specs/opus.md, "Memory map"; facts 1185, 1186, 1188, 1195). P past
-/// q0x3FFF is striped over the SRAM's upper four 16 KB quarters, a lane each (x17 memmap
-/// pSramByte), so code there needs the same bytes free in all four: offsets 0x3A00..0x3EFF
-/// (q0x7A00..0x7EFF, 1,280 syllables, the far code). X 0..0x21FF (4-byte cells) and Y
-/// 0..0x2FFF (2-byte) fill the quarters below that, Y 0 at 0x18000 for the host's ring.
+/// The mono podcast map (specs/opus.md, "Memory map"; facts 1185, 1186, 1188, 1197): X
+/// 0..0x247F in 4-byte cells, Y 0..0x2FFF in 2-byte cells (SRAM 0x18000..0x1DFFF), X 0x2000..
+/// above it at 0x1E000.
 pub const map_lines = [_][]const u8{
-    "p address=0000-3fff entry=0",
-    "p address=7a00-7eff entry=1",
-    "x address=0000-0e7f base=0x10000",
-    "x address=0e80-1cff base=0x14000",
-    "x address=1d00-21ff base=0x1e600",
-    "y address=0000-1cff base=0x18000",
-    "y address=1d00-2fff base=0x1c000",
+    "x address=0000-1fff base=0x10000",
+    "x address=2000-247f base=0x1e000",
+    "y address=0000-2fff",
 };
-
-/// The far code's first row (q0x7A00), opus_op.sm's FAR_ROW.
-pub const far_row = 0x1E80;
-/// Its syllables, to q0x7EFF.
-pub const far_len = 0x7F00 - 4 * far_row;
 
 /// The descriptor table of `map_lines`, as x17 compiles them.
 pub fn monoTable() memmap.Table {
@@ -132,6 +121,14 @@ pub fn stage(st: *h.emu.State, gpa: std.mem.Allocator) !void {
     try putBytes(st, gpa, map.at("YT_SPREAD"), &ct.spread_icdf);
     try putBytes(st, gpa, map.at("YT_TRIM"), &ct.trim_icdf);
     for (ct.ebands, 0..) |v, k| try h.putY(st, gpa, map.at("YT_EB") + @as(u32, @intCast(k)), v);
+    // M eBands by LM, then N = 120 M, for ebm (opus_bands.sm)
+    for (0..4) |lm| {
+        const row = map.at("YT_EBM") + @as(u32, @intCast(32 * lm));
+        for (ct.ebands, 0..) |v, k| try h.putY(st, gpa, row + @as(u32, @intCast(k)), @as(i32, v) << @intCast(lm));
+        try h.putY(st, gpa, row + 22, @as(i32, 120) << @intCast(lm));
+    }
+    std.debug.assert(map.at("YT_EBM") + 4 * 32 <= map.at("YS_CG"));
+    std.debug.assert(map.at("YS_ST") + map.at("NST") * map.at("STW") <= map.at("YT_EBM"));
     try putBytes(st, gpa, map.at("YT_CAPS"), &ct.cache_caps);
     try putBytes(st, gpa, map.at("YT_ALLOC"), &ct.band_allocation);
     for (ct.log_n, 0..) |v, k| try h.putY(st, gpa, map.at("YT_LOGN") + @as(u32, @intCast(k)), v);
@@ -204,34 +201,7 @@ pub fn program(w: *std.Io.Writer, lib: []const u8) !void {
         \\        x17.halt
         \\
     );
-    try w.writeAll(far_blocks);
 }
-
-/// The far code (opus_op.sm FAR_ROW, map_lines' second P window): cold blocks run once a
-/// frame, call-free (no call or return crosses into far code), each entered by a jmp from
-/// lib/opus_main.sm and jumping back to the label after its site.
-pub const far_blocks =
-    \\        .org FAR_ROW
-    \\far_synth:
-    \\        syn_clamp()
-    \\        syn_post()
-    \\        syn_deemph()
-    \\        cl_pin_a4()
-    \\        jmp #ALWAYS, #0, far_synth_ret
-    \\        nop()
-    \\        nop()
-    \\far_sksetup:
-    \\        silk_setup()
-    \\        jmp #ALWAYS, #0, far_sksetup_ret
-    \\        nop()
-    \\        nop()
-    \\far_creset:
-    \\        celt_reset()
-    \\        jmp #ALWAYS, #0, far_creset_ret
-    \\        nop()
-    \\        nop()
-    \\
-;
 
 /// The leaves the decoder pass places after its entry, ahead of the main code.
 pub const leaves = [_][]const u8{ "opus_rds", "opus_cls", "opus_bls", "opus_silks", "opus_ops" };

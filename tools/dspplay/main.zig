@@ -426,13 +426,7 @@ fn playOpus(gpa: std.mem.Allocator, w: *std.Io.Writer, file: []const u8, mode: M
     var prof: Profile = .{};
     defer prof.deinit(gpa);
     const prog = try dsp.opus.programSites(gpa, if (mode == .profile) &prof.sites else null);
-    {
-        // the main code below the far rows, and the far code (dsp/opus_player.zig map_lines)
-        const far_q = 4 * dsp.opus.far_row;
-        var low: usize = @min(prog.len, far_q);
-        while (low > 0 and prog[low - 1] == 0) low -= 1;
-        std.debug.print("decoder pass: {d} syllables low (of 16,128 from q0x100), {d} far (of 1,280)\n", .{ low, prog.len -| far_q });
-    }
+    std.debug.print("decoder pass: {d} syllables (of 16,128 from q0x100)\n", .{prog.len});
     defer gpa.free(prog);
     var player = try dsp.opus.Player.init(gpa, prog);
     defer player.deinit();

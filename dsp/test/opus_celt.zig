@@ -77,60 +77,69 @@ test "celt_front decodes the oracle's flags and coarse energies" {
     const gpa = testing.allocator;
     const prog = try h.assemble(gpa, prog_src);
     defer gpa.free(prog);
-    const pkts = try pk.split(gpa, @embedFile("modes.pkts"));
-    defer gpa.free(pkts);
-
-    var dec = opus.decoder.Decoder.init(1);
-    var pcm: [opus.decoder.max_frame * 2]i16 = undefined;
     var frames: usize = 0;
     var intra: usize = 0;
     var pf: usize = 0;
-    for (pkts) |p| {
-        const toc = opus.packet.Toc.parse(p[0]);
-        if (toc.mode == .celt and p[0] & 3 == 0 and toc.frame_size == 960) {
-            const frame = p[1..];
-            var old = dec.celt.old_ebands;
-            var st: h.emu.State = .{};
-            defer st.deinit(gpa);
-            try player.stage(&st, gpa);
-            var j: usize = 0;
-            while (j < p.len) : (j += 2) {
-                const lo: i32 = if (j + 1 < p.len) p[j + 1] else 0;
-                try h.putY(&st, gpa, map.at("PKT") + @as(u32, @intCast(j / 2)), @as(i32, p[j]) << 8 | lo);
-            }
-            try h.putX(&st, gpa, map.at("RS_FB"), 1);
-            try h.putX(&st, gpa, map.at("RS_STOR"), @intCast(frame.len));
-            for (old, 0..) |e, i| try h.putX(&st, gpa, map.at("EB_OLD") + @as(u32, @intCast(i)), e);
-            try h.putY(&st, gpa, map.at("CL_LEN"), @intCast(frame.len));
-            try h.putY(&st, gpa, map.at("CL_START"), 0);
-            try h.putY(&st, gpa, map.at("CL_END"), nb);
-            try h.putY(&st, gpa, map.at("CL_LM"), 3);
-
-            var rd = range.Decoder.init(frame);
-            const want = front(&rd, frame.len, &old, 3);
-            _ = try h.emu.runFrom(gpa, &st, prog, 0, 1 << 24);
-            try testing.expect(st.halted);
-
-            try testing.expectEqual(@as(i32, @intFromBool(want.silence)), h.sx16(st.getY(map.at("CL_SIL"))));
-            try testing.expectEqual(want.pitch, h.sx16(st.getY(map.at("CL_PFP"))));
-            try testing.expectEqual(want.gain, h.sx16(st.getY(map.at("CL_PFG"))));
-            try testing.expectEqual(@as(i32, @intCast(want.tapset)), h.sx16(st.getY(map.at("CL_PFT"))));
-            try testing.expectEqual(@as(i32, @intFromBool(want.transient)), h.sx16(st.getY(map.at("CL_TRANS"))));
-            try testing.expectEqual(@as(i32, @intFromBool(want.intra)), h.sx16(st.getY(map.at("CL_INTRA"))));
-            for (0..nb) |i| {
-                const got: u32 = st.readX(map.at("EB_OLD") + @as(u32, @intCast(i))) orelse 0xDEAD;
-                testing.expectEqual(@as(u32, @as(u24, @bitCast(old[i]))), got) catch |e| {
-                    std.debug.print("frame {d} band {d}\n", .{ frames, i });
-                    return e;
+    inline for (.{ "modes.pkts", "celt_lm0.pkts", "celt_lm1.pkts", "celt_lm2.pkts" }) |file| {
+        const pkts = try pk.split(gpa, @embedFile(file));
+        defer gpa.free(pkts);
+        const dec = try gpa.create(opus.decoder.Decoder);
+        defer gpa.destroy(dec);
+        dec.* = opus.decoder.Decoder.init(1);
+        var pcm: [opus.decoder.max_frame * 2]i16 = undefined;
+        for (pkts) |p| {
+            const toc = opus.packet.Toc.parse(p[0]);
+            if (toc.mode == .celt and p[0] & 3 == 0) {
+                const lm: u2 = switch (toc.frame_size) {
+                    120 => 0,
+                    240 => 1,
+                    480 => 2,
+                    else => 3,
                 };
+                const frame = p[1..];
+                var old = dec.celt.old_ebands;
+                var st: h.emu.State = .{};
+                defer st.deinit(gpa);
+                try player.stage(&st, gpa);
+                var j: usize = 0;
+                while (j < p.len) : (j += 2) {
+                    const lo: i32 = if (j + 1 < p.len) p[j + 1] else 0;
+                    try h.putY(&st, gpa, map.at("PKT") + @as(u32, @intCast(j / 2)), @as(i32, p[j]) << 8 | lo);
+                }
+                try h.putX(&st, gpa, map.at("RS_FB"), 1);
+                try h.putX(&st, gpa, map.at("RS_STOR"), @intCast(frame.len));
+                for (old, 0..) |e, i| try h.putX(&st, gpa, map.at("EB_OLD") + @as(u32, @intCast(i)), e);
+                try h.putY(&st, gpa, map.at("CL_LEN"), @intCast(frame.len));
+                try h.putY(&st, gpa, map.at("CL_START"), 0);
+                try h.putY(&st, gpa, map.at("CL_END"), nb);
+                try h.putY(&st, gpa, map.at("CL_LM"), lm);
+
+                var rd = range.Decoder.init(frame);
+                const want = front(&rd, frame.len, &old, lm);
+                _ = try h.emu.runFrom(gpa, &st, prog, 0, 1 << 24);
+                try testing.expect(st.halted);
+
+                try testing.expectEqual(@as(i32, @intFromBool(want.silence)), h.sx16(st.getY(map.at("CL_SIL"))));
+                try testing.expectEqual(want.pitch, h.sx16(st.getY(map.at("CL_PFP"))));
+                try testing.expectEqual(want.gain, h.sx16(st.getY(map.at("CL_PFG"))));
+                try testing.expectEqual(@as(i32, @intCast(want.tapset)), h.sx16(st.getY(map.at("CL_PFT"))));
+                try testing.expectEqual(@as(i32, @intFromBool(want.transient)), h.sx16(st.getY(map.at("CL_TRANS"))));
+                try testing.expectEqual(@as(i32, @intFromBool(want.intra)), h.sx16(st.getY(map.at("CL_INTRA"))));
+                for (0..nb) |i| {
+                    const got: u32 = st.readX(map.at("EB_OLD") + @as(u32, @intCast(i))) orelse 0xDEAD;
+                    testing.expectEqual(@as(u32, @as(u24, @bitCast(old[i]))), got) catch |e| {
+                        std.debug.print("frame {d} band {d}\n", .{ frames, i });
+                        return e;
+                    };
+                }
+                const rng = (st.readX(map.at("RS_RH")).? << 15) + st.readX(map.at("RS_RL")).?;
+                try testing.expectEqual(rd.rng, rng);
+                frames += 1;
+                if (want.intra) intra += 1;
+                if (want.pitch != 0) pf += 1;
             }
-            const rng = (st.readX(map.at("RS_RH")).? << 15) + st.readX(map.at("RS_RL")).?;
-            try testing.expectEqual(rd.rng, rng);
-            frames += 1;
-            if (want.intra) intra += 1;
-            if (want.pitch != 0) pf += 1;
+            _ = try dec.decode(p, &pcm);
         }
-        _ = try dec.decode(p, &pcm);
     }
     try testing.expect(frames > 50);
     try testing.expect(pf > 10);
@@ -147,9 +156,7 @@ test "opus_packet decodes a mono CELT frame to its PCM" {
     try player.program(&src.writer, "lib");
     const prog = try h.assemble(gpa, src.written());
     defer gpa.free(prog);
-    const pkts = try pk.split(gpa, @embedFile("modes.pkts"));
-    defer gpa.free(pkts);
-    const fs = try twin.frames(gpa, pkts);
+    const fs = try twin.allFrames(gpa);
     defer gpa.free(fs);
     const s = try gpa.create(twin.Snap);
     defer gpa.destroy(s);
@@ -159,26 +166,27 @@ test "opus_packet decodes a mono CELT frame to its PCM" {
     defer st.deinit(gpa);
     try player.stage(&st, gpa);
     try h.putY(&st, gpa, map.at("OPUS_ON"), 0);
-    var worst: u64 = 0;
-    for (fs) |f| {
+    var worst: [4]u64 = @splat(0);
+    for (fs, 0..) |f, fi| {
+        errdefer std.debug.print("frame {d} (LM {d})\n", .{ fi, f.lm });
         c.* = f.before;
         var d = range.Decoder.init(f.pkt[1..]);
         s.* = .{};
-        twin.frame(c, &d, f.pkt.len - 1, 960, s);
+        twin.frame(c, &d, f.pkt.len - 1, f.n, s);
         try twin.stageCelt(&st, gpa, &f.before);
         try @import("../opus_syn.zig").stageState(&st, gpa, &f.before);
         try st.hostPutY(gpa, player.host_len, @intCast(f.pkt.len));
         try h.stagePacket(gpa, &st, f.pkt);
         const n = try h.emu.runFrom(gpa, &st, prog, 0, 1 << 24);
         try testing.expect(st.halted);
-        worst = @max(worst, n);
+        worst[f.lm] = @max(worst[f.lm], n);
         try testing.expectEqual(@as(u32, 4), st.getY(map.at("OPK_ST")).?);
         try testing.expectEqual(s.pf_pitch, h.sx16(st.getY(map.at("CL_PFP"))));
         try testing.expectEqual(@as(i32, @intFromBool(s.intra)), h.sx16(st.getY(map.at("CL_INTRA"))));
         try testing.expectEqual(@as(i32, @intCast(s.spread)), h.sx16(st.getY(map.at("CL_SPREAD"))));
         try side.expectY(&st, map.at("CL_CODED"), s.alloc.coded_bands, "coded", 0);
         try twin.expectRange(&st, s.rd_final);
-        for (0..960) |j| try testing.expectEqual(w24(s.freq[j]), st.readX(map.at("XS") + @as(u32, @intCast(j))).?);
+        for (0..f.n) |j| try testing.expectEqual(w24(s.freq[j]), st.readX(map.at("XS") + @as(u32, @intCast(j))).?);
         try testing.expectEqual(w24(s.freq_e), st.readX(map.at("XD_E")).?);
         // the state after: energies, their history, the next frame's seed
         for (0..2 * nb) |i| {
@@ -188,9 +196,16 @@ test "opus_packet decodes a mono CELT frame to its PCM" {
             try testing.expectEqual(w24(s.after.old_loge2[i]), st.readX(map.at("EB_LOGE2") + k).?);
         }
         try testing.expectEqual(s.after.rng, (st.readX(map.at("XQ_SH")).? << 16) | st.readX(map.at("XQ_SL")).?);
-        for (s.pcm, 0..) |v, j| try testing.expectEqual(@as(i32, v), h.sx16(st.getY(map.at("OUT") + @as(u32, @intCast(j)))));
+        // the old period compared raised to 15, the only way the comb reads it (the oracle
+        // raises it in its state on LM 0, sm1 at the comb)
+        const pf0 = h.sx16(st.getY(map.at("PF")));
+        try h.putY(&st, gpa, map.at("PF"), @max(pf0, 15));
+        const pf = [_]i32{ @max(s.after.postfilter_period_old, 15), s.after.postfilter_gain_old, @intCast(s.after.postfilter_tapset_old), s.after.postfilter_period, s.after.postfilter_gain, @intCast(s.after.postfilter_tapset) };
+        for (pf, 0..) |v, k| try testing.expectEqual(v, h.sx16(st.getY(map.at("PF") + @as(u32, @intCast(k)))));
+        try testing.expectEqual(w24(s.after.preemph_mem[0]), st.readX(map.at("SX_DEM")).?);
+        for (s.pcm[0..f.n], 0..) |v, j| try testing.expectEqual(@as(i32, v), h.sx16(st.getY(map.at("OUT") + @as(u32, @intCast(j)))));
     }
-    std.debug.print("opus_packet celt: {d} frames, worst {d} bundles, {d} syllables\n", .{ fs.len, worst, prog.len });
+    std.debug.print("opus_packet celt: {d} frames, worst bundles by LM {any}, {d} syllables\n", .{ fs.len, worst, prog.len });
 }
 
 fn w24(v: i32) u32 {
