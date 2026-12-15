@@ -106,3 +106,42 @@ test "opus_packet reads no word that the init pass and the host leave unset" {
         };
     }
 }
+
+/// The slots a clip's first 40 packets publish, from a fresh state, X and Y words nothing set
+/// reading as junk from `seed` when set (x17's poison: SRAM a former image left).
+fn clipSlots(gpa: std.mem.Allocator, prog: []const u32, pkts: []const []const u8, seed: ?u64) ![]u32 {
+    var st: h.emu.State = .{ .map = player.monoTable() };
+    defer st.deinit(gpa);
+    st.poison = seed;
+    try player.stage(&st, gpa);
+    try h.putY(&st, gpa, map.at("OPUS_ON"), 0);
+    for (0..2) |k| try h.putY(&st, gpa, map.at("RING_E") + @as(u32, @intCast(k)), 0);
+    try st.hostPutY(gpa, map.at("HOST_ST"), 0); // the host's status word
+    var out: std.ArrayList(u32) = .empty;
+    errdefer out.deinit(gpa);
+    for (pkts[0..@min(pkts.len, 40)]) |p| {
+        const n = try run(gpa, &st, prog, p);
+        for (0..n) |i| try out.append(gpa, st.getY(map.at("OUT") + @as(u32, @intCast(i))) orelse 0xDEAD);
+    }
+    return out.toOwnedSlice(gpa);
+}
+
+test "opus_packet's output does not depend on memory the init pass leaves" {
+    const gpa = testing.allocator;
+    const prog = try assembleProgram(gpa);
+    defer gpa.free(prog);
+    inline for (.{ "modes.pkts", "silk_nb.pkts", "celt_lm0.pkts" }) |file| {
+        const pkts = try pk.split(gpa, @embedFile(file));
+        defer gpa.free(pkts);
+        const clean = try clipSlots(gpa, prog, pkts, null);
+        defer gpa.free(clean);
+        for ([_]u64{ 1, 0x5EED, 0xDEADBEEF }) |seed| {
+            const junk = try clipSlots(gpa, prog, pkts, seed);
+            defer gpa.free(junk);
+            testing.expectEqualSlices(u32, clean, junk) catch |e| {
+                std.debug.print("{s}: poison seed {x}\n", .{ file, seed });
+                return e;
+            };
+        }
+    }
+}
