@@ -438,27 +438,27 @@ fn playOpus(gpa: std.mem.Allocator, w: *std.Io.Writer, file: []const u8, mode: M
             t.failed += 1;
             continue;
         };
-        t.add(player.bundles, pcm.len / 2);
+        t.add(player.bundles, pcm.len);
         if (check) {
             const n = twin.decode(pkt, &want) catch |e| {
                 if (t.bad < 20) std.debug.print("packet {d}: twin {s}\n", .{ k, @errorName(e) });
                 t.bad += 1;
                 continue;
             };
-            if (2 * n != pcm.len) {
-                if (t.bad < 20) std.debug.print("packet {d}: {d} frames, want {d}\n", .{ k, pcm.len / 2, n });
+            if (n != pcm.len) {
+                if (t.bad < 20) std.debug.print("packet {d}: {d} frames, want {d}\n", .{ k, pcm.len, n });
                 t.bad += 1;
                 continue;
             }
-            for (0..n) |j| if (pcm[2 * j] != want[j]) {
-                if (t.bad < 20) std.debug.print("packet {d}: sample {d} want {d} got {d}\n", .{ k, j, want[j], pcm[2 * j] });
+            for (0..n) |j| if (pcm[j] != want[j]) {
+                if (t.bad < 20) std.debug.print("packet {d}: sample {d} want {d} got {d}\n", .{ k, j, want[j], pcm[j] });
                 t.bad += 1;
                 break;
             };
             continue;
         }
         if (mode == .profile) continue;
-        writeStereo(w, pcm, 2) catch break;
+        writeStereo(w, pcm, 1) catch break;
     }
     t.report(48000, check, "ref/opus");
 }

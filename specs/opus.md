@@ -192,16 +192,18 @@ length, which `x17 play` needs, below):
     zig build && zig build sm1
     zig-out/bin/opusdec clip.m4a clip.ref.s16 --dump=clip.pkts
     x17 play -p clip.pkts -o clip.s16 -r 48000 -y 0xFD86=60 zig-out/sm1/opus.x17i
-    ffplay -nodisp -autoexit -f s16le -ar 48000 -ch_layout stereo clip.s16
+    ffplay -nodisp -autoexit -f s16le -ar 48000 -ch_layout mono clip.s16
     zig-out/bin/dspplay clip.pkts | ffplay -nodisp -autoexit -f s16le -ar 48000 -ch_layout stereo -
     zig-out/bin/dspplay clip.pkts --check
 
 `dspplay` stores each packet's own length at Y:0xFD86 before its arm (any VBR clip);
 `x17 play` writes Y words once per track, so it plays only a constant-length clip, its
 length given with `-y` (**OPEN**, x17: a per-packet length store). On the 30 s podcast clip
-(1,501 packets): 642 of 1,501 frames bit-exact before the post-filter, worst 568,059 bundles
-a packet, mean 414,728; real time allows 534,759 (37.4 ns a bundle): the worst packet is
-over, the mean at 1.29x real time (**MEASURED**, dspplay).
+(1,501 packets): 642 of 1,501 frames bit-exact before the post-filter, worst 543,287 bundles
+a packet, mean 389,223; real time allows 534,759 (37.4 ns a bundle): the worst packet is
+over, the mean at 1.37x real time (**MEASURED**, dspplay). The slot is mono (a unit a
+sample, Host contract's decision); dspplay writes it on both sides for ffplay, `x17 play`
+writes it as it is. Only 20 ms CELT frames decode; other frame sizes are silence.
 
 ### Host contract
 
@@ -405,12 +407,12 @@ The rest of the CELT frame (x17 asm, `dsp/test/opus_bands.zig`, `opus_celt.zig`,
 | celt_bands (quant_all_bands, with the PVQ macros and opus_bls.sm's leaves) | 4,014 | 287,935 |
 | celt_final, celt_ac, celt_dnm, celt_post | about 900 | 41,054 (ac) + 11,464 (dnm) |
 | syn_imdct, syn_clamp | 1,383 | 124,236 |
-| decoder pass, CELT through de-emphasis | 10,300 + the de-emphasis | 568,059 (dspplay, podcast clip) |
+| decoder pass, CELT through de-emphasis | 10,335 | 543,287 (dspplay, podcast clip) |
 
 Speed is now the tighter bound: the worst packet is 6% over real time before the
 post-filter. Levers: quant_all_bands' Y-scalar traffic (fget/fput and yld/ys around every
-step of quant_band and the split stack), the PVQ codeword's U fetches, and the de-emphasis
-(opus_syn.sm's syn_deemph is a third of celt_deemph's bundles, mono into the slot).
+step of quant_band and the split stack), the PVQ codeword's U fetches and cl_udiv_sub's
+restoring steps (7% of a packet's bundles), the IMDCT's headroom scans.
 
 A smaller resampler (**not implemented**): RFC 6716 4.2.9 leaves the SILK resampler
 non-normative, so a custom 3x polyphase 16 to 48 kHz FIR (one 8-tap phase set, no
@@ -419,6 +421,12 @@ WB, accepted by opus_compare on the RFC 8251 vectors instead of bit-exactness. E
 saving against the libopus resampler port (its 2x IIR up, the FIR interpolator, the
 coefficient tables and the rate dispatch): about 350 of about 600 syllables, and about 40%
 of its bundles (one MAC a tap, no IIR stage); the tables shrink from about 400 Y words to 24.
+
+P fallback (fact 1195, x17 1e2c917, not pinned yet): descriptor entries 0 and 1 map P
+windows (`.map p address=LO-HI [base=B]`), so a pass may reach row 0x1FFF, the extra code
+sharing the 128 KB SRAM with X and Y at 4 bytes a syllable. If the decoder pass overflows
+16,128 syllables, the mono map's spare SRAM (about 8.4 KB, about 2,000 syllables) takes a P
+window instead of cutting a feature.
 
 ### Wanted map
 

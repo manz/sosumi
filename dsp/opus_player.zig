@@ -12,7 +12,7 @@ pub const Error = error{ Starved, Status } || host.Error || std.mem.Allocator.Er
 
 /// Opus packets through x17's host model under the mono map: before each arm the host stores
 /// the packet's length at Y:0xFD86 (specs/opus.md, "Host contract"), then runs opus_packet to
-/// its stop and drains the ring's one slot (960 stereo frames, the mono channel on both sides).
+/// its stop and drains the ring's one slot (mono: a unit a sample, 960 a 20 ms frame).
 pub const Player = struct {
     host: host.Host,
     prog: []const u32,
@@ -34,7 +34,7 @@ pub const Player = struct {
         self.host.deinit();
     }
 
-    /// One packet: the PCM the host took (stereo pairs), valid until the next call.
+    /// One packet: the PCM the host took (mono), valid until the next call.
     pub fn feed(self: *Player, gpa: std.mem.Allocator, packet: []const u8) Error![]const i16 {
         self.host.pcm.clearRetainingCapacity();
         try self.host.state.hostPutY(gpa, host_len, @intCast(packet.len));
