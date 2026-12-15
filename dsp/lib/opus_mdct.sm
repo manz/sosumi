@@ -11,15 +11,17 @@
 ; points times tw[0] = 1 - 2^-23, exact below 2^22) and a radix kernel of adds and the fixed
 ; products. The FFT runs in FB; the post-rotation writes the block's output in decode_mem.
 
-; s10 = the OR of |X[A]| as A steps by R until it reaches R3 (at least one word). Uses s1, s3.
+; s10 = the OR of |X[A]| as A steps by R until it reaches R3: an even count of words (complex
+; points, or 960 and 120 coefficients), two a pass. Uses s1, s3.
 .macro orscan(A, R) {
         ldi s10, #0
-        ldi s3, #0
         pkf(s1, A, s0, s0, s0, 0, s0, s0, 0, 0, 2, R)
         x18.una s3, s1, #7, R13, s0
-sc:     pcond p3, R3, A, #30    ; more: A != R3
+sc:     pkf(s1, A, s0, s0, s0, 10, s10, s3, 2, 31, 2, R) ; next; s10 |= |x|
+        x18.una s3, s1, #7, R13, s0
+        pcond p3, R3, A, #30    ; more: A != R3
         jmp #3, #3, sc
-        pkf(s1, A, s0, s0, s0, 10, s10, s3, 2, 31, 2, R) ; (delay slot) next; s10 |= |x|
+        pkf(s1, A, s0, s0, s0, 10, s10, s3, 2, 31, 2, R) ; (delay slot)
         x18.una s3, s1, #7, R13, s0 ; (delay slot)
 }
 

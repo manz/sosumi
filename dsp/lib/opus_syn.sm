@@ -132,13 +132,12 @@ de:     pk(s1, A9, s0, s0, s0, 0, s0, s0, 0, 0) ; x
         x18.macf s2, #5, s5, s12, s1, s0, s13
         x18.macf s2, #5, s5, s12, s2, s13, s13 ; tmp
         x18.macf s5, #5, s2, s10, s0, s11, s13 ; m
+        pcond p3, R3, A9, #30
         alu s3, s9, s2, #ASRRS
         alu s3, s8, s3, #ASRRS
-        alu s3, s6, s3, #ASR
-        pcond p3, R3, A9, #30
         jmp #3, #3, de
+        alu s3, s6, s3, #ASR    ; (delay slot)
         x17.styi e7, #3, #0, e7 ; (delay slot)
-        nop()                   ; (delay slot)
         lda A10, #SX_DEM
         pks(5, A10, 0, s0, s0, 0)
 }
@@ -309,8 +308,31 @@ nx:     yld(s4, SV_PH)
         nop()                   ; (delay slot)
         ys(SV_PH)
         yr(R3, SV_E2)
-        rimm R5, #0
-        jmp #ALWAYS, #0, ph
+        pk(s8, A13, s0, s0, s0, 0, s0, s0, 0, 0) ; the steady row: from's three taps 0, dropped
+        pk(s8, A13, s0, s0, s0, 0, s0, s0, 0, 0)
+        pk(s8, A13, s0, s0, s0, 0, s0, s0, 0, 0)
+        pk(s8, A13, s0, s0, s0, 0, s0, s0, 0, 0)
+        pk(s9, A13, s0, s0, s0, 0, s0, s0, 0, 0)
+        pk(s10, A13, s0, s0, s0, 0, s0, s0, 0, 0)
+        pcond p3, R3, A10, #30
+        jmp #IF_NOT, #3, dn     ; an empty phase
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+st:     pkf(s2, A10, s0, s0, s0, 3, s11, s0, 0, 0, 2, R0) ; x; s3 = 2^23
+        x03.tap s1, #11, s0, s2, s3
+        x03.tap s1, #11, s10, s2, s3
+        x03.tap s1, #11, s9, s2, s3
+        x03.tap s1, #11, s8, s2, s3
+        x03.tap s1, #11, s9, s2, s3
+        x03.tapa s1, #11, s10, s2, s3, #3, R4
+        alu s2, s2, s11, #OP_ADD
+        alu.m s2, s2, s13, #0x2B, #1, #0
+        alu s2, s13, s2, #OP_SUB
+        alu.m s2, s2, s15, #0x2B, #1, #0
+        alu s2, s12, s2, #OP_SUB
+        pks(2, A10, 0, s0, s0, 0)
+        pcond p3, R3, A10, #30
+        jmp #3, #3, st
         nop()                   ; (delay slot)
         nop()                   ; (delay slot)
 dn:

@@ -432,12 +432,14 @@ fn playOpus(gpa: std.mem.Allocator, w: *std.Io.Writer, file: []const u8, mode: M
     twin.* = opus.decoder.Decoder.init(1);
     var want: [opus.decoder.max_frame * 2]i16 = undefined;
     var t: Tally = .{};
+    var worst_k: usize = 0;
     for (pkts.items, 0..) |pkt, k| {
         const pcm = player.feed(gpa, pkt) catch |e| {
             if (t.failed < 5) std.debug.print("packet {d}: {s}\n", .{ k, @errorName(e) });
             t.failed += 1;
             continue;
         };
+        if (player.bundles > t.worst) worst_k = k;
         t.add(player.bundles, pcm.len);
         if (check) {
             const n = twin.decode(pkt, &want) catch |e| {
@@ -460,6 +462,7 @@ fn playOpus(gpa: std.mem.Allocator, w: *std.Io.Writer, file: []const u8, mode: M
         if (mode == .profile) continue;
         writeStereo(w, pcm, 1) catch break;
     }
+    std.debug.print("worst packet {d} ({d} bytes)\n", .{ worst_k, pkts.items[worst_k].len });
     t.report(48000, check, "ref/opus");
 }
 
