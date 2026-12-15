@@ -93,9 +93,11 @@
         ealu e7, s13, #1, #5
 }
 
-; A = X address in Y:addr (x03.acp, fact 193; also loads s7). Uses e6.
+; A = X address in Y:addr (x03.acp, fact 193; also loads s7). Uses e6. The nop keeps lde's
+; immediate out of x03.acp's A0 (fact 1206).
 .macro yacp(A, addr) {
         lde e6, #addr
+        nop()
         x03.acp A, A0, e6, #1
 }
 

@@ -145,3 +145,62 @@ test "opus_packet's output does not depend on memory the init pass leaves" {
         }
     }
 }
+
+/// Whether a bundle's text loads a head immediate (fact 1206: an x03.acp on A0 in the next
+/// bundle sees A0 = that immediate on silicon).
+fn headImmediate(text: []const u8) bool {
+    const t = std.mem.trim(u8, text, " \t");
+    const end = std.mem.indexOfAny(u8, t, " \t") orelse t.len;
+    const m = t[0..end];
+    for ([_][]const u8{ "lde", "ldi", "lda", "rimm", "x18.rimm" }) |n| if (std.mem.eql(u8, m, n)) return true;
+    return false;
+}
+
+fn acpA0(text: []const u8) bool {
+    const t = std.mem.trim(u8, text, " \t");
+    if (!std.mem.startsWith(u8, t, "x03.acp ")) return false;
+    var it = std.mem.tokenizeAny(u8, t["x03.acp ".len..], ", \t");
+    _ = it.next();
+    const base = it.next() orelse return false;
+    return std.mem.eql(u8, base, "A0");
+}
+
+test "no x03.acp on A0 runs right after a head immediate (fact 1206)" {
+    const gpa = testing.allocator;
+    var src: std.Io.Writer.Allocating = .init(gpa);
+    defer src.deinit();
+    try player.program(&src.writer, "lib");
+    var sites: std.ArrayList(h.Site) = .empty;
+    defer sites.deinit(gpa);
+    const prog = try h.assembleSites(gpa, src.written(), &sites);
+    defer gpa.free(prog);
+    // the bundles in program order, by first syllable
+    var at: std.AutoHashMapUnmanaged(u32, usize) = .empty;
+    defer at.deinit(gpa);
+    for (sites.items, 0..) |s, k| try at.put(gpa, s.pc, k);
+    var bad: usize = 0;
+    var acps: usize = 0;
+    for (sites.items, 0..) |s, k| {
+        if (!acpA0(s.text.get())) continue;
+        acps += 1;
+        if (k > 0 and headImmediate(sites.items[k - 1].text.get())) {
+            std.debug.print("x03.acp at q{d} ({s}:{d}) after {s}\n", .{ s.pc, s.file.get(), s.line, sites.items[k - 1].text.get() });
+            bad += 1;
+        }
+    }
+    // jmps landing on one: the bundle before is the jmp's second delay slot
+    for (sites.items, 0..) |s, k| {
+        const w = prog[s.pc];
+        if (w & 0xE000001F != 0x4000000B) continue; // jmp (x17 ISA)
+        const off: i32 = @as(i32, @bitCast((w >> 5 & 0xFFFF) << 16)) >> 16;
+        const target: u32 = @intCast(@as(i32, @intCast(s.pc)) + off);
+        const t = at.get(target) orelse continue;
+        if (!acpA0(sites.items[t].text.get()) or k + 2 >= sites.items.len) continue;
+        if (headImmediate(sites.items[k + 2].text.get())) {
+            std.debug.print("x03.acp at q{d} reached by the jmp at q{d} after {s}\n", .{ target, s.pc, sites.items[k + 2].text.get() });
+            bad += 1;
+        }
+    }
+    try testing.expect(acps > 0);
+    try testing.expectEqual(@as(usize, 0), bad);
+}

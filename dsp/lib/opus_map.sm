@@ -233,11 +233,12 @@
 }
 
 ; A<an> = the value in `src` through Y:YAM (stk, then x03.acp, fact 193: A from a Y word, which
-; also loads s7): nine syllables where mem.sm's amov takes seventeen. Uses e6, s7.
+; also loads s7): nine syllables where mem.sm's amov takes seventeen. Uses e6, s7. The bundle
+; before x03.acp has no head immediate: after one, silicon's A0 is that immediate (fact 1206).
 .macro amy(an, src) {
         lde e6, #YAM
-        stk e6, src
-        lde e6, #YAM
+        stk e6, src             ; no post-modify: e6 stays YAM
+        nop()                   ; fact 1206
         x03.acp an, A0, e6, #1
 }
 
