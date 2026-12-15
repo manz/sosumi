@@ -155,6 +155,7 @@ test "syn_clamp saturates decode_mem as SIG_SAT" {
     var in: [960]i32 = undefined;
     for (&in, 0..) |*v, k| v.* = if (k < edges.len) edges[k] else prng.random().intRangeAtMost(i32, -(1 << 23), (1 << 23) - 1);
     const dm = map.at("DM") + 1088;
+    try syn.stage(&st, gpa); // SIG_SAT's constants
     try h.putY(&st, gpa, map.at("CL_LM"), 3);
     for (in, 0..) |v, k| try h.putX(&st, gpa, dm + @as(u32, @intCast(k)), @intCast(v));
     _ = try h.emu.runFrom(gpa, &st, prog, 0, 1 << 20);
