@@ -319,6 +319,11 @@ test "silk_decode profile" {
         }
     }
     std.debug.print("profile: worst {d}\n", .{worst});
+    for (sites.items) |s| {
+        const fl = s.file.get();
+        const fk: u8 = if (std.mem.endsWith(u8, fl, "opus_silk.sm")) 0 else if (std.mem.endsWith(u8, fl, "opus_silks.sm")) 2 else if (std.mem.endsWith(u8, fl, "opus_rds.sm")) 3 else 1;
+        std.debug.print("S {d} {d} {d} {d} {d}\n", .{ s.pc, s.line, s.call_line, fk, if (s.pc < best.len) best[s.pc] else 0 });
+    }
     var lines = std.AutoHashMap(usize, u64).init(gpa);
     defer lines.deinit();
     var calls = std.AutoHashMap(usize, u64).init(gpa);
