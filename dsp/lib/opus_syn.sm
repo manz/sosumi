@@ -89,3 +89,49 @@
         lde e6, #addr
         ldy.r s0, e6, R
 }
+
+; decode_mem shifted down by a frame: X[DM ..] = X[DM + 960 ..], 1208 words (the twin's shift
+; before the bands; nothing between reads decode_mem). mem.sm's xcp, eight words a pass.
+.macro syn_shift() {
+        lda A4, #DM + 960
+        lda A8, #DM
+        rimm R4, #DM + DM_LEN + 2
+        xcp()
+}
+
+; De-emphasis into the ring's slot, mono (decoder.zig `deemphasis`): for x = decode_mem[1088 +
+; j], tmp = sat(x + m), m = round(27853 tmp / 2^15), Y:OUT + j = sat16(round(tmp / 2^6)). The
+; sum is two x18.macf taps of m times 2^22 on hi = x (48-bit saturation: the 24-bit sat); m's
+; product one tap from a low word of 2^23; pcm asrrs 6, then asrrs -8 (saturating) and asr 8.
+.macro syn_deemph() {
+        ldi s4, #-23
+        ldi s11, #1
+        alu s11, s4, s11, #ASR  ; 2^23
+        ldi s4, #-22
+        ldi s12, #1
+        alu s12, s4, s12, #ASR  ; 2^22
+        ldi s4, #-8
+        ldi s10, #27853
+        alu s10, s4, s10, #ASR  ; preemph << 8
+        ldi s9, #6
+        ldi s8, #-8
+        ldi s6, #8
+        lda A9, #DM + 1088
+        lda A10, #SX_DEM
+        rimm R3, #DM + 2048
+        lde e7, #OUT
+        pk(s5, A10, s0, s0, s0, 0, s0, s0, 0, 0) ; m
+de:     pk(s1, A9, s0, s0, s0, 0, s0, s0, 0, 0) ; x
+        x18.macf s2, #5, s5, s12, s1, s0, s13
+        x18.macf s2, #5, s5, s12, s2, s13, s13 ; tmp
+        x18.macf s5, #5, s2, s10, s0, s11, s13 ; m
+        alu s3, s9, s2, #ASRRS
+        alu s3, s8, s3, #ASRRS
+        alu s3, s6, s3, #ASR
+        pcond p3, R3, A9, #30
+        jmp #3, #3, de
+        x17.styi e7, #3, #0, e7 ; (delay slot)
+        nop()                   ; (delay slot)
+        lda A10, #SX_DEM
+        pks(5, A10, 0, s0, s0, 0)
+}
