@@ -80,3 +80,29 @@ test "opus_packet stores the packet and gives one slot of its length" {
     try testing.expectEqual(@as(u32, 120), try run(gpa, &st, prog, &.{ 16 << 3, 0xAA, 0x55 }));
     try testing.expectEqual(@as(u32, 4), st.getY(map.at("OPK_ST")).?);
 }
+
+test "opus_packet reads no word that the init pass and the host leave unset" {
+    // the device keeps SRAM across images (silicon: leftovers read as state), so every X and
+    // Y word the program reads must be set by the init pass (stage), the host or the program,
+    // from each clip's first packet on
+    const gpa = testing.allocator;
+    const prog = try assembleProgram(gpa);
+    defer gpa.free(prog);
+    inline for (.{ "modes.pkts", "silk_nb.pkts", "celt_lm0.pkts" }) |file| {
+        var st: h.emu.State = .{ .map = player.monoTable() };
+        defer st.deinit(gpa);
+        try player.stage(&st, gpa);
+        try h.putY(&st, gpa, map.at("OPUS_ON"), 0);
+        for (0..2) |k| try h.putY(&st, gpa, map.at("RING_E") + @as(u32, @intCast(k)), 0);
+        try st.hostPutY(gpa, map.at("HOST_ST"), 0); // the host's status word
+        var unset: h.emu.UnsetReads = .{};
+        st.unset_reads = &unset;
+        const pkts = try pk.split(gpa, @embedFile(file));
+        defer gpa.free(pkts);
+        for (pkts[0..@min(pkts.len, 40)]) |p| _ = try run(gpa, &st, prog, p);
+        testing.expect(unset.x == 0 and unset.y == 0) catch |e| {
+            std.debug.print("{s}: unset reads X {d} (first {?x}), Y {d} (first {?x})\n", .{ file, unset.x, unset.first_x, unset.y, unset.first_y });
+            return e;
+        };
+    }
+}

@@ -165,6 +165,23 @@ pub fn stage(st: *h.emu.State, gpa: std.mem.Allocator) !void {
     try h.putY(st, gpa, map.at("OP_PRED"), 0);
     for (0..32) |c| try h.putY(st, gpa, map.at("YT_CFG") + @as(u32, @intCast(c)), tocConfig(c));
     try h.putY(st, gpa, map.at("OP_FF"), -1); // the silent frame's bytes 0xFF, 0xFF
+    try zeroRest(st, gpa);
+}
+
+/// Every other word of the decoder's X and Y = 0, so that the init pass sets all of its
+/// memory: the device keeps SRAM across images, and the stream's state starts at 0 (X 0..
+/// 0x247F, Y 7..0x2FFF with the ring's slot, whose first frame the synthesis reads: not the
+/// ring's header and entry, Y:0..6, nor OPUS_ON, which the init pass's code clears).
+fn zeroRest(st: *h.emu.State, gpa: std.mem.Allocator) !void {
+    for (0..0x2480) |a| {
+        const g = try st.x_mem.getOrPut(gpa, @intCast(a));
+        if (!g.found_existing) g.value_ptr.* = 0;
+    }
+    for (7..0x3000) |a| {
+        if (a == map.at("OPUS_ON")) continue;
+        const g = try st.y_mem.getOrPut(gpa, @intCast(a));
+        if (!g.found_existing) g.value_ptr.* = 0;
+    }
 }
 
 /// YT_CFG's word for a TOC config (RFC 6716 3.1): fs / 120 | mode << 5 | CELT's end band << 7
