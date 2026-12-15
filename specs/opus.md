@@ -564,9 +564,9 @@ Memory (mode 3 map):
 
 | | range | words |
 |---|---|---|
-| Y scalars, pulses, SILK's tables (4,041), the frame xq | 0x1000..0x2376 | 4,983 |
+| Y scalars, pulses, SILK's tables (3,993), the frame xq | 0x1000..0x2346 | 4,935 |
 | Y out_buf, s_mid, delay_buf, s_fir, NLSF, LTP and gain state | 0x0970..0x0BEC | 637 |
-| Y LPC state (two-word), s_iir (two-word) | 0x0F80..0x0FAB | 44 |
+| Y LPC state (two-word), s_iir (two-word), the FIR's streams by rate | 0x0F80..0x0FFF | 128 |
 | X per-frame scratch, over CELT's scratch (free between frames) | 0x0878..0x1153 | 2,300 |
 
 Size and time (**MEASURED** in x17; syllables are the macros over a program that already
@@ -575,15 +575,20 @@ holds the leaves, worst bundles a call over the six streams):
 | | syllables | worst bundles |
 |---|---|---|
 | header, indices, pulses | | 72,671 |
-| + gains, NLSF, LPC, pitch, LTP | 3,175 | 191,981 |
-| + excitation, LTP and LPC synthesis | 4,682 | 435,471 |
-| + resampler, the entry | 5,262 | 757,982 |
+| + gains, NLSF, LPC, pitch, LTP | 3,175 | 177,629 |
+| + excitation, LTP and LPC synthesis | 4,634 | 368,747 |
+| + resampler, the entry | 5,366 | 424,289 |
 
-The run time is over budget: SILK alone takes about 1.4 times the 540K bundles the whole
-decoder has a 20 ms frame. Levers, none written yet: unroll the synthesis's tap loops and
-the FIR's eight taps, smulww inline instead of a leaf call in the LPC and LTP loops, the
-resampler's per-output address set-up (amov through Y scalars) kept in A registers, x02
-packed load/store bundles.
+By macro alone: silk_setup 146, silk_entropy 824, silk_params 2,205, silk_core 1,459,
+silk_resample 727; the leaves (sk_mul_sub, sk_div_sub) 120.
+
+The worst call is about 0.8 of a 20 ms frame at the default clock (534,759 bundles), so a
+hybrid frame (CELT from band 17, about 250K) needs the faster clock. In the worst call the
+leaves take about 82K (sk_mul_sub 52K, mostly sk_scale's gain_adj over the LTP state), the
+LPC and LTP tap loops 46K, the LTP rewhitening about 40K, the resampler about 55K, and the
+two-word glue of the per-sample loop most of the rest. Levers, not written, each costing
+syllables: unrolled tap loops, smulww inline in sk_scale, the per-sample loop split by
+signal type instead of tested per sample.
 
 Not modelled: libopus's saturating adds and shifts that a valid stream never reaches
 (addSat32, lshiftSat32, the LPC synthesis's wrap); a hostile stream may diverge there.
@@ -592,13 +597,13 @@ Size lever, not written: a 3x polyphase upsampler in place of libopus's resample
 4.2.9 leaves the resampler non-normative, so any filter of adequate quality conforms, and
 acceptance would be by `opus_compare` against the reference vectors, not bit-exactness.
 libopus's path is up2 HQ (two chains of three all-pass sections) then a 12-phase, 8-tap
-fractional FIR stepped by a Q16 index, batched through delay_buf; its macro is about 575
-syllables (5,262 less 4,682) plus 102 table words. A fixed-ratio polyphase FIR (L = 48 /
+fractional FIR stepped by a Q16 index, batched through delay_buf; its macro is about 730
+syllables (silk_resample) plus 84 table words. A fixed-ratio polyphase FIR (L = 48 /
 fs_kHz phases: 3 for WB and hybrid, 4 for MB, 6 for NB; about 24 taps a phase over a
 continuous history) drops the all-pass chains, the fractional index and the batching:
-**ESTIMATED** 150 to 200 syllables, saving about 375 to 425, with 72 to 144 coefficient words
+**ESTIMATED** 150 to 200 syllables, saving about 530 to 580, with 72 to 144 coefficient words
 in X. With the taps unrolled as x03.tap chains it would also cost about 30 to 40 bundles an
-output, about 40K a 20 ms frame against the current path's roughly 320K.
+output, about 40K a 20 ms frame against the current path's roughly 55K.
 
 ## Open questions
 

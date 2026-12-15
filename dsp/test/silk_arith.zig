@@ -64,8 +64,10 @@ test "sk_mul_sub is floor(a b / 2^15) shifted down by p, exact" {
         errdefer std.debug.print("a {d} b {d} p {d} round {d}\n", .{ a, b, p, rnd });
         try testing.expectEqual(@as(i64, w32 >> 16), sx(st.s[1]));
         try testing.expectEqual(@as(i64, w32 & 0xFFFF), sx(st.s[2]));
+        try testing.expectEqual(@as(i64, b >> 16), sx(st.s[3]));
+        try testing.expectEqual(@as(i64, b & 0xFFFF), sx(st.s[4]));
         const hi: i128 = want >> 32;
-        if (hi >= -(1 << 20) and hi < (1 << 20)) try testing.expectEqual(@as(i64, @intCast(hi)), sx(st.s[3]));
+        if (hi >= -(1 << 20) and hi < (1 << 20)) try testing.expectEqual(@as(i64, @intCast(hi)), sx(st.s[12]));
     }
 }
 

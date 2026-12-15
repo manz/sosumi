@@ -152,7 +152,27 @@ pub fn stage(st: *h.emu.State, gpa: std.mem.Allocator) !void {
         std.debug.assert(m << e == g and m >= 128 and m < 256);
         try put(st, gpa, A.at("ST_GTAB") + @as(u32, @intCast(p)), m | @as(i32, e) << 8);
     }
-    for (t.frac_fir_12, 0..) |v, j| try put(st, gpa, A.at("ST_FIR") + @as(u32, @intCast(j)), v);
     for (t.up2_hq_0 ++ t.up2_hq_1, 0..) |v, j| try put(st, gpa, A.at("ST_UP2") + @as(u32, @intCast(j)), v);
     std.debug.assert(A.at("ST_UP2") + 6 == A.at("SKT_END"));
+    // the resampler's FIR as one coefficient stream a rate (NB, MB, WB): for data word t of a
+    // group's window, the taps of its outputs (window offset, phase); a tap's coefficient
+    // c(ti, u) = frac_fir_12[ti][u] (u < 4), [11 - ti][7 - u]; entry 27 repeats entry 0
+    const groups = [3][3]?[2]u8{
+        .{ .{ 0, 0 }, .{ 0, 4 }, .{ 0, 8 } },
+        .{ .{ 0, 0 }, .{ 0, 6 }, null },
+        .{ .{ 0, 0 }, .{ 0, 8 }, .{ 1, 4 } },
+    };
+    for (groups, 0..) |g, r| {
+        var row: [28]i32 = undefined;
+        for (0..9) |dt| for (g, 0..) |o, k| {
+            row[3 * dt + k] = if (o) |w| blk: {
+                if (dt < w[0] or dt - w[0] >= 8) break :blk 0;
+                const u = dt - w[0];
+                const ti: usize = w[1];
+                break :blk if (u < 4) t.frac_fir_12[4 * ti + u] else t.frac_fir_12[4 * (11 - ti) + 7 - u];
+            } else 0;
+        };
+        row[27] = row[0];
+        for (row, 0..) |v, j| try put(st, gpa, A.at("ST_RSC") + @as(u32, @intCast(28 * r + j)), v);
+    }
 }
