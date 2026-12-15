@@ -281,7 +281,7 @@ test "silk_decode makes the twin's 48 kHz output and resampler state" {
     std.debug.print("silk_decode: {d} syllables over the bare program\n", .{prog.len - base.len});
 }
 
-// profile_on: the worst silk_decode call of the WB fixtures, its bundles by macro line.
+// profile_on: the worst silk_decode call of the WB fixtures, its bundles by macro line. 
 const profile_on = false;
 test "silk_decode profile" {
     if (!profile_on) return;
@@ -325,12 +325,13 @@ test "silk_decode profile" {
     defer calls.deinit();
     for (sites.items) |s| {
         if (s.pc >= best.len or best[s.pc] == 0) continue;
-        const key = s.line + (if (std.mem.endsWith(u8, s.file.get(), "opus_silk.sm")) @as(usize, 0) else 100000);
+        const fl = s.file.get();
+        const key = s.line + (if (std.mem.endsWith(u8, fl, "opus_silk.sm")) @as(usize, 0) else if (std.mem.endsWith(u8, fl, "opus_silks.sm")) @as(usize, 200000) else if (std.mem.endsWith(u8, fl, "opus_rds.sm")) @as(usize, 300000) else 100000);
         (try lines.getOrPutValue(key, 0)).value_ptr.* += best[s.pc];
         (try calls.getOrPutValue(s.call_line, 0)).value_ptr.* += best[s.pc];
     }
     var it = lines.iterator();
-    while (it.next()) |e| if (e.value_ptr.* * 200 >= worst) std.debug.print("line {d}: {d}\n", .{ e.key_ptr.*, e.value_ptr.* });
+    while (it.next()) |e| if (e.value_ptr.* * 2000 >= worst) std.debug.print("line {d}: {d}\n", .{ e.key_ptr.*, e.value_ptr.* });
     var ic = calls.iterator();
     while (ic.next()) |e| if (e.value_ptr.* * 100 >= worst) std.debug.print("call {d}: {d}\n", .{ e.key_ptr.*, e.value_ptr.* });
 }

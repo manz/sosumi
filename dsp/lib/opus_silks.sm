@@ -53,7 +53,7 @@ sk_mul_sub:
         nop()                   ; (delay slot)
 
 ; s1 = trunc(a / d) (wide.zig div32, silk_DIV32_16), a = (s2, s3) a two-word value, d = s4
-; (0 < |d| < 2^22), |a / d| < 2^23: restoring steps over |a|'s 32 bits. Uses s1..s13.
+; (0 < |d| < 2^22), |a / d| < 2^23: R = |a| >> 23, then 23 restoring steps. Uses s1..s13.
 sk_div_sub:
         alu s13, s2, s0, #OP_ADD ; the sign: a's
         ptst p3, s0, #LT4, #PTST ; d < 0
@@ -74,34 +74,35 @@ skd_dp: ptst p3, s0, #LT12, #PTST ; a < 0: |a| = -h - (l != 0), (2^16 - l) mod 2
         alu s2, s0, s2, #OP_SUB
         alu s2, s2, s6, #OP_ADD
         alu s3, s5, s0, #OP_ADD
-skd_ap: alu s2, s9, s2, #ASR    ; |a|'s 32 bits from the top of (s2, s3): h << 8 + l >> 8,
+skd_ap: alu s2, s9, s2, #ASR    ; |a| >> 8 = h << 8 + l >> 8
         alu s5, s10, s3, #ASR
         alu s2, s2, s5, #OP_ADD
+        ldi s6, #15
+        alu s5, s6, s2, #ASR    ; R = |a| >> 23 < d, as q < 2^23
+        ldi s6, #-9
+        alu s2, s6, s2, #ASR    ; W: |a|'s bits 22 .. 0 from bit 23 down
         ldi s6, #-16
-        alu s3, s6, s3, #ASR    ; l << 16
+        alu s3, s6, s3, #ASR
+        ldi s6, #15
+        alu s3, s6, s3, #LSR    ; l & 0xFF at bits 8 .. 1
+        alu s2, s2, s3, #OP_ADD
         ldi s1, #0              ; q
-        ldi s5, #0              ; R
-        ldi s7, #32
+        ldi s12, #23
 skd_s:  alu s6, s11, s2, #ASR   ; -1 when W's top bit is set
+        alu s2, s2, s2, #OP_ADD
         alu s5, s5, s5, #OP_ADD
         alu s5, s5, s6, #OP_SUB
-        alu s2, s2, s2, #OP_ADD
-        alu s6, s11, s3, #ASR   ; W's low word's top bit into the high word
-        alu s2, s2, s6, #OP_SUB
-        alu s3, s3, s3, #OP_ADD
         alu s6, s5, s4, #OP_SUB
         alu s8, s11, s6, #ASR   ; -1 when R < d
         alu s1, s1, s1, #OP_ADD
         alu s1, s1, s14, #OP_ADD
         alu s1, s1, s8, #OP_ADD
-        x18.and s8, s8, s4
-        alu s5, s6, s8, #OP_ADD
-        alu s7, s7, s14, #OP_SUB
-        alu s8, s7, s0, #OP_ADD
-        ptst p3, s0, #LE8, #PTST
+        alu s12, s12, s14, #OP_SUB
+        ptst p3, s0, #LE12, #PTST
         jmp #IF_NOT, #3, skd_s
-        nop()                   ; (delay slot)
-        nop()                   ; (delay slot)
+        x18.and s8, s8, s4      ; (delay slot)
+        alu s5, s6, s8, #OP_ADD ; (delay slot)
+
         alu s12, s13, s0, #OP_ADD
         ptst p3, s0, #LT12, #PTST
         jmp #IF_NOT, #3, skd_r
