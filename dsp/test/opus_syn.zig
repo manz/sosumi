@@ -140,3 +140,24 @@ test "syn_deemph de-emphasises into the slot as the oracle" {
 test "celt_synth synthesises the frame as the oracle" {
     try run(.frame);
 }
+
+test "syn_clamp saturates decode_mem as SIG_SAT" {
+    const gpa = testing.allocator;
+    const prog = try h.assemble(gpa, comptime source("        syn_clamp()\n"));
+    defer gpa.free(prog);
+    var st: h.emu.State = .{};
+    defer st.deinit(gpa);
+    const s: i32 = 4687500;
+    const edges = [_]i32{ 0, 1, -1, s - 1, s, s + 1, -s + 1, -s, -s - 1, (1 << 23) - 1, -(1 << 23), 1 << 22, -(1 << 22) };
+    var prng = std.Random.DefaultPrng.init(17);
+    var in: [960]i32 = undefined;
+    for (&in, 0..) |*v, k| v.* = if (k < edges.len) edges[k] else prng.random().intRangeAtMost(i32, -(1 << 23), (1 << 23) - 1);
+    const dm = map.at("DM") + 1088;
+    for (in, 0..) |v, k| try h.putX(&st, gpa, dm + @as(u32, @intCast(k)), @intCast(v));
+    _ = try h.emu.runFrom(gpa, &st, prog, 0, 1 << 20);
+    try testing.expect(st.halted);
+    for (in, 0..) |v, k| {
+        const got: i24 = @bitCast(@as(u24, @truncate(st.readX(dm + @as(u32, @intCast(k))).?)));
+        try testing.expectEqual(std.math.clamp(v, -s, s), @as(i32, got));
+    }
+}

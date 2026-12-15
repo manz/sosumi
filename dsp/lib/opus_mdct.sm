@@ -458,32 +458,30 @@ blk:    yld(s13, SV_BP)
         nop()                   ; (delay slot)
 }
 
-; SIG_SAT: decode_mem[1088, 2048) clamped to +-S, S = 4687500 (libopus's 300000000 in Q6). The
-; halves h = v >> 1 decide without 24-bit overflow (v >= S: S / 2 - h <= 0; v < -S: h + S / 2 <
-; 0); psel moves v to the bound by v + (bound - v), wrapping.
+; SIG_SAT: decode_mem[1088, 2048) clamped to +-S, S = 4687500 (libopus's 300000000 in Q6). With
+; the sign bit flipped (x = v + 2^23) the order is unsigned, so the clamp is two unsigned mins
+; (handbook "24-bit logic": alu.m 0x2B, m 1): x to 2^23 + S, then z = 2^23 + S - x to 2 S, and
+; v = S - z. opus_syn.sm's comb clamps the same way.
 .macro syn_clamp() {
         lda A9, #DM + 1088
         lda A10, #DM + 1088
         rimm R3, #DM + 2048
         ldi s6, #18310
-        ldi s4, #-8
-        alu s6, s4, s6, #ASR
+        ldi s5, #-8
+        alu s6, s5, s6, #ASR
         ldi s5, #140
         alu s6, s6, s5, #OP_ADD ; S
-        alu s3, s14, s6, #ASR   ; S / 2
-        alu s10, s0, s6, #OP_SUB ; -S
+        ldi s3, #-23
+        alu s3, s3, s14, #ASR   ; 2^23
+        alu s4, s3, s6, #OP_ADD ; 2^23 + S
+        alu s5, s6, s6, #OP_ADD ; 2 S
 cl:     pk(s1, A9, s0, s0, s0, 0, s0, s0, 0, 0)
-        alu s2, s14, s1, #ASR
-        alu s4, s3, s2, #OP_SUB
-        alu s8, s2, s3, #OP_ADD
-        ptst p3, s0, #LE4, #PTST ; v >= S
-        ptst p5, s0, #LT8, #PTST ; v < -S
-        alu s5, s6, s1, #OP_SUB
-        alu s7, s10, s1, #OP_SUB
-        psel s1, s5, s1, p3, #1, #4
-        psel s1, s7, s1, p5, #1, #4
+        alu s1, s1, s3, #OP_ADD
+        alu.m s1, s1, s4, #0x2B, #1, #0
+        alu s1, s4, s1, #OP_SUB
+        alu.m s1, s1, s5, #0x2B, #1, #0
         pcond p3, R3, A9, #30
         jmp #3, #3, cl
+        alu s1, s6, s1, #OP_SUB ; (delay slot)
         pks(1, A10, 0, s0, s0, 0) ; (delay slot)
-        nop()                   ; (delay slot)
 }

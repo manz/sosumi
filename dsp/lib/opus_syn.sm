@@ -143,15 +143,18 @@ de:     pk(s1, A9, s0, s0, s0, 0, s0, s0, 0, 0) ; x
         pks(5, A10, 0, s0, s0, 0)
 }
 
-; s12 = S = 4687500 (SIG_SAT in Q6), s13 = S / 2, s15 = -S. Uses s4, s5.
+; s12 = S = 4687500 (SIG_SAT in Q6), s13 = 2^23 + S, s15 = 2 S: SIG_SAT as two unsigned mins
+; on v + 2^23 (handbook "24-bit logic": alu.m 0x2B, m 1). Uses s4, s5.
 .macro sig_s() {
         ldi s12, #18310
         ldi s4, #-8
         alu s12, s4, s12, #ASR
         ldi s5, #140
         alu s12, s12, s5, #OP_ADD
-        alu s13, s14, s12, #ASR
-        alu s15, s0, s12, #OP_SUB
+        ldi s4, #-23
+        alu s13, s4, s14, #ASR
+        alu s13, s13, s12, #OP_ADD
+        alu s15, s12, s12, #OP_ADD
 }
 
 ; The comb's tap gains of set J (0: from, 1: to): X:SX_G + 3J + k = round(g comb_gains[tapset][k]
@@ -289,15 +292,11 @@ sm:     pkf(s2, A10, s0, s0, s0, 3, s11, s0, 0, 0, 2, R0) ; x; s3 = 2^23
         x03.tap s1, #11, s8, s2, s3
         x03.tap s1, #11, s9, s2, s3
         x03.tapa s1, #11, s10, s2, s3, #3, R4
-        alu s3, s14, s2, #ASR
-        alu s4, s13, s3, #OP_SUB
-        alu s8, s3, s13, #OP_ADD
-        ptst p3, s0, #LE4, #PTST ; v >= S
-        ptst p5, s0, #LT8, #PTST ; v < -S
-        alu s3, s12, s2, #OP_SUB
-        alu s7, s15, s2, #OP_SUB
-        psel s2, s3, s2, p3, #1, #4
-        psel s2, s7, s2, p5, #1, #4
+        alu s2, s2, s11, #OP_ADD ; x = v + 2^23: unsigned order
+        alu.m s2, s2, s13, #0x2B, #1, #0 ; min(x, 2^23 + S)
+        alu s2, s13, s2, #OP_SUB ; z = 2^23 + S - x
+        alu.m s2, s2, s15, #0x2B, #1, #0 ; min(z, 2 S)
+        alu s2, s12, s2, #OP_SUB ; S - z
         pks(2, A10, 0, s0, s0, 0)
         pcond p3, R3, A10, #30
         jmp #3, #3, sm
