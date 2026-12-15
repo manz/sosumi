@@ -155,12 +155,11 @@
         ealu e7, s4, #1, #5
         yld(s7, SV_ACC)
         pk(s5, A10, s0, s0, s0, 0, s0, s0, 0, 0) ; m
+        ldi s15, #0             ; zero for the taps' accumulator slots (fact 1214)
 de:     pk(s1, A9, s0, s0, s0, 0, s0, s0, 0, 0) ; x
-        ldi s13, #0 ; zero: no s0 in a MAC accumulator slot (fact 1214)
-        x18.macf s2, #5, s5, s12, s1, s13, s13
+        x18.macf s2, #5, s5, s12, s1, s15, s13
         x18.macf s2, #5, s5, s12, s2, s13, s13 ; tmp
-        ldi s13, #0 ; zero: no s0 in a MAC accumulator slot (fact 1214)
-        x18.macf s5, #5, s2, s10, s13, s11, s13 ; m
+        x18.macf s5, #5, s2, s10, s15, s11, s13 ; m
         ldy s4, e7
         x18.and s4, s4, s7      ; o, or 0
         alu s3, s9, s2, #ASRRS

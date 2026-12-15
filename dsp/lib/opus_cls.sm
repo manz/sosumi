@@ -187,24 +187,20 @@ rot_sub:
         ptst p3, s0, #LT4, #PTST
         jmp #3, #3, rt
         rimm R6, #-1            ; (delay slot) backward
-        nop()                   ; (delay slot)
+        ldi s12, #0             ; (delay slot) zero for the taps' high word (fact 1214)
         rimm R6, #1             ; forward
 rt:     dld s1, A11, s0, e15
         dld s2, A12, s0, e15
-        ldi s13, #0 ; zero: no s0 in a MAC accumulator slot (fact 1214)
-        x18.macf s3, #5, s2, s8, s13, s5, s13
+        x18.macf s3, #5, s2, s8, s12, s5, s13
         x18.macf s3, #5, s1, s9, s3, s13, s13
         pksf(3, A12, 0, s0, s0, 0, 2, R6)
-        ldi s13, #0 ; zero: no s0 in a MAC accumulator slot (fact 1214)
-        x18.macf s4, #5, s1, s8, s13, s5, s13
-        x18.macf s4, #5, s2, s10, s4, s13, s13
-        pksf(4, A11, 0, s0, s0, 0, 2, R6)
-        alu s6, s6, s14, #OP_SUB
-        alu s4, s6, s0, #OP_ADD
+        x18.macf s7, #5, s1, s8, s12, s5, s13
+        x18.macf s7, #5, s2, s10, s7, s13, s13
+        alu s4, s6, s14, #OP_SUB
         ptst p3, s0, #LE4, #PTST
         jmp #IF_NOT, #3, rt
-        nop()                   ; (delay slot)
-        nop()                   ; (delay slot)
+        pksf(7, A11, 0, s0, s0, 0, 2, R6) ; (delay slot)
+        alu s6, s4, s0, #OP_ADD ; (delay slot)
         jmp #ALWAYS, #0, cud_x
         nop()                   ; (delay slot)
         nop()                   ; (delay slot)

@@ -60,6 +60,7 @@ cy:     ldy s3, e8
         yr(R3, BK_INE)
         yptr(SZ_BR)
         c23()
+        ldi s13, #0             ; zero for the taps' high word (fact 1214): no tap writes it
 pg:     x03.acp A13, A0, e7, #1 ; the group's first point (s7 clobbered)
         x18.eagu e7, e7, #AGU_INC
         ldi s12, #5
@@ -69,12 +70,10 @@ pr:     pkf(s1, A9, s0, s0, s0, 12, s12, s14, 5, 0, 2, R1) ; x1; s12 -= 1
         alu s2, s9, s2, #ASR
         pk(s3, A11, s0, s0, s0, 4, s0, s2, 5, 0) ; t1; s4 = -x2
         pk(s5, A12, s0, s0, s0, 0, s0, s0, 0, 0) ; t2
-        ldi s13, #0 ; zero: no s0 in a MAC accumulator slot (fact 1214)
-        x18.macf s6, #5, s2, s3, s13, s11, s13
-        x18.macf s6, #5, s1, s5, s6, s13, s13 ; yr
-        ldi s13, #0 ; zero: no s0 in a MAC accumulator slot (fact 1214)
-        x18.macf s8, #5, s1, s3, s13, s11, s13
-        x18.macf s8, #5, s4, s5, s8, s13, s13 ; yi
+        x18.macf s6, #5, s2, s3, s13, s11, s8
+        x18.macf s6, #5, s1, s5, s6, s8, s8 ; yr
+        x18.macf s8, #5, s1, s3, s13, s11, s7
+        x18.macf s8, #5, s4, s5, s8, s7, s7 ; yi
         pks(8, A13, 0, s0, s0, 0)
         ptst p3, s0, #LE12, #PTST
         jmp #IF_NOT, #3, pr
@@ -92,6 +91,7 @@ pr:     pkf(s1, A9, s0, s0, s0, 12, s12, s14, 5, 0, 2, R1) ; x1; s12 -= 1
 .macro mdct_tw() {
         yld(s9, SV_SH)
         c23()
+        ldi s13, #0             ; zero for the taps' high word (fact 1214): no tap writes it
         yr(R4, ST_E2)
         rimm R6, #2
         lda A8, #FB
@@ -110,16 +110,15 @@ twj:    pkf(s2, A7, s0, s0, s0, 0, s0, s0, 0, 0, 1, R0) ; sn
 twi:    pk(s4, A5, s0, s0, s0, 12, s12, s14, 5, 0) ; re
         pkf(s5, A5, s0, s0, s0, 4, s9, s4, 0, 7, 2, R4) ; im; re >> sh
         alu s5, s9, s5, #ASRRS
-        ldi s13, #0 ; zero: no s0 in a MAC accumulator slot (fact 1214)
-        x18.macf s6, #5, s4, s1, s13, s11, s13
-        x18.macf s6, #5, s5, s3, s6, s13, s13
-        ldi s13, #0 ; zero: no s0 in a MAC accumulator slot (fact 1214)
-        x18.macf s7, #5, s4, s2, s13, s11, s13
-        x18.macf s7, #5, s5, s1, s7, s13, s13
+        x18.macf s6, #5, s4, s1, s13, s11, s7
+        x18.macf s6, #5, s5, s3, s6, s7, s7
+        pks(6, A6, 0, s0, s0, 0)
+        x18.macf s7, #5, s4, s2, s13, s11, s6
+        x18.macf s7, #5, s5, s1, s7, s6, s6
         ptst p3, s0, #LE12, #PTST
         jmp #IF_NOT, #3, twi
-        pks(6, A6, 0, s0, s0, 0) ; (delay slot)
         pksf(7, A6, 0, s0, s0, 0, 2, R4) ; (delay slot)
+        nop()                   ; (delay slot)
         alu s15, s15, s14, #OP_SUB
         alu s10, s10, s14, #OP_SUB
         alu s4, s10, s0, #OP_ADD
@@ -283,16 +282,15 @@ twd:
         lda A9, #FB
         rimm R2, #2
         yr(R3, SZ_FBE)
+        ldi s13, #0             ; zero for the taps' high word (fact 1214): no tap writes it
 po:     pk(s1, A9, s0, s0, s0, 0, s0, s0, 0, 0) ; im
         pk(s2, A9, s0, s0, s0, 1, s9, s1, 0, 7) ; re; im >> sh
         pk(s3, A11, s0, s0, s0, 2, s9, s2, 0, 7) ; t0; re >> sh
         pk(s4, A12, s0, s0, s0, 5, s0, s1, 5, 0) ; t1; -im
-        ldi s13, #0 ; zero: no s0 in a MAC accumulator slot (fact 1214)
-        x18.macf s6, #5, s2, s3, s13, s11, s13
-        x18.macf s6, #5, s1, s4, s6, s13, s13
-        ldi s13, #0 ; zero: no s0 in a MAC accumulator slot (fact 1214)
-        x18.macf s8, #5, s2, s4, s13, s11, s13
-        x18.macf s8, #5, s5, s3, s8, s13, s13
+        x18.macf s6, #5, s2, s3, s13, s11, s8
+        x18.macf s6, #5, s1, s4, s6, s8, s8
+        x18.macf s8, #5, s2, s4, s13, s11, s7
+        x18.macf s8, #5, s5, s3, s8, s7, s7
         alu s6, s10, s6, #ASRRS
         alu s8, s10, s8, #ASRRS
         pcond p3, R3, A9, #30
@@ -310,16 +308,15 @@ po:     pk(s1, A9, s0, s0, s0, 0, s0, s0, 0, 0) ; im
         lda A11, #WINDOW
         lda A12, #WINDOW + 119
         rimm R3, #WINDOW + 60
+        ldi s13, #0             ; zero for the taps' high word (fact 1214): no tap writes it
 td:     dld s1, A10, s0, e15
         dld s2, A9, s0, e15
         pk(s3, A11, s0, s0, s0, 0, s0, s0, 0, 0) ; w1
         pkf(s4, A12, s0, s0, s0, 5, s0, s3, 5, 0, 1, R0) ; w2; -w1
-        ldi s13, #0 ; zero: no s0 in a MAC accumulator slot (fact 1214)
-        x18.macf s6, #5, s4, s2, s13, s11, s13
-        x18.macf s6, #5, s5, s1, s6, s13, s13
-        ldi s13, #0 ; zero: no s0 in a MAC accumulator slot (fact 1214)
-        x18.macf s8, #5, s3, s2, s13, s11, s13
-        x18.macf s8, #5, s4, s1, s8, s13, s13
+        x18.macf s6, #5, s4, s2, s13, s11, s8
+        x18.macf s6, #5, s5, s1, s6, s8, s8
+        x18.macf s8, #5, s3, s2, s13, s11, s7
+        x18.macf s8, #5, s4, s1, s8, s7, s7
         pcond p3, R3, A11, #30
         jmp #3, #3, td
         pks(6, A9, 0, s0, s0, 0) ; (delay slot)
