@@ -13,18 +13,20 @@
 .const SX_G    = SX + 1         ; the comb's six tap gains of a call (scratch)
 .const SX_K    = SX + 8         ; constants: bfly5's ya.r, yb.r, ya.i, yb.i, -yb.i, -ya.i; bfly3's epi3
 .const XF      = SX + 0x10      ; the comb's cross-fade weight f = window^2 >> 31, << 8, 120 words
+.const TRIG960 = SX + 0x88      ; cos(2 pi (i + 1/8) / 960), i < 480, Q23 (LM 2's long block)
+.const TRIG480 = SX + 0x268     ; the same for 480, i < 240 (LM 1's), to 0x2457
 
 ; ---- Y ----
 .const YS      = 0x1000
-.const YS_BR0  = YS             ; X addresses FB + 2 bitrev(i): 480 for N = 1920
-.const YS_BR3  = YS + 480       ; and 60 for N = 240
-.const SZW     = 10             ; a size's descriptor (opus_syn.zig `stage`)
-.const YS_SZ   = YS + 540       ; 2 sizes
+.const YS_BR   = YS             ; X addresses FB + 2 bitrev(5 i), per FFT of 480, 240, 120, 60
+.const YS_BRL  = 180            ; points (96, 48, 24, 12): bitrev(5 i + d) = bitrev(5 i) + d m0
+.const SZW     = 10             ; a transform's descriptor (opus_syn.zig `stage`)
 .const BKW     = 8              ; a block's descriptor
-.const YS_BK   = YS + 560       ; 9 blocks: the long one, then the 8 short
+.const YS_SZI  = YS + 180       ; by 2 LM + transient: the record's address - 1
+.const YS_REC  = YS + 188       ; records: a transform's descriptor, then its blocks' (214)
 .const STW     = 12             ; a stage's descriptor
-.const NST     = 10
-.const YS_ST   = YS + 632       ; the stages of both sizes, each list ended by a post entry
+.const NST     = 20
+.const YS_ST   = YS + 402       ; the stages of each FFT, each list ended by a post entry
 .const YS_CG   = YS + 792       ; comb_gains [3][3]
 .const YS_V    = YS + 808       ; scalars
 .const SV_E    = YS_V           ; in: the coefficients' exponent (denormalise's return)
@@ -37,7 +39,7 @@
 .const SV_GE   = YS_V + 7       ; the kernel's group end
 .const SV_SZ   = YS_V + 8       ; the size's descriptor (a copy)
 .const SZ_STR  = SV_SZ          ; stride, 2 stride, n4, trig, trig + n4, bitrev - 1, stages - 1,
-.const SZ_STR2 = SV_SZ + 1      ; the FFT's end, blocks
+.const SZ_STR2 = SV_SZ + 1      ; the FFT's end, blocks, 2 m0 - 1 (a group of 5's step)
 .const SZ_N4   = SV_SZ + 2
 .const SZ_T1   = SV_SZ + 3
 .const SZ_T2   = SV_SZ + 4
@@ -45,6 +47,7 @@
 .const SZ_ST   = SV_SZ + 6
 .const SZ_FBE  = SV_SZ + 7
 .const SZ_NB   = SV_SZ + 8
+.const SZ_BS   = SV_SZ + 9
 .const SV_BK   = YS_V + 18      ; the block's descriptor (a copy)
 .const BK_IN   = SV_BK          ; in, in + n2 stride, in + (n2 - 1) stride, out + 60,
 .const BK_INE  = SV_BK + 1      ; out + 60 + n2 - 1, out, out + 119
@@ -78,6 +81,8 @@
 .const SV_E2   = YS_V + 63
 .const SV_PH   = YS_V + 64      ; 1 in the cross-fade, 0 after
 .const SV_T    = YS_V + 65      ; a tap pointer's start (scratch)
+.const SV_NF   = YS_V + 66      ; the frame's N = 120 << LM samples, from X:DM + 2048 - N (SV_A0)
+.const SV_A0   = YS_V + 67
 
 ; e7 = Y:addr's word + 1 (a descriptor's pointer - 1 field). Uses s13.
 .macro yptr(addr) {
@@ -97,17 +102,30 @@
         ldy.r s0, e6, R
 }
 
-; decode_mem shifted down by a frame: X[DM ..] = X[DM + 960 ..], 1208 words (the twin's shift
-; before the bands; nothing between reads decode_mem). mem.sm's xcp, eight words a pass.
+; Y:SV_NF = N = 120 << LM, Y:SV_A0 = DM + 2048 - N: where the frame's samples go.
+.macro syn_size() {
+        ldy s1, e3              ; cl_pin's CL_LM
+        alu s1, s0, s1, #OP_SUB
+        ldi s3, #120
+        alu s3, s1, s3, #ASR
+        ys(SV_NF)
+        ldi s1, #DM + 2048
+        alu s3, s1, s3, #OP_SUB
+        ys(SV_A0)
+}
+
+; decode_mem shifted down by a frame: X[DM ..] = X[DM + N ..], 2168 - N words, a multiple of 8
+; (the twin's shift before the bands; nothing between reads decode_mem). mem.sm's xcp, eight
+; words a pass.
 .macro syn_shift() {
-        lda A4, #DM + 960
+        yacp(A4, SV_NF)         ; DM + N, DM being 0
         lda A8, #DM
         rimm R4, #DM + DM_LEN + 2
         xcp()
 }
 
-; De-emphasis into the ring's slot, mono (decoder.zig `deemphasis`): for x = decode_mem[1088 +
-; j], tmp = sat(x + m), m = round(27853 tmp / 2^15), Y:OUT + j = sat16(round(tmp / 2^6)). The
+; De-emphasis into the ring's slot, mono (decoder.zig `deemphasis`): for x = decode_mem[2048 - N
+; + j], tmp = sat(x + m), m = round(27853 tmp / 2^15), Y:OUT + j = sat16(round(tmp / 2^6)). The
 ; sum is two x18.macf taps of m times 2^22 on hi = x (48-bit saturation: the 24-bit sat); m's
 ; product one tap from a low word of 2^23; pcm asrrs 6, then asrrs -8 (saturating) and asr 8.
 .macro syn_deemph() {
@@ -123,7 +141,7 @@
         ldi s9, #6
         ldi s8, #-8
         ldi s6, #8
-        lda A9, #DM + 1088
+        yacp(A9, SV_A0)
         lda A10, #SX_DEM
         rimm R3, #DM + 2048
         lde e7, #OUT
@@ -393,11 +411,12 @@ cln:    alu s3, s1, s2, #OP_ADD
 cskip:
 }
 
-; The frame's synthesis, mono 20 ms (decoder.zig `synthesis`, the two comb calls, `deemphasis`).
-; In: X:XS the denormalised coefficients, Y:SV_E their exponent, Y:CL_TRANS, Y:CL_PFP, CL_PFG,
-; CL_PFT (this frame's post-filter); state X:DM, X:SX_DEM, Y:PF. Out: Y:OUT, 960 words.
+; The frame's synthesis, mono, LM 0..3 (decoder.zig `synthesis`, the comb calls, `deemphasis`).
+; In: X:XS the denormalised coefficients, Y:SV_E their exponent, Y:CL_LM, CL_TRANS, CL_PFP,
+; CL_PFG, CL_PFT (this frame's post-filter); state X:DM, X:SX_DEM, Y:PF. Out: Y:OUT, N words.
 ; Restores cl_pin's A4 at the end.
 .macro celt_synth() {
+        syn_size()
         syn_shift()
         syn_imdct()
         syn_clamp()
@@ -406,8 +425,10 @@ cskip:
         x03.agu A4, A0, #XC_TOTB, #0, A0
 }
 
-; The post-filter: this frame's parameters into PF_P2, comb call 0 (decode_mem[1088, 1208), old to
-; current), call 1 ([1208, 2048), current to this frame's), then old = current = this frame's.
+; The post-filter: this frame's parameters into PF_P2, comb call 0 (the frame's first 120
+; samples, old to current), and when LM > 0 call 1 (the other N - 120, current to this frame's),
+; then old = current = this frame's; LM 0: old = current, current = this frame's. The oracle
+; also raises the old period to 15 there; the comb reads a period only so raised.
 .macro syn_post() {
         ldi s1, #CL_PFP - 1
         ycpy(PF_P2, s1, 3)
@@ -419,14 +440,15 @@ cmb:    yld(s1, SV_K)
         ldi s3, #PF - 1
         alu s2, s2, s3, #OP_ADD
         ycpy(SV_C, s2, 6)       ; call k: PF + 3k .. + 6
+        yld(s3, SV_A0)
         yld(s4, SV_K)
-        ldi s3, #DM + 1088
         ptst p3, s0, #EQ4, #PTST
         jmp #3, #3, ck0
         ldi s5, #120            ; (delay slot)
         nop()                   ; (delay slot)
-        ldi s3, #DM + 1208
-        ldi s5, #840
+        alu s3, s3, s5, #OP_ADD ; call 1: from A0 + 120, N - 120 samples
+        yld(s4, SV_NF)
+        alu s5, s4, s5, #OP_SUB
 ck0:    ys(SV_AT)
         alu s3, s5, s0, #OP_ADD
         ys(SV_N)
@@ -434,14 +456,21 @@ ck0:    ys(SV_AT)
         yld(s3, SV_K)
         alu s3, s3, s14, #OP_ADD
         ys(SV_K)
-        ldi s4, #2
-        alu s4, s3, s4, #OP_SUB
+        ldy s5, e3
+        alu s4, s3, s14, #OP_SUB
+        ldi s6, #-2
+        alu s4, s6, s4, #ASR
+        alu s4, s4, s5, #OP_SUB ; 4 (k - 1) - LM: < 0 (k = 1, LM > 0) for call 1
         ptst p3, s0, #LT4, #PTST
         jmp #3, #3, cmb
+        ldy s4, e3              ; (delay slot)
+        ldi s1, #PF_P2 - 1      ; (delay slot)
+        ptst p3, s0, #EQ4, #PTST
+        jmp #IF_NOT, #3, pnz
         nop()                   ; (delay slot)
         nop()                   ; (delay slot)
-        ldi s1, #PF_P2 - 1      ; LM 3: old = current = this frame's
-        ycpy(PF_P0, s1, 3)
+        ldi s1, #PF_P1 - 1      ; LM 0: old = current
+pnz:    ycpy(PF_P0, s1, 3)      ; LM > 0: old = this frame's
         ldi s1, #PF_P2 - 1
-        ycpy(PF_P1, s1, 3)
+        ycpy(PF_P1, s1, 3)      ; current = this frame's
 }

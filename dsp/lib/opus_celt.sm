@@ -281,3 +281,25 @@ have:   ; s1 = qi: e = max(e, -9 << 10); tmp = alpha e + prev + (qi << 17), at l
         x03.agu A7, A7, #1, #0, A0
         cb_next(band)
 }
+
+; One mono CELT frame of N = 120 << LM samples into Y:OUT .. OUT + N - 1 (RFC 6716 4.3;
+; ref/opus/celt/decoder.zig `decode`), on the decoder's state (energies, decode_mem, the
+; post-filter, de-emphasis). In: Y:CL_LM (0..3), CL_START (0, or 17 for hybrid), CL_END,
+; CL_LEN = the frame's bytes; X:RS_FB = its first byte in Y:PKT, the range decoder's storage
+; (A24) = CL_LEN. The redundant 5 ms frame of a SILK or hybrid packet is CL_LM 1, CL_START 0,
+; from the redundant bytes' offset (specs/opus.md, "Frame sizes").
+.macro celt_frame() {
+        call(rd_init_sub)
+        celt_front()
+        celt_side()
+        celt_alloc()
+        celt_fine()
+        celt_bands()
+        celt_final()
+        celt_ac()
+        celt_dnm()
+        celt_post()
+        xget(s3, XD_E)
+        ys(SV_E)
+        celt_synth()
+}

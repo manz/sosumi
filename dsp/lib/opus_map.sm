@@ -91,6 +91,7 @@
 .const CL_COEF = 0x001C         ; this frame's coarse prediction: alpha / 256 and beta
 .const CL_BETA = 0x001D
 .const CL_PB   = 0x001E         ; its e_prob_model row - 1
+.const CL_EBM  = 0x001F         ; YT_EBM's row for CL_LM, less 1 (celt_bands sets it)
 ; range decoder chains (opus_rd.sm)
 .const RU_FT1L = 0x0020         ; rd_uint: ft - 1's low half, ftb, the symbol's ft, the symbol,
 .const RU_FTB  = 0x0021         ; the low bits read first
@@ -199,6 +200,7 @@
 .const QA_R    = QB + 49
 .const QA_K    = QB + 50
 .const QA_REN  = QB + 51
+.const QA_N    = QB + 53        ; anti_collapse: N0 << LM
 .const QD_MIN  = QB + 52        ; denormalise: the smallest shift of a band with a gain
 .const CB_DSH  = CB_B1          ; denormalise's shift and gain per band, over the allocation's
 .const CB_DG   = CB_B2          ; bits1 and bits2 (dead after it)
@@ -215,6 +217,7 @@
 .const YQS     = 0x1690         ; quant_partition's stack (opus_bands.sm): QF words a split, 5 deep
 .const QF      = 18
 .const YQS_END = 0x16EA
+.const YT_EBM  = 0x1282         ; by LM, rows of 32: eBands << LM, then 120 << LM (23), in YS's block
 .const YT_RCP  = 0x1700         ; floor(2^23 / d) + 1 as >> 12, & 0xFFF at + 2 d, d < 257 (opus_rds.sm)
 
 .const PKT     = 0x2C90         ; the packet, two bytes a word, big-endian, above SILK's Y

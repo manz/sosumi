@@ -38,9 +38,9 @@ fn source(comptime text: []const u8) []const u8 {
 
 fn body(comptime s: Stage) []const u8 {
     return switch (s) {
-        .imdct => "        syn_imdct()\n        syn_clamp()\n",
-        .post => "        syn_post()\n",
-        .deemph => "        syn_deemph()\n",
+        .imdct => "        syn_size()\n        syn_imdct()\n        syn_clamp()\n",
+        .post => "        syn_size()\n        syn_post()\n",
+        .deemph => "        syn_size()\n        syn_deemph()\n",
         .frame => "        celt_synth()\n",
     };
 }
@@ -69,27 +69,25 @@ fn run(comptime stage: Stage) !void {
     const gpa = testing.allocator;
     const prog = try h.assemble(gpa, comptime source(body(stage)));
     defer gpa.free(prog);
-    const pkts = try pk.split(gpa, @embedFile("modes.pkts"));
-    defer gpa.free(pkts);
-    const fs = try twin.frames(gpa, pkts);
+    const fs = try twin.allFrames(gpa);
     defer gpa.free(fs);
     const s = try gpa.create(twin.Snap);
     defer gpa.destroy(s);
     const c = try gpa.create(twin.Celt);
     defer gpa.destroy(c);
-    var worst: [2]u64 = .{ 0, 0 };
+    var worst: [4][2]u64 = @splat(.{ 0, 0 });
     var combs: usize = 0;
     for (fs, 0..) |f, fi| {
         c.* = f.before;
         var d = twin.range.Decoder.init(f.pkt[1..]);
         s.* = .{};
-        twin.frame(c, &d, f.pkt.len - 1, 960, s);
+        twin.frame(c, &d, f.pkt.len - 1, f.n, s);
         if (f.before.postfilter_gain != 0 or s.pf_gain != 0) combs += 1;
         var st: h.emu.State = .{};
         defer st.deinit(gpa);
         try player.stage(&st, gpa);
         try syn.stageState(&st, gpa, &f.before);
-        try syn.stageFrame(&st, gpa, &s.freq, s.freq_e, s.transient, s.pf_pitch, s.pf_gain, s.pf_tapset);
+        try syn.stageFrame(&st, gpa, &s.freq, s.freq_e, s.transient, s.pf_pitch, s.pf_gain, s.pf_tapset, f.lm);
         const dm = map.at("DM");
         switch (stage) {
             .imdct => try h.putAllX(&st, gpa, dm, &s.mem_shifted),
@@ -100,9 +98,13 @@ fn run(comptime stage: Stage) !void {
         const cyc = try h.emu.runFrom(gpa, &st, prog, 0, 1 << 24);
         try testing.expect(st.halted);
         const k = @intFromBool(s.transient);
-        worst[k] = @max(worst[k], cyc);
+        worst[f.lm][k] = @max(worst[f.lm][k], cyc);
         const a = &s.after;
-        const pf = [_]i32{ a.postfilter_period_old, a.postfilter_gain_old, @intCast(a.postfilter_tapset_old), a.postfilter_period, a.postfilter_gain, @intCast(a.postfilter_tapset) };
+        // the old period compared raised to 15, the only way the comb reads it (the oracle
+        // raises it in its state on LM 0, sm1 at the comb)
+        const pf0 = h.sx16(st.getY(map.at("PF")));
+        try h.putY(&st, gpa, map.at("PF"), @max(pf0, 15));
+        const pf = [_]i32{ @max(a.postfilter_period_old, 15), a.postfilter_gain_old, @intCast(a.postfilter_tapset_old), a.postfilter_period, a.postfilter_gain, @intCast(a.postfilter_tapset) };
         switch (stage) {
             .imdct => try expectX(&st, dm, &s.mem_imdct, "imdct", fi),
             .post => {
@@ -117,12 +119,12 @@ fn run(comptime stage: Stage) !void {
         }
         if (stage == .deemph or stage == .frame) {
             var pcm: [960]i32 = undefined;
-            for (&pcm, s.pcm) |*o, v| o.* = v;
-            try expectY(&st, map.at("OUT"), &pcm, "pcm", fi);
+            for (pcm[0..f.n], s.pcm[0..f.n]) |*o, v| o.* = v;
+            try expectY(&st, map.at("OUT"), pcm[0..f.n], "pcm", fi);
             try expectX(&st, map.at("SX_DEM"), &.{a.preemph_mem[0]}, "preemph_mem", fi);
         }
     }
-    std.debug.print("syn {s}: {d} syllables, {d} frames ({d} filtered), worst {d} bundles long, {d} transient\n", .{ @tagName(stage), prog.len, fs.len, combs, worst[0], worst[1] });
+    std.debug.print("syn {s}: {d} syllables, {d} frames ({d} filtered), worst bundles (long, transient) by LM {any}\n", .{ @tagName(stage), prog.len, fs.len, combs, worst });
 }
 
 test "syn_imdct inverts the coefficients as the oracle" {
@@ -143,7 +145,7 @@ test "celt_synth synthesises the frame as the oracle" {
 
 test "syn_clamp saturates decode_mem as SIG_SAT" {
     const gpa = testing.allocator;
-    const prog = try h.assemble(gpa, comptime source("        syn_clamp()\n"));
+    const prog = try h.assemble(gpa, comptime source("        syn_size()\n        syn_clamp()\n"));
     defer gpa.free(prog);
     var st: h.emu.State = .{};
     defer st.deinit(gpa);
@@ -153,6 +155,7 @@ test "syn_clamp saturates decode_mem as SIG_SAT" {
     var in: [960]i32 = undefined;
     for (&in, 0..) |*v, k| v.* = if (k < edges.len) edges[k] else prng.random().intRangeAtMost(i32, -(1 << 23), (1 << 23) - 1);
     const dm = map.at("DM") + 1088;
+    try h.putY(&st, gpa, map.at("CL_LM"), 3);
     for (in, 0..) |v, k| try h.putX(&st, gpa, dm + @as(u32, @intCast(k)), @intCast(v));
     _ = try h.emu.runFrom(gpa, &st, prog, 0, 1 << 20);
     try testing.expect(st.halted);

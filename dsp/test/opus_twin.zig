@@ -293,10 +293,10 @@ pub fn frame(self: *Celt, dec: *range.Decoder, len: usize, n: usize, s: *Snap) v
 
 /// One of the clip's frames: the packet (its TOC at byte 0, the frame from byte 1) and the
 /// oracle's CELT state just before the frame (start, end set as the Opus layer sets them).
-pub const Frame = struct { pkt: []const u8, before: Celt };
+pub const Frame = struct { pkt: []const u8, before: Celt, n: usize = 960, lm: u2 = 3 };
 
-/// The mono CELT-only 20 ms one-frame packets of `pkts` (modes: 99 of them), each with the
-/// state before it, from a run of the whole oracle decoder (caller frees).
+/// The mono CELT-only one-frame packets of `pkts` (modes: 99 of 20 ms), each with the state
+/// before it and its size, from a run of the whole oracle decoder (caller frees).
 pub fn frames(gpa: std.mem.Allocator, pkts: []const []const u8) ![]Frame {
     var list: std.ArrayList(Frame) = .empty;
     errdefer list.deinit(gpa);
@@ -306,7 +306,7 @@ pub fn frames(gpa: std.mem.Allocator, pkts: []const []const u8) ![]Frame {
     var pcm: [opus.decoder.max_frame * 2]i16 = undefined;
     for (pkts) |p| {
         const toc = opus.packet.Toc.parse(p[0]);
-        if (toc.mode == .celt and p[0] & 3 == 0 and !toc.stereo and toc.frame_size == 960) {
+        if (toc.mode == .celt and p[0] & 3 == 0 and !toc.stereo) {
             var before = dec.celt;
             if (dec.prev_mode) |pm| if (pm != .celt and !dec.prev_redundancy) before.reset();
             before.start = 0;
@@ -317,9 +317,31 @@ pub fn frames(gpa: std.mem.Allocator, pkts: []const []const u8) ![]Frame {
                 .fb => 21,
             };
             before.stream_channels = 1;
-            try list.append(gpa, .{ .pkt = p, .before = before });
+            const n: usize = toc.frame_size;
+            const lm: u2 = switch (n) {
+                120 => 0,
+                240 => 1,
+                480 => 2,
+                else => 3,
+            };
+            try list.append(gpa, .{ .pkt = p, .before = before, .n = n, .lm = lm });
         }
         _ = try dec.decode(p, &pcm);
+    }
+    return list.toOwnedSlice(gpa);
+}
+
+/// The fixtures' CELT frames: modes (20 ms) and a clip per smaller frame size (LM 0, NB then
+/// FB; LM 1; LM 2), each fixture decoded from its own start (caller frees).
+pub fn allFrames(gpa: std.mem.Allocator) ![]Frame {
+    var list: std.ArrayList(Frame) = .empty;
+    errdefer list.deinit(gpa);
+    inline for (.{ "modes.pkts", "celt_lm0.pkts", "celt_lm1.pkts", "celt_lm2.pkts" }) |file| {
+        const pkts = try pk.split(gpa, @embedFile(file));
+        defer gpa.free(pkts);
+        const fs = try frames(gpa, pkts);
+        defer gpa.free(fs);
+        try list.appendSlice(gpa, fs);
     }
     return list.toOwnedSlice(gpa);
 }
@@ -338,14 +360,13 @@ pub fn stageRange(st: *h.emu.State, gpa: std.mem.Allocator, pkt: []const u8, fb:
     }
     // RS_RH .. RS_K, in opus_map.sm's order
     const x = [_]u32{
-        d.rng >> 15,                  d.rng & 0x7FFF, d.val >> 15, d.val & 0x7FFF,
-        d.ext >> 15,                  d.ext & 0x7FFF, d.rem,       d.offs,
-        d.storage,                    sw(d.nbits_total),
-        d.end_offs * 8 - d.nend_bits, fb,             0,           0,
+        d.rng >> 15, d.rng & 0x7FFF,    d.val >> 15,                  d.val & 0x7FFF,
+        d.ext >> 15, d.ext & 0x7FFF,    d.rem,                        d.offs,
+        d.storage,   sw(d.nbits_total), d.end_offs * 8 - d.nend_bits, fb,
+        0,           0,
     };
     comptime std.debug.assert(map.at("RS_K") == map.at("RS_RH") + 13);
     for (x, 0..) |v, k| try h.putX(st, gpa, map.at("RS_RH") + @as(u32, @intCast(k)), @as(i24, @bitCast(@as(u24, @truncate(v)))));
-
 }
 
 /// Checks sm1's range decoder state at X:RS against `d` (rng, val, the cursors).
@@ -374,9 +395,7 @@ pub fn stageCelt(st: *h.emu.State, gpa: std.mem.Allocator, c: *const Celt) !void
 
 test "the twin restates the oracle's CELT frame" {
     const gpa = std.testing.allocator;
-    const pkts = try pk.split(gpa, @embedFile("modes.pkts"));
-    defer gpa.free(pkts);
-    const fs = try frames(gpa, pkts);
+    const fs = try allFrames(gpa);
     defer gpa.free(fs);
     try std.testing.expect(fs.len > 50);
     const s = try gpa.create(Snap);
@@ -385,20 +404,24 @@ test "the twin restates the oracle's CELT frame" {
     defer gpa.destroy(a);
     const b = try gpa.create(Celt);
     defer gpa.destroy(b);
-    var transients: usize = 0;
+    var transients: [4]usize = @splat(0);
+    var anti: [4]usize = @splat(0);
+    var per: [4]usize = @splat(0);
     for (fs) |f| {
         a.* = f.before;
         b.* = f.before;
         var da = range.Decoder.init(f.pkt[1..]);
         var db = range.Decoder.init(f.pkt[1..]);
         s.* = .{};
-        frame(a, &da, f.pkt.len - 1, 960, s);
+        frame(a, &da, f.pkt.len - 1, f.n, s);
         var pcm: [960]i16 = undefined;
-        b.decode(&db, f.pkt.len - 1, 960, &pcm, false);
-        try std.testing.expectEqualSlices(i16, &pcm, &s.pcm);
+        b.decode(&db, f.pkt.len - 1, f.n, pcm[0..f.n], false);
+        try std.testing.expectEqualSlices(i16, pcm[0..f.n], s.pcm[0..f.n]);
         try std.testing.expectEqual(db.rng, da.rng);
         try std.testing.expect(std.mem.eql(u8, std.mem.asBytes(a), std.mem.asBytes(b)));
-        if (s.transient) transients += 1;
+        per[f.lm] += 1;
+        if (s.transient) transients[f.lm] += 1;
+        if (s.anti_collapse_on) anti[f.lm] += 1;
     }
-    std.debug.print("opus twin: {d} frames, {d} transient\n", .{ fs.len, transients });
+    std.debug.print("opus twin: frames by LM {any}, transient {any}, anti-collapse {any}\n", .{ per, transients, anti });
 }

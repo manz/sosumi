@@ -57,9 +57,7 @@ test "celt_fine and celt_final refine the energies as the twin" {
     defer gpa.free(fine);
     const final = try h.assemble(gpa, progSrc("celt_final"));
     defer gpa.free(final);
-    const pkts = try pk.split(gpa, @embedFile("modes.pkts"));
-    defer gpa.free(pkts);
-    const fs = try twin.frames(gpa, pkts);
+    const fs = try twin.allFrames(gpa);
     defer gpa.free(fs);
     const s = try gpa.create(twin.Snap);
     defer gpa.destroy(s);
@@ -71,13 +69,13 @@ test "celt_fine and celt_final refine the energies as the twin" {
         c.* = f.before;
         var d = twin.range.Decoder.init(f.pkt[1..]);
         s.* = .{};
-        twin.frame(c, &d, f.pkt.len - 1, 960, s);
+        twin.frame(c, &d, f.pkt.len - 1, f.n, s);
         errdefer std.debug.print("frame {d}\n", .{fi});
         for ([2][]const u32{ fine, final }, 0..) |prog, k| {
             var st: h.emu.State = .{};
             defer st.deinit(gpa);
             try player.stage(&st, gpa);
-            try side.stageFlags(&st, gpa, f, s, 3);
+            try side.stageFlags(&st, gpa, f, s, f.lm);
             try h.putY(&st, gpa, map.at("CL_ACRSV"), s.anti_collapse_rsv);
             if (k == 0) {
                 try twin.stageRange(&st, gpa, f.pkt, 1, s.rd_alloc);

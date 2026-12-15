@@ -111,6 +111,14 @@ pub fn stage(st: *h.emu.State, gpa: std.mem.Allocator) !void {
     try putBytes(st, gpa, map.at("YT_SPREAD"), &ct.spread_icdf);
     try putBytes(st, gpa, map.at("YT_TRIM"), &ct.trim_icdf);
     for (ct.ebands, 0..) |v, k| try h.putY(st, gpa, map.at("YT_EB") + @as(u32, @intCast(k)), v);
+    // M eBands by LM, then N = 120 M, for ebm (opus_bands.sm)
+    for (0..4) |lm| {
+        const row = map.at("YT_EBM") + @as(u32, @intCast(32 * lm));
+        for (ct.ebands, 0..) |v, k| try h.putY(st, gpa, row + @as(u32, @intCast(k)), @as(i32, v) << @intCast(lm));
+        try h.putY(st, gpa, row + 22, @as(i32, 120) << @intCast(lm));
+    }
+    std.debug.assert(map.at("YT_EBM") + 4 * 32 <= map.at("YS_CG"));
+    std.debug.assert(map.at("YS_ST") + map.at("NST") * map.at("STW") <= map.at("YT_EBM"));
     try putBytes(st, gpa, map.at("YT_CAPS"), &ct.cache_caps);
     try putBytes(st, gpa, map.at("YT_ALLOC"), &ct.band_allocation);
     for (ct.log_n, 0..) |v, k| try h.putY(st, gpa, map.at("YT_LOGN") + @as(u32, @intCast(k)), v);

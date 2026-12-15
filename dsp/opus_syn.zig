@@ -37,8 +37,11 @@ fn twiddles() [960]Word {
     return tw;
 }
 
-const factor_sets = [2][]const u16{
+/// Each FFT's factors (radix, remaining length) by libopus's shift, as mdct.zig lists them.
+const factor_sets = [4][]const u16{
     &.{ 5, 96, 3, 32, 4, 8, 2, 4, 4, 1 },
+    &.{ 5, 48, 3, 16, 4, 4, 4, 1 },
+    &.{ 5, 24, 3, 8, 2, 4, 4, 1 },
     &.{ 5, 12, 3, 4, 4, 1 },
 };
 
@@ -58,13 +61,14 @@ fn bitrevFill(f: []u16, at: usize, fout_in: usize, fstride: usize, factors: []co
     }
 }
 
-/// The two transform sizes the 20 ms mono frame runs: 1920 (one long block) and 240 (eight
-/// short ones), libopus's shift 0 and 3.
-pub const Size = struct { n: usize, shift: usize, factors: []const u16, stride: usize, blocks: usize };
-pub const sizes = [2]Size{
-    .{ .n = 1920, .shift = 0, .factors = factor_sets[0], .stride = 1, .blocks = 1 },
-    .{ .n = 240, .shift = 3, .factors = factor_sets[1], .stride = 8, .blocks = 8 },
-};
+/// The transforms a mono frame runs, by 2 LM + transient: the long one of 2N = 240 << LM
+/// (libopus's shift 3 - LM), or M = 1 << LM short ones of 240 (shift 3) interleaved by M.
+pub const Size = struct { shift: usize, stride: usize, blocks: usize };
+
+fn size(lm: usize, transient: bool) Size {
+    const m = @as(usize, 1) << @intCast(lm);
+    return if (transient) .{ .shift = 3, .stride = m, .blocks = m } else .{ .shift = 3 - lm, .stride = 1, .blocks = 1 };
+}
 
 fn put(st: *h.emu.State, gpa: std.mem.Allocator, comptime name: []const u8, k: usize, v: i32) !void {
     try h.putY(st, gpa, map.at(name) + @as(u32, @intCast(k)), v);
@@ -86,6 +90,8 @@ pub fn stage(st: *h.emu.State, gpa: std.mem.Allocator) !void {
     try putx(st, gpa, "SX_DEM", 0, 0);
     for (0..9) |k| try put(st, gpa, "PF", k, 0);
     try h.putAllX(st, gpa, map.at("TRIG1920"), &trig(1920));
+    try h.putAllX(st, gpa, map.at("TRIG960"), &trig(960));
+    try h.putAllX(st, gpa, map.at("TRIG480"), &trig(480));
     try h.putAllX(st, gpa, map.at("TRIG240"), &trig(240));
     try h.putAllX(st, gpa, map.at("WINDOW"), &mdct.window);
     try h.putAllX(st, gpa, map.at("TWID"), &twiddles());
@@ -99,28 +105,25 @@ pub fn stage(st: *h.emu.State, gpa: std.mem.Allocator) !void {
     for (ks, 0..) |v, k| try putx(st, gpa, "SX_K", k, v);
     for (0..3) |a| for (0..3) |b| try put(st, gpa, "YS_CG", 3 * a + b, t.comb_gains[a][b]);
 
-    const fbe = [2]i32{ fb + 960, fb + 120 };
+    // per FFT (shift 0..3: 480 >> shift points): the first point of each group of five as an X
+    // address, and the stages in the order the FFT runs them, then the post-rotation's headroom
+    const trigs = [4]u32{ map.at("TRIG1920"), map.at("TRIG960"), map.at("TRIG480"), map.at("TRIG240") };
+    var br_at: [4]usize = undefined;
+    var st_at: [4]usize = undefined;
+    var br_k: usize = 0;
     var stage_at: usize = 0;
-    inline for (sizes, 0..) |sz, si| {
-        const nfft = @as(usize, 480) >> @intCast(sz.shift);
-        const n2 = sz.n / 2;
-        const n4 = sz.n / 4;
-        // bit reversal as the X addresses of the FFT's input points
+    for (factor_sets, 0..) |f, shift| {
+        const nfft = @as(usize, 480) >> @intCast(shift);
         var br: [480]u16 = undefined;
-        bitrevFill(br[0..nfft], 0, 0, 1, sz.factors);
-        const br_name = if (si == 0) "YS_BR0" else "YS_BR3";
-        for (0..nfft) |i| try put(st, gpa, br_name, i, fb + 2 * @as(i32, br[i]));
-        // the size's descriptor
-        const trig_at: i32 = @intCast(if (si == 0) map.at("TRIG1920") else map.at("TRIG240"));
-        const szd = [_]i32{
-            @intCast(sz.stride), @intCast(2 * sz.stride), @intCast(n4), trig_at, trig_at + @as(i32, @intCast(n4)),
-            @as(i32, @intCast(map.at(br_name))) - 1, @as(i32, @intCast(map.at("YS_ST") + stage_at * map.at("STW"))) - 1, fbe[si],
-            @intCast(sz.blocks),
-        };
-        std.debug.assert(szd.len <= map.at("SZW"));
-        for (szd, 0..) |v, k| try put(st, gpa, "YS_SZ", si * map.at("SZW") + k, v);
-        // the stages, in the order the FFT runs them, then the post-rotation's headroom
-        const f = sz.factors;
+        bitrevFill(br[0..nfft], 0, 0, 1, f);
+        std.debug.assert(f[0] == 5);
+        br_at[shift] = br_k;
+        for (0..nfft / 5) |g| {
+            for (0..5) |d| std.debug.assert(br[5 * g + d] == br[5 * g] + d * f[1]);
+            try put(st, gpa, "YS_BR", br_k, fb + 2 * @as(i32, br[5 * g]));
+            br_k += 1;
+        }
+        st_at[shift] = stage_at;
         const stages = f.len / 2;
         var fstride: [8]usize = undefined;
         fstride[0] = 1;
@@ -132,7 +135,7 @@ pub fn stage(st: *h.emu.State, gpa: std.mem.Allocator) !void {
             const m: i32 = f[2 * i + 1];
             const n: i32 = @intCast(fstride[i]);
             const mm = p * m;
-            const tws: i32 = @intCast(fstride[i] << @intCast(sz.shift));
+            const tws: i32 = @intCast(fstride[i] << @intCast(shift));
             const std_ = [_]i32{ p, if (p == 2) 2 else 3, n, m, mm, 2 * mm - 1, 2 * tws, 2 * m - 1, 2 * (p - 1) * m - 1, 2 * (mm - m), 2 * m, 2 * mm };
             std.debug.assert(std_.len <= map.at("STW"));
             for (std_, 0..) |v, k| try put(st, gpa, "YS_ST", stage_at * map.at("STW") + k, v);
@@ -141,17 +144,42 @@ pub fn stage(st: *h.emu.State, gpa: std.mem.Allocator) !void {
         try put(st, gpa, "YS_ST", stage_at * map.at("STW"), 0);
         try put(st, gpa, "YS_ST", stage_at * map.at("STW") + 1, 1);
         stage_at += 1;
-        // the blocks
+    }
+    std.debug.assert(br_k == map.at("YS_BRL"));
+    std.debug.assert(stage_at <= map.at("NST"));
+
+    // per 2 LM + transient: the record (the transform's descriptor, then each block's), its
+    // address - 1 at YS_SZI
+    var rec: usize = 0;
+    for (0..4) |lm| for ([2]bool{ false, true }) |tr| {
+        if (lm == 0 and tr) continue;
+        const sz = size(lm, tr);
+        const n_mdct = @as(usize, 1920) >> @intCast(sz.shift);
+        const n2 = n_mdct / 2;
+        const n4 = n_mdct / 4;
+        const frame: i32 = @as(i32, 120) << @intCast(lm);
+        try put(st, gpa, "YS_SZI", 2 * lm + @intFromBool(tr), @as(i32, @intCast(map.at("YS_REC") + rec)) - 1);
+        const trig_at: i32 = @intCast(trigs[sz.shift]);
+        const szd = [_]i32{
+            @intCast(sz.stride),                                                       @intCast(2 * sz.stride),
+            @intCast(n4),                                                              trig_at,
+            trig_at + @as(i32, @intCast(n4)),                                          @as(i32, @intCast(map.at("YS_BR") + br_at[sz.shift])) - 1,
+            @as(i32, @intCast(map.at("YS_ST") + st_at[sz.shift] * map.at("STW"))) - 1, fb + 2 * @as(i32, @intCast(n4)),
+            @intCast(sz.blocks),                                                       2 * @as(i32, @intCast(n4 / 5)) - 1,
+        };
+        comptime std.debug.assert(szd.len == map.at("SZW"));
+        for (szd, 0..) |v, k| try put(st, gpa, "YS_REC", rec + k, v);
+        rec += szd.len;
         for (0..sz.blocks) |b| {
             const in: i32 = xs + @as(i32, @intCast(b));
-            const out: i32 = dm + 2048 - 960 + @as(i32, @intCast(120 * b));
+            const out: i32 = dm + 2048 - frame + @as(i32, @intCast(120 * b));
             const str: i32 = @intCast(sz.stride);
             const bkd = [_]i32{ in, in + @as(i32, @intCast(n2)) * str, in + (@as(i32, @intCast(n2)) - 1) * str, out + 60, out + 60 + @as(i32, @intCast(n2)) - 1, out, out + 119 };
-            const at = (if (si == 0) 0 else 1 + b) * map.at("BKW");
-            for (bkd, 0..) |v, k| try put(st, gpa, "YS_BK", at + k, v);
+            for (bkd, 0..) |v, k| try put(st, gpa, "YS_REC", rec + k, v);
+            rec += map.at("BKW");
         }
-    }
-    std.debug.assert(stage_at <= map.at("NST"));
+    };
+    std.debug.assert(map.at("YS_REC") + rec <= map.at("YS_ST"));
 }
 
 /// The synthesis's state across frames from the oracle's decoder `c`: decode_mem, the
@@ -165,7 +193,8 @@ pub fn stageState(st: *h.emu.State, gpa: std.mem.Allocator, c: *const Celt) !voi
 
 /// The frame's input: the denormalised coefficients X:XS, their exponent Y:SV_E, and the flags
 /// and post-filter parameters celt_front left in Y.
-pub fn stageFrame(st: *h.emu.State, gpa: std.mem.Allocator, freq: []const Word, e: i32, transient: bool, pf_pitch: i32, pf_gain: i32, pf_tapset: usize) !void {
+pub fn stageFrame(st: *h.emu.State, gpa: std.mem.Allocator, freq: []const Word, e: i32, transient: bool, pf_pitch: i32, pf_gain: i32, pf_tapset: usize, lm: u2) !void {
+    try put(st, gpa, "CL_LM", 0, lm);
     for (freq, 0..) |v, k| try putx(st, gpa, "XS", k, v);
     try put(st, gpa, "SV_E", 0, e);
     try put(st, gpa, "CL_TRANS", 0, @intFromBool(transient));

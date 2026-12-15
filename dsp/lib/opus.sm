@@ -186,13 +186,6 @@ put:    ys(OPK_NF)
         ldi s3, #3
         x18.and s3, s2, s3
         ys(CL_LM)
-        alu s4, s3, s14, #OP_SUB
-        ldi s6, #2
-        alu s4, s4, s6, #OP_SUB
-        ptst p3, s0, #EQ4, #PTST ; 20 ms only (LM 3): the rest is silence
-        jmp #IF_NOT, #3, noc
-        nop()                   ; (delay slot)
-        nop()                   ; (delay slot)
         alu s3, s5, s5, #OP_ADD ; 13 + 2 b + (b > 0) 2
         alu s4, s0, s5, #OP_SUB
         ldi s6, #23
@@ -207,19 +200,7 @@ put:    ys(OPK_NF)
         ys(CL_LEN)
         stx A24, s3             ; storage
         xput(RS_FB, s14)
-        call(rd_init_sub)
-        celt_front()
-        celt_side()
-        celt_alloc()
-        celt_fine()
-        celt_bands()
-        celt_final()
-        celt_ac()
-        celt_dnm()
-        celt_post()
-        xget(s3, XD_E)
-        ys(SV_E)
-        celt_synth()
+        celt_frame()
         ldi s3, #ST_CELT
         ys(OPK_ST)
 noc:

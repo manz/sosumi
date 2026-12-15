@@ -48,32 +48,39 @@ cy:     ldy s3, e8
 
 ; The pre-rotation: x1 = in[2 i stride], x2 = in[(n2 - 1 - 2 i) stride], each << up (s9 = -up,
 ; alu ASR), (yr, yi) = (x2 t1 + x1 t2, x1 t1 - x2 t2), t1 = trig[i], t2 = trig[n4 + i], into the
-; FFT's point bitrev(i) as (yi, yr).
+; FFT's point bitrev(i) as (yi, yr). Every FFT's first radix is 5, so bitrev(5 g + d) =
+; bitrev(5 g) + d m0: the table gives each group of five's first point, the group steps by 2 m0.
 .macro mdct_pre() {
         yacp(A9, BK_IN)
         yacp(A10, BK_INH)
         yacp(A11, SZ_T1)
         yacp(A12, SZ_T2)
         yr(R1, SZ_STR2)
+        yr(R2, SZ_BS)
         yr(R3, BK_INE)
         yptr(SZ_BR)
         c23()
-pr:     pkf(s1, A9, s0, s0, s0, 0, s0, s0, 0, 0, 2, R1) ; x1
+pg:     x03.acp A13, A0, e7, #1 ; the group's first point (s7 clobbered)
+        x18.eagu e7, e7, #AGU_INC
+        ldi s12, #5
+pr:     pkf(s1, A9, s0, s0, s0, 12, s12, s14, 5, 0, 2, R1) ; x1; s12 -= 1
         pkf(s2, A10, s0, s0, s0, 0, s0, s0, 0, 0, 3, R1) ; x2
         alu s1, s9, s1, #ASR
         alu s2, s9, s2, #ASR
         pk(s3, A11, s0, s0, s0, 4, s0, s2, 5, 0) ; t1; s4 = -x2
         pk(s5, A12, s0, s0, s0, 0, s0, s0, 0, 0) ; t2
-        x03.acp A13, A0, e7, #1 ; the point's address (s7 clobbered)
-        x18.eagu e7, e7, #AGU_INC
         x18.macf s6, #5, s2, s3, s0, s11, s13
         x18.macf s6, #5, s1, s5, s6, s13, s13 ; yr
         x18.macf s8, #5, s1, s3, s0, s11, s13
         x18.macf s8, #5, s4, s5, s8, s13, s13 ; yi
         pks(8, A13, 0, s0, s0, 0)
+        ptst p3, s0, #LE12, #PTST
+        jmp #IF_NOT, #3, pr
+        pksf(6, A13, 0, s0, s0, 0, 2, R2) ; (delay slot) the next point: + 2 m0
+        nop()                   ; (delay slot)
         pcond p3, R3, A9, #30
-        jmp #3, #3, pr
-        stx A13, s6             ; (delay slot)
+        jmp #3, #3, pg
+        nop()                   ; (delay slot)
         nop()                   ; (delay slot)
 }
 
@@ -428,17 +435,20 @@ post:   mdct_post()
         mdct_tdac()
 }
 
-; The frame's inverse MDCTs: one of 1920 or (transient) eight of 240, interleaved by 8, into
-; decode_mem from 2048 - 960 (the twin's synthesis, cc = c = 1).
+; The frame's inverse MDCTs: one of 2N (N = 120 << LM) or (transient) M = 1 << LM of 240,
+; interleaved by M, into decode_mem from 2048 - N (the twin's synthesis, cc = c = 1); the
+; transform and its blocks from the record of 2 LM + transient.
 .macro syn_imdct() {
-        yld(s4, CL_TRANS)
-        ptst p3, s0, #EQ4, #PTST
-        jmp #3, #3, lng
-        ldi s1, #YS_SZ - 1      ; (delay slot)
-        ldi s2, #YS_BK - 1      ; (delay slot)
-        ldi s1, #YS_SZ + SZW - 1
-        ldi s2, #YS_BK + BKW - 1
-lng:    alu s3, s2, s0, #OP_ADD
+        yld(s1, CL_LM)
+        yld(s2, CL_TRANS)
+        alu s1, s1, s1, #OP_ADD
+        alu s1, s1, s2, #OP_ADD
+        ldi s2, #YS_SZI - 1
+        alu s1, s1, s2, #OP_ADD
+        ealu e6, s1, #1, #5
+        ldy s1, e6              ; the record - 1
+        ldi s2, #SZW
+        alu s3, s1, s2, #OP_ADD
         ys(SV_BP)
         ycpy(SV_SZ, s1, SZW)
         yld(s3, SZ_NB)
@@ -460,13 +470,13 @@ blk:    yld(s13, SV_BP)
         nop()                   ; (delay slot)
 }
 
-; SIG_SAT: decode_mem[1088, 2048) clamped to +-S, S = 4687500 (libopus's 300000000 in Q6). With
+; SIG_SAT: decode_mem[2048 - N, 2048) clamped to +-S, S = 4687500 (libopus's 300000000 in Q6). With
 ; the sign bit flipped (x = v + 2^23) the order is unsigned, so the clamp is two unsigned mins
 ; (handbook "24-bit logic": alu.m 0x2B, m 1): x to 2^23 + S, then z = 2^23 + S - x to 2 S, and
 ; v = S - z. opus_syn.sm's comb clamps the same way.
 .macro syn_clamp() {
-        lda A9, #DM + 1088
-        lda A10, #DM + 1088
+        yacp(A9, SV_A0)
+        yacp(A10, SV_A0)
         rimm R3, #DM + 2048
         ldi s6, #18310
         ldi s5, #-8

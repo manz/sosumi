@@ -1073,6 +1073,11 @@ bdone:
         ldi s1, #XQ_SL
         amov(A6, s1)
         yld(s1, CL_LM)
+        ldi s4, #-5
+        alu s3, s4, s1, #ASR    ; 32 LM
+        ldi s4, #YT_EBM - 1
+        alu s3, s3, s4, #OP_ADD
+        ys(CL_EBM)              ; YT_EBM's row for LM, less 1
         alu s2, s0, s1, #OP_SUB
         alu s3, s2, s14, #ASR   ; M
         ys(QB_M)
@@ -1338,15 +1343,13 @@ up:     ys(QB_UPD)
         cb_next(bl)
 }
 
-; dst = M eBands[idx] (idx a register, not s13). Uses s13, e6.
+; dst = M eBands[idx], idx 22 giving N = 120 M, from YT_EBM's row for the frame's LM (Y:CL_EBM,
+; which celt_bands sets; idx a register, not s13). Uses s13, e6.
 .macro ebm(dst, idx) {
-        ldi s13, #YT_EB - 1
+        yld(s13, CL_EBM)
         alu s13, s13, idx, #OP_ADD
         ealu e6, s13, #1, #5
         ldy dst, e6
-        yld(s13, CL_LM)
-        alu s13, s0, s13, #OP_SUB
-        alu dst, s13, dst, #ASR
 }
 
 ; dst = eBands[idx] (no LM; idx a register, not s13). Uses s13, e6.
@@ -1365,7 +1368,7 @@ up:     ys(QB_UPD)
         dld dst, A3, s0, e15
 }
 
-; anti_collapse (mono, LM = 3; ref/opus/celt/bands.zig antiCollapse, libopus bands.c), when
+; anti_collapse (mono, LM 2 or 3; ref/opus/celt/bands.zig antiCollapse, libopus bands.c), when
 ; CL_ACON: each short block whose collapse mask bit is clear gets +-r noise from the seed (a
 ; copy: X:XQ_SH, XQ_SL are left as quant_all_bands left them), then the band is renormalised.
 .macro celt_ac() {
@@ -1388,19 +1391,20 @@ al:     eb(s1, s15)
         eb(s2, s2)
         alu s3, s2, s1, #OP_SUB
         ys(QA_N0)
-        ldi s2, #-3
-        alu s1, s2, s1, #ASR
+        ldy s2, e3
+        alu s2, s0, s2, #OP_SUB
+        alu s1, s2, s1, #ASR    ; M eBands[i]
+        alu s3, s2, s3, #ASR
+        ys(QA_N)                ; N0 << LM
         ldi s3, #XS
         alu s3, s3, s1, #OP_ADD
         ys(QA_X)
-        ; thresh = exp2(-(depth << 7)) >> 2, depth = (1 + pulses) / N0 >> 3
+        ; thresh = exp2(-(depth << 7)) >> 2, depth = (1 + pulses) / N0 >> LM = (1 + pulses) / N
         cb_at(CB_PUL)
         ldy s1, e6
         alu s1, s1, s14, #OP_ADD
         callx(cl_udiv_sub)
-        yld(s2, QA_N0)          ; (delay slots)
-        ldi s2, #3
-        alu s1, s2, s1, #ASR
+        yld(s2, QA_N)           ; (delay slots)
         ldi s2, #-7
         alu s6, s2, s1, #ASR
         callx(qa_exp2_sub)
@@ -1412,9 +1416,7 @@ al:     eb(s1, s15)
         alu s3, s14, s1, #ASR
         ys(QA_TH)
         ; sqrt_1 = rsqrt_norm((N0 << 3) << 2 (7 - shift)), shift = ilog2(N0 << 3) >> 1
-        yld(s1, QA_N0)
-        ldi s2, #-3
-        alu s1, s2, s1, #ASR
+        yld(s1, QA_N)
         x01.norm s2, s1
         ldi s3, #22
         alu s2, s3, s2, #OP_SUB
@@ -1455,14 +1457,20 @@ al:     eb(s1, s15)
         smin(s3, s2)
         alu s3, s3, s3, #OP_ADD
 r0:     ; LM 3: r = 23170 min(23169, r) >> 14
-        ldi s2, #23169
+        ldi s1, #-8
+        ldy s4, e3
+        ldi s2, #3
+        alu s4, s4, s2, #OP_SUB
+        ptst p3, s0, #EQ4, #PTST
+        jmp #IF_NOT, #3, r1
+        ldi s2, #23169          ; (delay slot)
+        nop()                   ; (delay slot)
         smin(s3, s2)
         alu s3, s3, s3, #OP_ADD
         ldi s2, #23170
-        ldi s1, #-8
         alu s2, s1, s2, #ASR
         x16.mul s3, s2, s3, #1
-        yld(s2, QA_TH)
+r1:     yld(s2, QA_TH)
         smin(s3, s2)
         alu s3, s14, s3, #ASR
         yld(s2, QA_SQ)
@@ -1475,7 +1483,9 @@ r0:     ; LM 3: r = 23170 min(23169, r) >> 14
         ldi s3, #0
         ys(QA_REN)
         ys(QA_K)
-        ldi s3, #8
+        ldy s3, e3
+        alu s3, s0, s3, #OP_SUB
+        alu s3, s3, s14, #ASR   ; M
         rset_k(R8, s3, 0)
 ak:     cb_at(CB_CM)
         ldy s1, e6
@@ -1510,9 +1520,9 @@ aj:     callx(qb_lcg_sub)
 akn:    yld(s3, QA_K)
         alu s3, s3, s14, #OP_ADD
         ys(QA_K)
-        ldi s2, #8
-        alu s4, s3, s2, #OP_SUB
-        ptst p3, s0, #LT4, #PTST
+        ldy s2, e3
+        alu s4, s2, s3, #ASR    ; k >> LM: 0 while k < M
+        ptst p3, s0, #EQ4, #PTST
         jmp #3, #3, ak
         nop()                   ; (delay slot)
         nop()                   ; (delay slot)
@@ -1522,9 +1532,7 @@ akn:    yld(s3, QA_K)
         nop()                   ; (delay slot)
         nop()                   ; (delay slot)
         yld(s6, QA_X)
-        yld(s7, QA_N0)
-        ldi s1, #-3
-        alu s7, s1, s7, #ASR
+        yld(s7, QA_N)
         callx(qb_ener_sub)
         nop()                   ; (delay slot)
         nop()                   ; (delay slot)
@@ -1539,11 +1547,8 @@ akn:    yld(s3, QA_K)
         x16.mul s8, s1, s2, #5
         yld(s9, QB_SAVE)
         yld(s6, QA_X)
-        yld(s7, QA_N0)
-        ldi s1, #-3
         callx(qb_scale_sub)
-        alu s7, s1, s7, #ASR    ; (delay slot)
-        nop()                   ; (delay slot)
+        yld(s7, QA_N)           ; (delay slots)
 an:     cb_next(al)
         ldi s1, #XQ_SH
         amov(A5, s1)
@@ -1625,16 +1630,15 @@ dz:     yld(s3, QD_MIN)
         ldi s1, #XS             ; (delay slot)
         ldi s3, #0              ; (delay slot)
         amov(A9, s1)
-        ldi s12, #960
+        ldi s12, #22
+        ebm(s12, s12)           ; N
         xfill()                 ; no gain: all zeros, exponent 0
         jmp #ALWAYS, #0, d0
         nop()                   ; (delay slot)
         nop()                   ; (delay slot)
 dsome:  ; zeros below the first band and above the last
         yld(s2, CL_START)
-        eb(s12, s2)
-        ldi s2, #-3
-        alu s12, s2, s12, #ASR
+        ebm(s12, s2)
         alu s4, s12, s0, #OP_ADD
         ptst p3, s0, #EQ4, #PTST
         jmp #3, #3, dhi
@@ -1643,10 +1647,9 @@ dsome:  ; zeros below the first band and above the last
         amov(A9, s1)
         xfill()
 dhi:    yld(s2, CL_END)
-        eb(s1, s2)
-        ldi s2, #-3
-        alu s1, s2, s1, #ASR
-        ldi s12, #960
+        ebm(s1, s2)
+        ldi s12, #22
+        ebm(s12, s12)           ; N
         alu s12, s12, s1, #OP_SUB
         alu s4, s12, s0, #OP_ADD
         ptst p3, s0, #EQ4, #PTST
@@ -1671,13 +1674,10 @@ db:     cb_at(CB_DSH)
         nop()                   ; (delay slot)
         nop()                   ; (delay slot)
         ldi s9, #99             ; no gain: zeros
-dbg:    eb(s1, s15)
+dbg:    ebm(s1, s15)
         alu s2, s15, s14, #OP_ADD
-        eb(s7, s2)
+        ebm(s7, s2)
         alu s7, s7, s1, #OP_SUB
-        ldi s2, #-3
-        alu s7, s2, s7, #ASR
-        alu s1, s2, s1, #ASR
         ldi s6, #XS
         callx(qd_band_sub)
         alu s6, s6, s1, #OP_ADD ; (delay slot)

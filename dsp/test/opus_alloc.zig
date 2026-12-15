@@ -35,9 +35,7 @@ test "celt_alloc shares the bits as the twin" {
     const gpa = testing.allocator;
     const prog = try h.assemble(gpa, prog_src);
     defer gpa.free(prog);
-    const pkts = try pk.split(gpa, @embedFile("modes.pkts"));
-    defer gpa.free(pkts);
-    const fs = try twin.frames(gpa, pkts);
+    const fs = try twin.allFrames(gpa);
     defer gpa.free(fs);
     const s = try gpa.create(twin.Snap);
     defer gpa.destroy(s);
@@ -49,12 +47,12 @@ test "celt_alloc shares the bits as the twin" {
         c.* = f.before;
         var d = twin.range.Decoder.init(f.pkt[1..]);
         s.* = .{};
-        twin.frame(c, &d, f.pkt.len - 1, 960, s);
+        twin.frame(c, &d, f.pkt.len - 1, f.n, s);
         var st: h.emu.State = .{};
         defer st.deinit(gpa);
         try player.stage(&st, gpa);
         try twin.stageRange(&st, gpa, f.pkt, 1, s.rd_trim);
-        try side.stageFlags(&st, gpa, f, s, 3);
+        try side.stageFlags(&st, gpa, f, s, f.lm);
         for (0..21) |i| {
             const k: u32 = @intCast(i);
             try h.putY(&st, gpa, map.at("CB_CAP") + k, s.cap[i]);

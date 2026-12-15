@@ -180,9 +180,8 @@ quant_partition's splits as a stack in Y:YQS, compute_theta, the PVQ leaves, noi
 renormalisation), the final energies, anti-collapse, denormalise (block floating point, the
 exponent at X:XD_E), the state after the frame (energies, oldLogE history, the next frame's
 folding seed from rng), the decode_mem shift, the IMDCT (`opus_mdct.sm`, `opus_syn.sm`) and
-de-emphasis into the slot. Not yet: the post-filter (frames with a pitch differ from the
-oracle), SILK and hybrid, stereo, frames other than 20 ms. Every other packet is silence of
-its length (OPK_ST 3). `zig build sm1` builds `zig-out/sm1/opus.x17i`.
+de-emphasis into the slot, at every CELT frame size, 2.5 to 20 ms ("Frame sizes"). Not yet:
+SILK and hybrid, stereo. Every other packet is silence of its length (OPK_ST 3). `zig build sm1` builds `zig-out/sm1/opus.x17i`.
 
 Playing a CELT-only clip (24 kb/s, lowdelay: CELT only; `-vbr off` keeps every packet one
 length, which `x17 play` needs, below):
@@ -203,7 +202,7 @@ length given with `-y` (**OPEN**, x17: a per-packet length store). On the 30 s p
 mean 339,119; real time allows 534,759 (37.4 ns a bundle): 1.58x real time (**MEASURED**,
 dspplay, 77a0ab7). The slot is mono (a unit a
 sample, Host contract's decision); dspplay writes it on both sides for ffplay, `x17 play`
-writes it as it is. Only 20 ms CELT frames decode; other frame sizes are silence.
+writes it as it is.
 
 ### Host contract
 
@@ -255,12 +254,13 @@ device are normalised at encode instead, with ffmpeg's `loudnorm=I=-16:TP=-1.5` 
 | X | 0x11D8..0x1A47 | MDCT tables: twiddles for 1920 and 240, the window, FFT twiddles |
 | X | 0x1A48..0x201F | PVQ U(n, k), rows 3..14 as two-word values |
 | X | 0x2020..0x20FF | scalars: the range decoder (RS), the redundant frame's save, ec_tell_frac's thresholds, CELT's energies (oldEBands, oldLogE, oldLogE2: 3 x 42) and the coarse predictor |
+| X | 0x2100..0x2457 | the synthesis's scalars (SX), then the MDCT twiddles for 960 (0x2188) and 480 (0x2368) |
 | Y | 0x0000..0x0007 | the ring's header and entry |
 | Y | 0x0008..0x007F | scalars |
 | Y | 0x0080..0x07FF | the output slot |
 | Y | 0x0800..0x0BED | CELT's tables (YT); SILK's state from 0x0970 (SY2: out_buf, the resampler, NLSFs) |
 | Y | 0x0C00..0x0FEB | CELT's per-frame blocks (CB, YT2, PVQ rows, QB); SILK's LPC state at 0x0FC0 (SY3) |
-| Y | 0x1000..0x1902 | the synthesis's descriptors (YS), quant_all_bands' tables, ec_decode's reciprocals |
+| Y | 0x1000..0x1902 | the synthesis's descriptors (YS; M eBands by LM at 0x1282, YT_EBM), quant_all_bands' tables, ec_decode's reciprocals |
 | Y | 0x1910..0x2C87 | SILK: scalars and pulses (SY), its 4,041 words of tables (ST), the internal-rate frame |
 | Y | 0x2C90..0x2F0F | the packet |
 
@@ -435,6 +435,50 @@ windows (`.map p address=LO-HI [base=B]`), so a pass may reach row 0x1FFF, the e
 sharing the 128 KB SRAM with X and Y at 4 bytes a syllable. If the decoder pass overflows
 16,128 syllables, the mono map's spare SRAM (about 8.4 KB, about 2,000 syllables) takes a P
 window instead of cutting a feature.
+
+### Frame sizes
+
+Every CELT frame size runs through one code path, parametrised by CL_LM (0..3, N = 120 << LM
+samples; RFC 6716 4.3, ref/opus/celt/decoder.zig): the side information, allocation and
+energies read their LM rows; quant_all_bands, anti-collapse and denormalise take M eBands
+from Y:YT_EBM's row for LM (rows of 32: eBands << LM, then N at 22; Y:CL_EBM points at it);
+the synthesis keeps N and decode_mem's first output sample (2048 - N) in Y:SV_NF, SV_A0.
+The inverse MDCT is one descriptor-driven routine: a record per (LM, transient) at Y:YS_REC,
+chosen through Y:YS_SZI[2 LM + transient], gives the transform (one of 2N, or M of 240) and
+its blocks; the FFTs of 480, 240, 120 and 60 points share stage lists, and since each one's
+first radix is 5, the bit-reversal table holds only each group of five's first point (180
+words for all four). The post-filter makes its second comb call only when LM > 0 and on
+LM 0 carries old = current; the old period is not raised to 15 in the state (the oracle
+does), only where the comb reads it.
+
+CELT-only clips at each size (24 kb/s, lowdelay, 20 s of a podcast from 600 s,
+`dspplay --check`, **MEASURED**):
+
+| frame | packets | differ | worst bundles | mean | real time allows |
+|---|---|---|---|---|---|
+| 2.5 ms (NB) | 8,001 | 0 | 69,665 | 66,179 | 66,845 |
+| 5 ms (FB) | 4,001 | 0 | 160,871 | 134,072 | 133,690 |
+| 10 ms (FB) | 2,001 | 0 | 265,060 | 201,342 | 267,380 |
+| 20 ms (FB) | 1,001 | 0 | 468,741 | 344,664 | 534,759 |
+
+At the base clock 2.5 and 5 ms frames run at about real time (1.01x, 1.00x on their means,
+their worst packets over); the clock divider's slack (fact 1198) covers them. The decoder
+pass grew from 11,169 to 11,213 syllables (+44) for all four sizes.
+
+The redundant frame of a SILK or hybrid packet (RFC 6716 4.5.1) is a 5 ms CELT frame on the
+same state, decoded by `celt_frame` (`dsp/lib/opus_celt.sm`), the macro that also decodes a
+CELT-only frame, so it must stay one site in the program. Its contract:
+
+- in: Y:CL_LM = 1, CL_START = 0, CL_END by the packet's bandwidth (13, 17, 19, 21), CL_LEN =
+  the redundant bytes; X:RS_FB = their first byte in Y:PKT (the packet's byte 1 + the main
+  frame's bytes), the range decoder's storage (A24, `stx A24`) = CL_LEN;
+- out: Y:OUT .. OUT + 239, the frame's 240 samples; the range decoder's rng (the redundant
+  frame's final range); the CELT state advanced as libopus's (energies, decode_mem, the
+  post-filter, de-emphasis);
+- the caller saves the main frame's range decoder in X:RS_SAVE before and the 240 samples
+  out of the slot after (the main frame then writes the slot), and resets the CELT state
+  first where libopus does (SILK to CELT without celt_to_silk). Not tested on sm1 as a
+  redundant frame yet: the LM 1, start 0 path is the 5 ms clip's.
 
 ### Wanted map
 
