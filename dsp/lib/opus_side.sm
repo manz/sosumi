@@ -28,7 +28,7 @@
         lde e12, #CS_BUD
         lde e13, #CS_LOGP
         lde e14, #CS_CUR
-        rget(s8, A24)
+        xget(s8, RS_STOR)
         ldi s9, #-3
         callx(rd_tell_sub)      ; uses s1..s4
         alu s8, s9, s8, #ASR    ; (delay slot) storage x 8

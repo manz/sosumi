@@ -178,10 +178,10 @@ orb:    ys(OP_RB)
         ys(OP_FLEN)
         ys(CL_LEN)
         yld(s3, OP_RB)
-        rget(s1, A24)
+        xget(s1, RS_STOR)
         alu s1, s1, s3, #OP_SUB
         jmp #ALWAYS, #0, ordone
-        stx A24, s1             ; (delay slot) storage -= rb
+        stx A3, s1              ; (delay slot) storage -= rb
         nop()                   ; (delay slot)
 orbad:  ldi s3, #0
         ys(OP_FLEN)

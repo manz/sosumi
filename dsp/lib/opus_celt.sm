@@ -95,12 +95,13 @@ mx:     pk(s5, A8, s0, s0, s0, 0, s0, s0, 0, 0)
         nop()
 quiet:  ldi s3, #1              ; nbits_total += total - tell: tell becomes total
         ys(CL_SIL)
+        ldy s6, e2
         callx(rd_tell_sub)
-        ldy s6, e2              ; (delay slot)
-        rget(s5, A25)           ; (delay slot)
+        lda A3, #RS_NBT         ; (delay slot)
+        rget(s5, A3)            ; (delay slot)
         alu s2, s6, s1, #OP_SUB
         alu s5, s5, s2, #OP_ADD
-        stx A25, s5
+        xput(RS_NBT, s5)
         ; the post-filter: start == 0 and tell + 16 <= total
 pf:     ldy s4, e9
         ptst p3, s0, #EQ4, #PTST
@@ -204,9 +205,10 @@ inter:  ys(CL_COEF)
         ldi s3, #EB_OLD
         alu s3, s3, s15, #OP_ADD
         amy(A7, s3)
-band:   callx(rd_tell_sub)
-        rget(s6, A24)           ; (delay slot)
-        ldi s7, #-3             ; (delay slot)
+band:   ldi s7, #-3
+        callx(rd_tell_sub)
+        lda A3, #RS_STOR        ; (delay slot)
+        rget(s6, A3)            ; (delay slot)
         alu s2, s7, s6, #ASR
         alu s2, s2, s1, #OP_SUB ; budget - tell
         ldi s4, #15

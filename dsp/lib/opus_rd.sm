@@ -10,11 +10,12 @@
 ; does not change after its first raw read.
 ;
 ; Pinned registers (handbook "Keeping P small": one-syllable memory forms). rd_pin, once per
-; run before any leaf, points A18..A25 at the hottest state words, so that each is one `dld`
+; run before any leaf, points A18..A23 at the hottest state words, so that each is one `dld`
 ; (X:[A] and a dummy Y read at e15, pinned at YV) or one `stx`:
-;   A18 RH  A19 RL  A20 VH  A21 VL  A22 RET  A23 K  A24 STOR  A25 NBT
-; REM, OFFS, EH, EL and EBIT go through A3. Nothing else may write A18..A25 or e15 (x18.eagu's
-; side write is parked on A16, A17). Not A26..A30: a call or return moves them (fact 1202).
+;   A18 RH  A19 RL  A20 VH  A21 VL  A22 RET  A23 K
+; REM, OFFS, STOR, NBT, EH, EL and EBIT go through A3. Nothing else may write A18..A23 or e15
+; (x18.eagu's side write is parked on A16, A17). Not A24..A31: a call or return moves A26..A30
+; (fact 1202), and silicon moved A24, A25 after rd_init (silicon8).
 ;
 ; The leaves (subroutines, called with x00.ctl #4; the two bundles after the call are its delay
 ; slots and run before the leaf, so they carry the arguments): arguments in s6, s7, s8, the
@@ -26,7 +27,7 @@
 ;   rd_decb_sub  s6 nbits (<= 15)   s1 = ec_decode_bin
 ;   rd_upd_sub   s6 fl, s7 fh, s8 ft (ft - fl < 2^16)   ec_dec_update
 ;   rd_bits_sub  s6 n (0..15)       s1 = ec_dec_bits
-;   rd_tell_sub                     s1 = ec_tell (uses only s1..s4)
+;   rd_tell_sub                     s1 = ec_tell (uses only s1..s4, A3)
 ;   rd_tellf_sub                    s1 = ec_tell_frac
 ;   rd_uint_sub  s6, s7 = ft - 1 (hi/lo15, ft >= 2)    s1, s2 = ec_dec_uint (hi/lo15)
 ;   rd_lap_sub   s6 fs, s7 decay    s1 = ec_laplace_decode
@@ -38,7 +39,7 @@
 ; ((x >> 15) << 15)).
 
 
-; Points A18..A25 at the state and e15 at Y scalars (lda An, #i). Once per run, before any
+; Points A18..A23 at the state and e15 at Y scalars (lda An, #i). Once per run, before any
 ; leaf.
 .macro rd_pin() {
         lde e15, #YV
@@ -48,8 +49,6 @@
         lda A21, #RS_VL
         lda A22, #RS_RET
         lda A23, #RS_K
-        lda A24, #RS_STOR
-        lda A25, #RS_NBT
 }
 
 ; s = X:[addr] and X:[addr] = s, through A3 (lda: two syllables each, for words without a pin).

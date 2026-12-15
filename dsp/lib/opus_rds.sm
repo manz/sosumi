@@ -4,7 +4,7 @@
 ; ec_dec_init: rem = the first byte (0 for an empty frame), rng = 2^7, val = 127 - (rem >> 1),
 ; nbits_total 9, then normalize.
 rd_init_sub:
-        rget(s8, A24)           ; storage
+        xget(s8, RS_STOR)
         ldi s12, #0             ; rem
         ptst p3, s0, #LE8, #PTST ; an empty frame
         jmp #3, #3, rdi_e
@@ -18,7 +18,7 @@ rdi_e:  lda A3, #RS_REM
         lda A3, #RS_OFFS
         stx A3, s10
         ldi s4, #9
-        stx A25, s4
+        xput(RS_NBT, s4)
         ldi s4, #0
         lda A3, #RS_EBIT
         stx A3, s4              ; no raw bits
@@ -256,7 +256,7 @@ rdf_t:  ldi s6, #-8
         ; rem = the next front byte while offs < storage, else 0
         lda A3, #RS_OFFS
         rget(s4, A3)            ; offs
-        rget(s8, A24)
+        xget(s8, RS_STOR)
         alu s8, s4, s8, #OP_SUB
         ptst p3, s0, #LT8, #PTST
         jmp #IF_NOT, #3, rdf_n
@@ -282,11 +282,11 @@ rdf_n:  lda A3, #RS_REM
         ldi s8, #255
         alu s4, s8, s4, #OP_SUB
         alu s5, s5, s4, #OP_ADD
-        rget(s4, A25)
+        xget(s4, RS_NBT)
         ldi s8, #8
         jmp #ALWAYS, #0, rdf_t
         alu s4, s4, s8, #OP_ADD ; (delay slot)
-        stx A25, s4             ; (delay slot)
+        stx A3, s4              ; (delay slot)
 rdf_d:  stx A18, s1
         stx A19, s2
         stx A20, s3
@@ -301,12 +301,13 @@ rd_bits_sub:
         rget(s9, A3)            ; p
         alu s10, s9, s6, #OP_ADD
         stx A3, s10
-        rget(s10, A25)
+        lda A3, #RS_NBT
+        rget(s10, A3)
         alu s10, s10, s6, #OP_ADD
-        stx A25, s10
+        stx A3, s10
         ldi s10, #3
         alu s10, s10, s9, #ASR  ; j = p >> 3
-        rget(s5, A24)           ; storage
+        xget(s5, RS_STOR)
         lda A3, #RS_FB
         rget(s3, A3)
         alu s3, s3, s5, #OP_ADD
@@ -343,7 +344,7 @@ rdb_p:  alu s12, s7, s12, #ASR
 rd_tell_sub:
         rget(s2, A18)
         x01.norm s3, s2
-        rget(s1, A25)
+        xget(s1, RS_NBT)
         ldi s4, #38
         alu s3, s4, s3, #OP_SUB
         retx()
@@ -383,7 +384,7 @@ rd_tellf_sub:
         ldi s4, #-3
         alu s3, s4, s3, #ASR
         alu s3, s3, s7, #OP_ADD
-        rget(s1, A25)
+        xget(s1, RS_NBT)
         retx()
         alu s1, s4, s1, #ASR    ; (delay slot)
         alu s1, s1, s3, #OP_SUB ; (delay slot)

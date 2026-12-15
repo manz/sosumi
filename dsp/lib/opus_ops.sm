@@ -70,6 +70,6 @@ ofl:    ldy s1, e6              ; in1
 ; rd_init_sub, which returns to the caller.
 op_rdi_sub:
         ys(CL_LEN)
-        stx A24, s3
+        xput(RS_STOR, s3)
         jmp #ALWAYS, #0, rd_init_sub
         xput(RS_FB, s4)         ; (delay slots)
