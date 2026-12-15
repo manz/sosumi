@@ -2227,26 +2227,24 @@ skp_end:
 
 ; {s10:s11} = 2 sum c_m h_m and s9 += sum floor(c_m (l_m << 7) / 2^23) over N taps, m = 0.., h_m
 ; at X:[AH + m], l_m << 7 at X:[AH + DL + m], c_m at X:[C + m]: the sum of smulwb(v_m, c_m).
-; Uses s1..s4, s7, s12, A5, A6, A7.
+; Software-pipelined: the next c and l load (and the count and the low sum step) in the back
+; edge's slots. Uses s1..s4, s7, s12, A5, A6, A7.
 .macro sk_taps(AH, DL, C, N) {
         x03.agu A5, AH, #0, #0, A0
         x03.agu A6, AH, #DL, #0, A0
         x16.aset #3, #C         ; A7
         x03.tap0 s1, #5, s0, s0, s0
         x03.tap0 s2, #6, s0, s0, s0
-        x03.tap0 s3, #7, s0, s0, s0
+        ldi s12, #N
+        pk(s3, A7, s0, s0, s0, 12, s12, s14, 5, 0)
         ldi s10, #0
         ldi s11, #0
-        ldi s12, #N
-tp:     x03.tap s1, #5, s3, s10, s11 ; + 2 h c, the next h
-        x16.mul s4, s2, s3, #1  ; floor(c (l << 7) / 2^23)
-        x03.tap0 s3, #7, s0, s0, s0 ; the next c
-        x03.tap0 s2, #6, s0, s0, s0 ; the next l << 7
-        alu s12, s12, s14, #OP_SUB
+tp:     x16.mul s4, s2, s3, #1  ; floor(c (l << 7) / 2^23)
+        x03.tap s1, #5, s3, s10, s11 ; + 2 h c, the next h
         ptst p3, s0, #LE12, #PTST
         jmp #IF_NOT, #3, tp
-        alu s9, s9, s4, #OP_ADD ; (delay slot)
-        nop()                   ; (delay slot)
+        pk(s3, A7, s0, s0, s0, 12, s12, s14, 5, 0) ; (delay slot) the next c, the count
+        pk(s2, A6, s0, s0, s0, 9, s9, s4, 0, 0) ; (delay slot) the next l << 7, the low sum
 }
 
 ; Each of the s15 values at X:[A13] (h) and X:[A13 + DL] (l << 7) times the two-word Y:[W]:
@@ -2592,17 +2590,14 @@ skc_w0: ; sltp_q15[n + i] = smulwb(inv_gain, sat16(rshift_round(LPC analysis of 
 skc_r:  x03.agu A5, A15, #0, #0, A0
         x16.aset #3, #XCN       ; A7
         x03.tap0 s1, #5, s0, s0, s0
-        x03.tap0 s3, #7, s0, s0, s0
+        ldi s12, #17
+        pk(s3, A7, s0, s0, s0, 12, s12, s14, 5, 0)
         ldi s10, #0
         ldi s11, #0
-        ldi s12, #17
-skc_rt: x03.tap s1, #5, s3, s10, s11
-        x03.tap0 s3, #7, s0, s0, s0
-        alu s12, s12, s14, #OP_SUB
-        ptst p3, s0, #LE12, #PTST
+skc_rt: ptst p3, s0, #LE12, #PTST
         jmp #IF_NOT, #3, skc_rt
-        nop()                   ; (delay slot)
-        nop()                   ; (delay slot)
+        x03.tap s1, #5, s3, s10, s11 ; (delay slot)
+        pk(s3, A7, s0, s0, s0, 12, s12, s14, 5, 0) ; (delay slot) the next c, the count
         ldi s2, #-12
         alu s1, s2, s10, #ASR
         ldi s2, #12
