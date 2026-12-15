@@ -165,23 +165,26 @@ pub fn stage(st: *h.emu.State, gpa: std.mem.Allocator) !void {
     try h.putY(st, gpa, map.at("OP_PRED"), 0);
     for (0..32) |c| try h.putY(st, gpa, map.at("YT_CFG") + @as(u32, @intCast(c)), tocConfig(c));
     try h.putY(st, gpa, map.at("OP_FF"), -1); // the silent frame's bytes 0xFF, 0xFF
-    try zeroRest(st, gpa);
+    try zeroUnset(st, gpa);
 }
 
-/// Every other word of the decoder's X and Y = 0, so that the init pass sets all of its
-/// memory: the device keeps SRAM across images, and the stream's state starts at 0 (X 0..
-/// 0x247F, Y 7..0x2FFF with the ring's slot, whose first frame the synthesis reads: not the
-/// ring's header and entry, Y:0..6, nor OPUS_ON, which the init pass's code clears).
-fn zeroRest(st: *h.emu.State, gpa: std.mem.Allocator) !void {
-    for (0..0x2480) |a| {
+/// The words the decoder reads before it writes them, as 0, so that what the device leaves in
+/// SRAM across images never reaches the output (the stream's state is staged above): the first
+/// frame's slot, and scratch and table gaps that paired loads read on the side (x17's read
+/// log over every Opus clip with none staged, runs closer than 16 words merged).
+/// `opus.zig`'s unset-read and poison tests check the list.
+const unset_x = [_][2]u32{ .{ 0x08F0, 0x08F0 }, .{ 0x0968, 0x0969 }, .{ 0x09B8, 0x0AF8 }, .{ 0x0BA0, 0x0BA0 }, .{ 0x0BF0, 0x0BF0 }, .{ 0x0CB0, 0x0CB0 }, .{ 0x0D28, 0x0D28 }, .{ 0x0D88, 0x1017 }, .{ 0x1082, 0x115E }, .{ 0x20D8, 0x20D9 } };
+const unset_y = [_][2]u32{ .{ 0x0021, 0x0021 }, .{ 0x0080, 0x043F }, .{ 0x0BBC, 0x0BC1 }, .{ 0x10CD, 0x1191 }, .{ 0x11D0, 0x1281 }, .{ 0x1937, 0x1937 }, .{ 0x1968, 0x1968 }, .{ 0x233A, 0x2346 } };
+
+fn zeroUnset(st: *h.emu.State, gpa: std.mem.Allocator) !void {
+    for (unset_x) |r| for (r[0]..r[1] + 1) |a| {
         const g = try st.x_mem.getOrPut(gpa, @intCast(a));
         if (!g.found_existing) g.value_ptr.* = 0;
-    }
-    for (7..0x3000) |a| {
-        if (a == map.at("OPUS_ON")) continue;
+    };
+    for (unset_y) |r| for (r[0]..r[1] + 1) |a| {
         const g = try st.y_mem.getOrPut(gpa, @intCast(a));
         if (!g.found_existing) g.value_ptr.* = 0;
-    }
+    };
 }
 
 /// YT_CFG's word for a TOC config (RFC 6716 3.1): fs / 120 | mode << 5 | CELT's end band << 7
