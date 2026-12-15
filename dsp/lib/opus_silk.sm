@@ -2186,7 +2186,6 @@ skp_end:
 .const SC_GQ   = SY + 0x92      ; two-word: gain_q10, inv_gain_q31, gain_adj_q16, exc / res
 .const SC_IG   = SY + 0x94
 .const SC_GA   = SY + 0x96
-.const SC_E    = SY + 0x98
 
 ; (H, L) = {HI:LO} (an accumulator pair, LO's 24 bits unsigned) as a two-word value. Uses T.
 .macro accw(H, L, HI, LO, T) {
@@ -2728,7 +2727,7 @@ skc_s:  ; seed = rand(seed): 907633515 + seed 196314165 mod 2^32, in 16-bit halv
         nop()                   ; (delay slot)
         nop()                   ; (delay slot)
         neg2(s8, s9, s12)
-skc_ep: st2k(SC_E, s8, s9, s12)
+skc_ep: alu s13, s9, s0, #OP_ADD ; e = (s8, s13) to the sample's end
         ; seed += pulse
         alu s6, s6, s1, #OP_ADD
         ldi s12, #16
@@ -2745,11 +2744,11 @@ skc_ep: st2k(SC_E, s8, s9, s12)
         sk_taps(A10, 640, XCB, 5)
         x18.macf s10, #5, s9, s14, s10, s11, s11
         accw(s1, s2, s10, s11, s3)
-        ld2k(s3, s4, SC_E, s5)
-        alu s1, s1, s3, #OP_ADD
-        alu s2, s2, s4, #OP_ADD
+        alu s1, s1, s8, #OP_ADD
+        alu s2, s2, s13, #OP_ADD
         norm2(s1, s2, s5)
-        st2k(SC_E, s1, s2, s5)
+        alu s8, s1, s0, #OP_ADD
+        alu s13, s2, s0, #OP_ADD
         shl2k(s1, s2, 1, s5)
         stx A8, s1
         x03.agu A9, A8, #640, #0, A0
@@ -2765,9 +2764,8 @@ skc_uv: ; s = res + 16 (order / 2 + sum smulwb(slpc, a_q12)); slpc[16 + n] = s
         x18.macf s10, #5, s9, s14, s10, s11, s11
         accw(s1, s2, s10, s11, s3)
         shl2k(s1, s2, 3, s3)
-        ld2k(s3, s4, SC_E, s5)
-        alu s1, s1, s3, #OP_ADD
-        alu s2, s2, s4, #OP_ADD
+        alu s1, s1, s8, #OP_ADD
+        alu s2, s2, s13, #OP_ADD
         norm2(s1, s2, s5)
         x03.agu A13, A12, #16, #0, A0
         x03.agu A11, A12, #352, #0, A0
