@@ -78,6 +78,8 @@
 .const SV_E2   = YS_V + 63
 .const SV_PH   = YS_V + 64      ; 1 in the cross-fade, 0 after
 .const SV_T    = YS_V + 65      ; a tap pointer's start (scratch)
+.const SV_OUT  = YS_V + 66      ; in: de-emphasis's Y output address
+.const SV_ACC  = YS_V + 67      ; in: -1 adds onto the output (hybrid: SILK's samples), 0 stores
 
 ; e7 = Y:addr's word + 1 (a descriptor's pointer - 1 field). Uses s13.
 .macro yptr(addr) {
@@ -106,10 +108,11 @@
         xcp()
 }
 
-; De-emphasis into the ring's slot, mono (decoder.zig `deemphasis`): for x = decode_mem[1088 +
-; j], tmp = sat(x + m), m = round(27853 tmp / 2^15), Y:OUT + j = sat16(round(tmp / 2^6)). The
-; sum is two x18.macf taps of m times 2^22 on hi = x (48-bit saturation: the 24-bit sat); m's
-; product one tap from a low word of 2^23; pcm asrrs 6, then asrrs -8 (saturating) and asr 8.
+; De-emphasis into Y:SV_OUT, mono (decoder.zig `deemphasis`): for x = decode_mem[1088 + j],
+; tmp = sat(x + m), m = round(27853 tmp / 2^15), pcm = sat16(round(tmp / 2^6)), and Y:SV_OUT + j
+; = sat16(o + pcm) with o the word there masked by Y:SV_ACC (accum). The sum is two x18.macf
+; taps of m times 2^22 on hi = x (48-bit saturation: the 24-bit sat); m's product one tap from a
+; low word of 2^23; pcm asrrs 6, then asrrs -8 (saturating) and asr 8.
 .macro syn_deemph() {
         ldi s4, #-23
         ldi s11, #1
@@ -126,14 +129,22 @@
         lda A9, #DM + 1088
         lda A10, #SX_DEM
         rimm R3, #DM + 2048
-        lde e7, #OUT
+        yld(s4, SV_OUT)
+        alu s4, s4, s14, #OP_SUB
+        ealu e7, s4, #1, #5
+        yld(s7, SV_ACC)
         pk(s5, A10, s0, s0, s0, 0, s0, s0, 0, 0) ; m
 de:     pk(s1, A9, s0, s0, s0, 0, s0, s0, 0, 0) ; x
         x18.macf s2, #5, s5, s12, s1, s0, s13
         x18.macf s2, #5, s5, s12, s2, s13, s13 ; tmp
         x18.macf s5, #5, s2, s10, s0, s11, s13 ; m
-        pcond p3, R3, A9, #30
+        ldy s4, e7
+        x18.and s4, s4, s7      ; o, or 0
         alu s3, s9, s2, #ASRRS
+        alu s3, s8, s3, #ASRRS
+        alu s3, s6, s3, #ASR
+        alu s3, s3, s4, #OP_ADD
+        pcond p3, R3, A9, #30
         alu s3, s8, s3, #ASRRS
         jmp #3, #3, de
         alu s3, s6, s3, #ASR    ; (delay slot)
@@ -142,8 +153,6 @@ de:     pk(s1, A9, s0, s0, s0, 0, s0, s0, 0, 0) ; x
         pks(5, A10, 0, s0, s0, 0)
 }
 
-; s12 = S = 4687500 (SIG_SAT in Q6), s13 = 2^23 + S, s15 = 2 S: SIG_SAT as two unsigned mins
-; on v + 2^23 (handbook "24-bit logic": alu.m 0x2B, m 1). Uses s4, s5.
 .macro sig_s() {
         ldi s12, #18310
         ldi s4, #-8
