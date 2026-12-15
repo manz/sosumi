@@ -1164,9 +1164,8 @@ sks_n0: alu s4, s8, s10, #OP_SUB
         ldi s3, #SK_NLP - 1
         alu s3, s3, s10, #OP_ADD
         ealu e7, s3, #1, #5
-        stk e7, s1
         jmp #ALWAYS, #0, sks_nx
-        nop()                   ; (delay slot)
+        stk e7, s1              ; (delay slot)
         nop()                   ; (delay slot)
         ; between: the centre between min_center and max_center
 sks_mid: ldi s1, #0              ; sum dmin[0 .. idx)
