@@ -156,9 +156,11 @@
         yld(s7, SV_ACC)
         pk(s5, A10, s0, s0, s0, 0, s0, s0, 0, 0) ; m
 de:     pk(s1, A9, s0, s0, s0, 0, s0, s0, 0, 0) ; x
-        x18.macf s2, #5, s5, s12, s1, s0, s13
+        ldi s13, #0 ; zero: no s0 in a MAC accumulator slot (fact 1214)
+        x18.macf s2, #5, s5, s12, s1, s13, s13
         x18.macf s2, #5, s5, s12, s2, s13, s13 ; tmp
-        x18.macf s5, #5, s2, s10, s0, s11, s13 ; m
+        ldi s13, #0 ; zero: no s0 in a MAC accumulator slot (fact 1214)
+        x18.macf s5, #5, s2, s10, s13, s11, s13 ; m
         ldy s4, e7
         x18.and s4, s4, s7      ; o, or 0
         alu s3, s9, s2, #ASRRS
@@ -207,9 +209,12 @@ cg:     ealu e8, s15, #1, #5
         ldy s6, e8
         x18.eagu e8, e8, #AGU_INC
         ldy s8, e8
-        x18.macf s9, #5, s1, s5, s0, s11, s13
-        x18.macf s10, #5, s1, s6, s0, s11, s13
-        x18.macf s12, #5, s1, s8, s0, s11, s13
+        ldi s13, #0 ; zero: no s0 in a MAC accumulator slot (fact 1214)
+        x18.macf s9, #5, s1, s5, s13, s11, s13
+        ldi s13, #0 ; zero: no s0 in a MAC accumulator slot (fact 1214)
+        x18.macf s10, #5, s1, s6, s13, s11, s13
+        ldi s13, #0 ; zero: no s0 in a MAC accumulator slot (fact 1214)
+        x18.macf s12, #5, s1, s8, s13, s11, s13
         pks(9, A13, 0, s0, s0, 0)
         pks(10, A13, 0, s0, s0, 0)
         pks(12, A13, 0, s0, s0, 0)

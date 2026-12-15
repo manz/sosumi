@@ -476,7 +476,8 @@ qd_m:   ldi s1, #24
         alu s9, s9, s1, #OP_SUB ; rel - 23
         alu s12, s10, s14, #OP_SUB ; s10 - 1 more
 qd_ml:  dld s1, A11, s0, e15
-        x18.macf s3, #5, s1, s8, s7, s0, s13
+        ldi s13, #0 ; zero: no s0 in a MAC accumulator slot (fact 1214)
+        x18.macf s3, #5, s1, s8, s7, s13, s13
         alu s3, s9, s3, #ASR
         ptst p3, s0, #LE12, #PTST
         jmp #IF_NOT, #3, qd_ml

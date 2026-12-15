@@ -31,7 +31,8 @@ sk_mul_sub:
         alu s7, s14, s12, #LSR  ; X >> 1
         alu s8, s7, s7, #OP_ADD
         alu s8, s12, s8, #OP_SUB ; X & 1
-        x18.macf s13, #5, s9, s10, s13, s0, s12 ; 2 (ah 2^8)(bh 2^8)
+        ldi s12, #0 ; zero: no s0 in a MAC accumulator slot (fact 1214)
+        x18.macf s13, #5, s9, s10, s13, s12, s12 ; 2 (ah 2^8)(bh 2^8)
         x18.macf s13, #5, s1, s4, s13, s12, s12 ; 2 ah bl
         x18.macf s13, #5, s2, s3, s13, s12, s12 ; 2 al bh
         x18.macf s13, #5, s7, s14, s13, s12, s12 ; 2 (X >> 1)

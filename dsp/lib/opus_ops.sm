@@ -55,7 +55,8 @@ ofl:    ldy s1, e6              ; in1
         x18.eagu e8, e8, #AGU_INC
         pk(s4, A2, s0, s0, s0, 0, s0, s0, 0, 0) ; w << 8
         alu s5, s9, s4, #OP_SUB
-        x18.macf s3, #5, s4, s2, s0, s0, s11
+        ldi s11, #0 ; zero: no s0 in a MAC accumulator slot (fact 1214)
+        x18.macf s3, #5, s4, s2, s11, s11, s11
         x18.macf s3, #5, s5, s1, s3, s11, s11
         alu s12, s12, s14, #OP_SUB
         ptst p3, s0, #LE12, #PTST

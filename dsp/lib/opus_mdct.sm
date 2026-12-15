@@ -69,9 +69,11 @@ pr:     pkf(s1, A9, s0, s0, s0, 12, s12, s14, 5, 0, 2, R1) ; x1; s12 -= 1
         alu s2, s9, s2, #ASR
         pk(s3, A11, s0, s0, s0, 4, s0, s2, 5, 0) ; t1; s4 = -x2
         pk(s5, A12, s0, s0, s0, 0, s0, s0, 0, 0) ; t2
-        x18.macf s6, #5, s2, s3, s0, s11, s13
+        ldi s13, #0 ; zero: no s0 in a MAC accumulator slot (fact 1214)
+        x18.macf s6, #5, s2, s3, s13, s11, s13
         x18.macf s6, #5, s1, s5, s6, s13, s13 ; yr
-        x18.macf s8, #5, s1, s3, s0, s11, s13
+        ldi s13, #0 ; zero: no s0 in a MAC accumulator slot (fact 1214)
+        x18.macf s8, #5, s1, s3, s13, s11, s13
         x18.macf s8, #5, s4, s5, s8, s13, s13 ; yi
         pks(8, A13, 0, s0, s0, 0)
         ptst p3, s0, #LE12, #PTST
@@ -108,9 +110,11 @@ twj:    pkf(s2, A7, s0, s0, s0, 0, s0, s0, 0, 0, 1, R0) ; sn
 twi:    pk(s4, A5, s0, s0, s0, 12, s12, s14, 5, 0) ; re
         pkf(s5, A5, s0, s0, s0, 4, s9, s4, 0, 7, 2, R4) ; im; re >> sh
         alu s5, s9, s5, #ASRRS
-        x18.macf s6, #5, s4, s1, s0, s11, s13
+        ldi s13, #0 ; zero: no s0 in a MAC accumulator slot (fact 1214)
+        x18.macf s6, #5, s4, s1, s13, s11, s13
         x18.macf s6, #5, s5, s3, s6, s13, s13
-        x18.macf s7, #5, s4, s2, s0, s11, s13
+        ldi s13, #0 ; zero: no s0 in a MAC accumulator slot (fact 1214)
+        x18.macf s7, #5, s4, s2, s13, s11, s13
         x18.macf s7, #5, s5, s1, s7, s13, s13
         ptst p3, s0, #LE12, #PTST
         jmp #IF_NOT, #3, twi
@@ -199,6 +203,7 @@ twd:
 
 ; dot into H: H = HI + round((a ca + b cb) / 2^23), the constants at X:[CA], X:[CB] (s12).
 .macro kdot(H, HI, A, CA, B, CB) {
+        ldi s13, #0             ; HI may be s13, zeroed (fact 1214)
         dld s12, CA, s0, e15
         x18.macf H, #5, A, s12, HI, s11, s13
         dld s12, CB, s0, e15
@@ -231,8 +236,8 @@ twd:
         alu s4, s4, s10, #OP_ADD ; P1i
         alu s10, s15, s0, #OP_ADD ; M1i
         ; real parts: s6r = M1i ya.i + M2i yb.i; s12r = M2i ya.i - M1i yb.i
-        kdot(s15, s0, s10, A4, s8, A7)
-        kdot(s10, s0, s10, A8, s8, A4)
+        kdot(s15, s13, s10, A4, s8, A7)
+        kdot(s10, s13, s10, A8, s8, A4)
         kdot(s8, s1, s3, A2, s5, A3) ; s5r
         alu s13, s8, s15, #OP_SUB
         pks(13, A9, 13, s8, s15, 0) ; X1r; X4r
@@ -244,8 +249,8 @@ twd:
         alu s13, s1, s13, #OP_ADD
         pks(13, A5, 0, s0, s0, 0) ; X0r
         ; imaginary parts: -s6i = M1r ya.i + M2r yb.i; s12i = M1r yb.i - M2r ya.i
-        kdot(s15, s0, s9, A4, s7, A7)
-        kdot(s9, s0, s9, A7, s7, A13)
+        kdot(s15, s13, s9, A4, s7, A7)
+        kdot(s9, s13, s9, A7, s7, A13)
         kdot(s8, s2, s4, A2, s6, A3) ; s5i
         alu s13, s8, s15, #OP_ADD
         pks(13, A9, 13, s8, s15, 5) ; X1i; X4i
@@ -282,9 +287,11 @@ po:     pk(s1, A9, s0, s0, s0, 0, s0, s0, 0, 0) ; im
         pk(s2, A9, s0, s0, s0, 1, s9, s1, 0, 7) ; re; im >> sh
         pk(s3, A11, s0, s0, s0, 2, s9, s2, 0, 7) ; t0; re >> sh
         pk(s4, A12, s0, s0, s0, 5, s0, s1, 5, 0) ; t1; -im
-        x18.macf s6, #5, s2, s3, s0, s11, s13
+        ldi s13, #0 ; zero: no s0 in a MAC accumulator slot (fact 1214)
+        x18.macf s6, #5, s2, s3, s13, s11, s13
         x18.macf s6, #5, s1, s4, s6, s13, s13
-        x18.macf s8, #5, s2, s4, s0, s11, s13
+        ldi s13, #0 ; zero: no s0 in a MAC accumulator slot (fact 1214)
+        x18.macf s8, #5, s2, s4, s13, s11, s13
         x18.macf s8, #5, s5, s3, s8, s13, s13
         alu s6, s10, s6, #ASRRS
         alu s8, s10, s8, #ASRRS
@@ -307,9 +314,11 @@ td:     dld s1, A10, s0, e15
         dld s2, A9, s0, e15
         pk(s3, A11, s0, s0, s0, 0, s0, s0, 0, 0) ; w1
         pkf(s4, A12, s0, s0, s0, 5, s0, s3, 5, 0, 1, R0) ; w2; -w1
-        x18.macf s6, #5, s4, s2, s0, s11, s13
+        ldi s13, #0 ; zero: no s0 in a MAC accumulator slot (fact 1214)
+        x18.macf s6, #5, s4, s2, s13, s11, s13
         x18.macf s6, #5, s5, s1, s6, s13, s13
-        x18.macf s8, #5, s3, s2, s0, s11, s13
+        ldi s13, #0 ; zero: no s0 in a MAC accumulator slot (fact 1214)
+        x18.macf s8, #5, s3, s2, s13, s11, s13
         x18.macf s8, #5, s4, s1, s8, s13, s13
         pcond p3, R3, A11, #30
         jmp #3, #3, td

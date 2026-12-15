@@ -2745,7 +2745,8 @@ skc_ep: alu s13, s9, s0, #OP_ADD ; e = (s8, s13) to the sample's end
         nop()                   ; (delay slot)
         sk_taps(A10, 640, XCB, 5)
         alu s4, s14, s11, #LSR  ; the taps' low word / 2 (even: 2 h c terms)
-        x18.macf s10, #5, s9, s14, s10, s0, s12 ; + 2 s9 (fact 1208: no outside low input)
+        ldi s12, #0 ; zero: no s0 in a MAC accumulator slot (fact 1214)
+        x18.macf s10, #5, s9, s14, s10, s12, s12 ; + 2 s9 (fact 1208: no outside low input)
         x18.macf s10, #5, s4, s14, s10, s12, s11 ; + the taps' low word
         accw(s1, s2, s10, s11, s3)
         alu s1, s1, s8, #OP_ADD
@@ -2766,7 +2767,8 @@ skc_uv: ; s = res + 16 (order / 2 + sum smulwb(slpc, a_q12)); slpc[16 + n] = s
         alu s9, s14, s9, #ASR
         sk_taps(A12, 336, XCA, 16)
         alu s4, s14, s11, #LSR  ; the taps' low word / 2 (even: 2 h c terms)
-        x18.macf s10, #5, s9, s14, s10, s0, s12 ; + 2 s9 (fact 1208: no outside low input)
+        ldi s12, #0 ; zero: no s0 in a MAC accumulator slot (fact 1214)
+        x18.macf s10, #5, s9, s14, s10, s12, s12 ; + 2 s9 (fact 1208: no outside low input)
         x18.macf s10, #5, s4, s14, s10, s12, s11 ; + the taps' low word
         accw(s1, s2, s10, s11, s3)
         shl2k(s1, s2, 3, s3)
