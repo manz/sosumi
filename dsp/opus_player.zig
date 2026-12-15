@@ -201,6 +201,13 @@ fn putBytes(st: *h.emu.State, gpa: std.mem.Allocator, at: u32, bytes: []const u8
     for (bytes, 0..) |b, k| try h.putY(st, gpa, at + @as(u32, @intCast(k)), b);
 }
 
+/// The decoder pass's first P row (`.pass decoder, ROW`, x17 ASSEMBLY.md): 6, over the init
+/// pass's rows but past the stub the hardware keeps resident; the host arms at q 4 * row.
+pub const decoder_row = 6;
+
+/// The syllables the decoder pass may take: P's rows up to 0x1000 (q0x4000) from decoder_row.
+pub const budget = 4 * (0x1000 - decoder_row);
+
 /// The program's decoder pass.
 pub fn program(w: *std.Io.Writer, lib: []const u8) !void {
     for (libs) |f| try w.print(".include \"{s}/{s}.sm\"\n", .{ lib, f });
@@ -240,6 +247,6 @@ pub fn imageSource(gpa: std.mem.Allocator, w: *std.Io.Writer, lib: []const u8) !
     try stage(&st, gpa);
     try w.writeAll("; opus_packet's image (dsp/opus_player.zig imageSource)\n");
     for (map_lines) |l| try w.print(".map {s}\n", .{l});
-    try aac.initPass(gpa, w, &st, 1, map.at("OPUS_ON"), null);
+    try aac.initPass(gpa, w, &st, 1, map.at("OPUS_ON"), null, decoder_row);
     try program(w, lib);
 }

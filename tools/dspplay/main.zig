@@ -426,7 +426,7 @@ fn playOpus(gpa: std.mem.Allocator, w: *std.Io.Writer, file: []const u8, mode: M
     var prof: Profile = .{};
     defer prof.deinit(gpa);
     const prog = try dsp.opus.programSites(gpa, if (mode == .profile) &prof.sites else null);
-    std.debug.print("decoder pass: {d} syllables (of 16,128 from q0x100)\n", .{prog.len});
+    std.debug.print("decoder pass: {d} syllables (of {d} from row {d})\n", .{ prog.len, dsp.opus.budget, dsp.opus.decoder_row });
     defer gpa.free(prog);
     var player = try dsp.opus.Player.init(gpa, prog);
     defer player.deinit();
