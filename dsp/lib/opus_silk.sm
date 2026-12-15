@@ -138,9 +138,8 @@
 .const ST_ORD16  = ST + 3897 ; NLSF2A's orderings
 .const ST_ORD10  = ST + 3913
 .const ST_GTAB   = ST + 3923 ; log2lin of each gain index (gain_quant.c): m | e << 8, gain m 2^e
-.const ST_FIR    = ST + 3987 ; resampler_frac_FIR_12
-.const ST_UP2    = ST + 4035 ; resampler_up2_hq_0, _1
-.const SKT_END   = ST + 4041
+.const ST_UP2    = ST + 3987 ; resampler_up2_hq_0, _1
+.const SKT_END   = ST + 3993
 .const SK_XQ     = SKT_END    ; the frame at the internal rate, after the sample before (322)
 
 ; s = Y:[addr], Y:[addr] = s. Use e6.
@@ -2856,309 +2855,136 @@ skc_f:  ldi s2, #SK_XQ + 1
 ; ---- the resampler to 48 kHz (resampler.zig, silk/resampler*.c) ----
 .const SK_OUTA = SY + 0x5A      ; in: the 48 kHz output's Y address (240 nb_subfr words)
 .const SK_RIIR = SY3_END        ; s_iir: 2 chains x 3 sections, two-word (12)
-.const SY3_RS  = SY3_END + 12
-.const XRB     = XSILK          ; a batch: s_fir (8), then two outputs an input (2 x 160)
-.const XFT     = XSILK + 336    ; frac_FIR_12 by phase ti: c[4 ti ..], then c[4 (11 - ti) ..]
-                                ; reversed (12 x 8)
+.const ST_RSC  = SY3_END + 12   ; the FIR's coefficient streams by rate (NB, MB, WB), 28 each
+.assert ST_RSC + 84 <= SY
+.const SR_C    = SY + 0x60      ; the all-pass chain, 0 or 1
+.const XB      = XSILK          ; s_fir (8), then the 2x stream: 2 k + chain (2 x 320)
+.const XIN     = XSILK + 648    ; the frame's input << 3 (320): delay_buf, then in
+.const XUC     = XSILK + 968    ; a chain's coefficients: c << 7, c by section, then c0 << 7
+.const XFC     = XSILK + 976    ; the FIR's coefficient stream (28)
 
-; the resampler's scalars, over the parameters' (free after them)
-.const SR_M    = SY + 0x60      ; the batch's milliseconds
-.const SR_SRC  = SY + 0x61      ; its next input, less 1
-.const SR_N    = SY + 0x62      ; inputs left in it
-.const SR_SEC  = SY + 0x63      ; the all-pass section (0..5: two chains of three)
-.const SR_IH   = SY + 0x64      ; the input << 10, two-word
-.const SR_IL   = SY + 0x65
-.const SR_POS  = SY + 0x66      ; the FIR's index, >> 16 and & 0xFFFF
-.const SR_FRAC = SY + 0x67
-.const SR_REM  = SY + 0x68      ; milliseconds left after the batch
-.const SR_OUT  = SY + 0x69      ; the next output, less 1
+; X:[A5 ..] = Y:[s2 + 1 ..] << 3 until A5 = R6 (at least one word). Uses s3, s12, e7, p3.
+.macro rs_in() {
+        ealu e7, s2, #1, #5
+        ldi s12, #-3
+        ldy s3, e7
+        x18.eagu e7, e7, #AGU_INC
+lp:     alu s3, s12, s3, #ASR
+        pks(3, A5, 0, s0, s0, 0)
+        pcond p3, R6, A5, #30
+        jmp #3, #3, lp
+        ldy s3, e7              ; (delay slot)
+        x18.eagu e7, e7, #AGU_INC ; (delay slot)
+}
+
+; (H, L) = the two-word at Y:[R + 1] as H 2^7 + L, 0 <= L < 2^7. Uses e7, T, U.
+.macro rs_ld(H, L, R, T, U) {
+        ld2(H, L, R, T)
+        ldi T, #-9
+        alu H, T, H, #ASR
+        ldi T, #7
+        alu U, T, L, #ASR
+        alu H, H, U, #OP_ADD
+        ldi T, #-7
+        alu U, T, U, #ASR
+        alu L, L, U, #OP_SUB
+}
+
+; Y:[R + 1 ..] = H 2^7 + L (any L) as a two-word. Clobbers H, L. Uses e7, T, U.
+.macro rs_st(R, H, L, T, U) {
+        ldi U, #7
+        alu T, U, L, #ASR
+        alu T, H, T, #OP_ADD
+        ldi U, #-7
+        alu H, U, H, #ASR
+        alu L, H, L, #OP_ADD
+        ldi U, #-8
+        alu L, U, L, #ASR
+        ldi U, #8
+        alu L, U, L, #LSR       ; v & 0xFFFF
+        ldi U, #9
+        alu H, U, T, #ASR       ; v >> 16
+        st2(R, H, L, U)
+}
+
+; One all-pass section of a chain (resampler.zig up2HQ): in (IH, IL), state (SH, SL), values
+; H 2^7 + L with L lazy; y = in - s; x = smulwb(y, c) = floor(2 y c / 2^17), the 48-bit
+; {s10:s11} from 2 (c << 7) yH + 2 c yL (s7 the coefficient stream at A7); out = s + x,
+; s = in + x; the third section's x adds y. Out in (OH, OL). s13 = 17.
+.macro rs_sec(IH, IL, SH, SL, YH, YL, OH, OL) {
+        alu YH, IH, SH, #OP_SUB
+        alu YL, IL, SL, #OP_SUB
+        x03.tap0 s7, #7, YH, s10, s11
+        x03.tap s7, #7, YL, s10, s11
+        alu s11, s13, s11, #LSR
+        alu OH, SH, s10, #OP_ADD
+        alu SH, IH, s10, #OP_ADD
+        alu OL, SL, s11, #OP_ADD
+        alu SL, IL, s11, #OP_ADD
+}
+
+.macro rs_sec3(IH, IL, SH, SL, YH, YL, OH, OL) {
+        alu YH, IH, SH, #OP_SUB
+        alu YL, IL, SL, #OP_SUB
+        x03.tap0 s7, #7, YH, s10, s11
+        x03.tap s7, #7, YL, s10, s11
+        alu s11, s13, s11, #LSR
+        alu s10, s10, YH, #OP_ADD
+        alu s11, s11, YL, #OP_ADD
+        alu OH, SH, s10, #OP_ADD
+        alu SH, IH, s10, #OP_ADD
+        alu OL, SL, s11, #OP_ADD
+        alu SL, IL, s11, #OP_ADD
+}
+
+; HI = sat16(round(2 sum / 2^16)) = sat16(((HI << 9) + (LO >> 15) + 1) >> 1). s7 = -9, s8 = 15,
+; s9 = -8, s13 = 8.
+.macro rs_fin(N, HI, LO) {
+        alu HI, s7, HI, #ASR
+        alu LO, s8, LO, #LSR
+        pkn(s0, A0, s0, s0, s0, N, HI, LO, 0, 4, 1)
+        alu HI, s9, HI, #ASRRS
+        alu HI, s13, HI, #ASR
+}
 
 ; silk_resampler on the frame, mono: in = Y:SK_XQ + 1 .. (the sample before, then the frame),
-; out = Y:[SK_OUTA] (6, 4 or 3 outputs an input); then the sample before the next frame. The
-; up2 all-pass states are two-word values (27 bits), each section's smulwb a 16 x 16 product
-; on the high half (x18.mpy) and an x16.mul on the low.
+; out = Y:[SK_OUTA]. The 2x all-pass stream of the whole frame (each batch's up2 continues the
+; last's), one chain at a time, then the FIR in groups of outputs sharing a data window: with
+; libopus's inv_ratio_q16 (16 kHz 43691, 12 kHz 32768, 8 kHz 21846) output j of a batch reads
+; buf[floor(2j / 3)] at phase 4 (2j mod 3) (16 kHz), buf[floor(j / 2)] at 6 (j mod 2) (12 kHz),
+; buf[floor(j / 3)] at 4 (j mod 3) (8 kHz): the drift of the ratio's rounding stays under a
+; phase over 480 outputs, and a batch's 48 m outputs end where the next batch's start, so the
+; frame is one run of groups (3, 2 or 3 outputs, the window 2, 1 or 1 samples on).
 .macro silk_resample() {
         yget(s1, SK_SMID)
         yput(SK_XQ + 1, s1)
-        ; the FIR's phase rows into X:XFT
-        x16.aset #2, #XFT       ; A5
-        ldi s5, #0
-skr_p:  ldi s2, #-2
-        alu s2, s2, s5, #ASR
-        ldi s3, #ST_FIR - 1
-        alu s2, s2, s3, #OP_ADD
-        ldi s15, #4
-skr_p1: yidx(s3, s2)
-        stx A5, s3
-        x03.agu A5, A5, #1, #0, A0
-        alu s2, s2, s14, #OP_ADD
-        sk_next(skr_p1)
-        ldi s2, #11
-        alu s2, s2, s5, #OP_SUB
-        ldi s3, #-2
-        alu s2, s3, s2, #ASR
-        ldi s3, #ST_FIR + 2
-        alu s2, s2, s3, #OP_ADD ; c[4 (11 - ti) + 3], less 1
-        ldi s15, #4
-skr_p2: yidx(s3, s2)
-        stx A5, s3
-        x03.agu A5, A5, #1, #0, A0
-        alu s2, s2, s14, #OP_SUB
-        sk_next(skr_p2)
-        alu s5, s5, s14, #OP_ADD
-        ldi s4, #12
-        alu s4, s5, s4, #OP_SUB
-        ptst p3, s0, #LT4, #PTST
-        jmp #3, #3, skr_p
-        nop()                   ; (delay slot)
-        nop()                   ; (delay slot)
-        ; delay_buf[d .. fs] = in[0 .. fs - d]: the first batch, 1 ms
+        ; X:XIN = (delay_buf[0 .. d], in[0 .. L - d]) << 3
+        x16.aset #2, #XIN       ; A5
+        yget(s1, SK_RDLY)
+        alu s4, s1, s0, #OP_ADD
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, rsi_n
+        ldi s2, #XIN            ; (delay slot)
+        alu s2, s2, s1, #OP_ADD ; (delay slot)
+        rset_k(R6, s2, 0)
+        ldi s2, #SK_RDB - 1
+        rs_in()
+rsi_n:  yget(s2, SK_LEN)
+        ldi s3, #XIN
+        alu s3, s3, s2, #OP_ADD
+        rset_k(R6, s3, 0)
+        ldi s2, #SK_XQ
+        rs_in()
+        ; delay_buf[d .. fs] = in[0 .. fs - d] (libopus keeps it), [0 .. d] = in[L - d ..];
+        ; the sample before the next frame
         yget(s1, SK_RDLY)
         ldi s2, #SK_RDB - 1
-        alu s2, s1, s2, #OP_ADD
+        alu s2, s2, s1, #OP_ADD
         ealu e11, s2, #1, #5
         yget(s15, SK_FS)
         alu s15, s15, s1, #OP_SUB
         ldi s2, #SK_XQ
         sk_ycopy(e11)
-        ldi s1, #SK_RDB - 1
-        yput(SR_SRC, s1)
-        ldi s1, #1
-        yput(SR_M, s1)
-        yget(s1, SK_NSUB)
-        ldi s2, #5
-        x18.mpy s1, s3, s1, s2
-        alu s1, s1, s14, #OP_SUB
-        yput(SR_REM, s1)
-        yget(s1, SK_OUTA)
-        alu s1, s1, s14, #OP_SUB
-        yput(SR_OUT, s1)
-        ; ---- each batch: SR_M ms from Y:[SR_SRC + 1] ----
-skr_b:  ; buf[0 .. 8] = s_fir
-        x16.aset #2, #XRB       ; A5
-        ldi s2, #SK_RFIR - 1
-        ldi s15, #8
-skr_f:  yidx(s3, s2)
-        stx A5, s3
-        x03.agu A5, A5, #1, #0, A0
-        alu s2, s2, s14, #OP_ADD
-        sk_next(skr_f)
-        yget(s1, SR_M)
-        yget(s2, SK_FS)
-        x18.mpy s1, s3, s1, s2
-        yput(SR_N, s1)
-        ; up2: each input through both all-pass chains into buf[8 + 2 k + chain]
-skr_k:  yget(s2, SR_SRC)
-        yidx(s1, s2)
-        alu s2, s2, s14, #OP_ADD
-        yput(SR_SRC, s2)
-        ldi s2, #6
-        alu s3, s2, s1, #ASR
-        yput(SR_IH, s3)
-        ldi s2, #-18
-        alu s3, s2, s1, #ASR
-        ldi s2, #8
-        alu s3, s2, s3, #LSR    ; (x & 63) << 10
-        yput(SR_IL, s3)
-        ldi s3, #0
-        yput(SR_SEC, s3)
-skr_c:  yget(s1, SR_IH)
-        yget(s2, SR_IL)
-        ldi s3, #-8
-        alu s2, s3, s2, #ASR
-        ldi s3, #8
-        alu s2, s3, s2, #LSR    ; Y reads it signed
-skr_s:  ; a section: y = in - s, x = smulwb(y, c) (+ y in a chain's third), out = s + x, s = in + x
-        yget(s13, SR_SEC)
-        alu s13, s13, s13, #OP_ADD
-        ldi s5, #SK_RIIR - 1
-        alu s13, s13, s5, #OP_ADD
-        ld2(s3, s4, s13, s5)
-        alu s5, s1, s3, #OP_SUB
-        alu s6, s2, s4, #OP_SUB ; y, its low half unnormalised
-        yget(s13, SR_SEC)
-        ldi s7, #ST_UP2 - 1
-        alu s7, s7, s13, #OP_ADD
-        yidx(s12, s7)
-        ldi s7, #-7
-        alu s11, s7, s12, #ASR
-        x18.mpy s7, s8, s5, s12
-        accw(s9, s10, s8, s7, s13)
-        x16.mul s7, s6, s11, #1
-        alu s10, s10, s7, #OP_ADD
-        yget(s13, SR_SEC)
-        ldi s7, #2
-        alu s12, s13, s7, #OP_SUB
-        ptst p3, s0, #EQ12, #PTST
-        jmp #3, #3, skr_s3
-        ldi s7, #5              ; (delay slot)
-        alu s12, s13, s7, #OP_SUB ; (delay slot)
-        ptst p3, s0, #EQ12, #PTST
-        jmp #IF_NOT, #3, skr_s4
-        nop()                   ; (delay slot)
-        nop()                   ; (delay slot)
-skr_s3: alu s9, s9, s5, #OP_ADD
-        alu s10, s10, s6, #OP_ADD
-skr_s4: alu s5, s1, s9, #OP_ADD
-        alu s6, s2, s10, #OP_ADD
-        alu s1, s3, s9, #OP_ADD
-        alu s2, s4, s10, #OP_ADD
-        norm2(s5, s6, s7)
-        yget(s13, SR_SEC)
-        alu s13, s13, s13, #OP_ADD
-        ldi s7, #SK_RIIR - 1
-        alu s13, s13, s7, #OP_ADD
-        st2(s13, s5, s6, s7)
-        yget(s13, SR_SEC)
-        alu s13, s13, s14, #OP_ADD
-        yput(SR_SEC, s13)
-        ldi s7, #3
-        alu s4, s13, s7, #OP_SUB
-        ptst p3, s0, #EQ4, #PTST
-        jmp #3, #3, skr_o
-        ldi s7, #6              ; (delay slot)
-        alu s4, s13, s7, #OP_SUB ; (delay slot)
-        ptst p3, s0, #EQ4, #PTST
-        jmp #IF_NOT, #3, skr_s
-        nop()                   ; (delay slot)
-        nop()                   ; (delay slot)
-skr_o:  ; a chain's output, sat16(rshift_round(out, 10))
-        ldi s3, #-7
-        alu s1, s3, s1, #ASR
-        ldi s3, #9
-        alu s2, s3, s2, #ASR
-        alu s1, s1, s2, #OP_ADD
-        alu s1, s1, s14, #OP_ADD
-        alu s1, s14, s1, #ASR
-        sat16(s1, s3, s4)
-        stx A5, s1
-        x03.agu A5, A5, #1, #0, A0
-        yget(s13, SR_SEC)
-        ldi s7, #6
-        alu s4, s13, s7, #OP_SUB
-        ptst p3, s0, #LT4, #PTST
-        jmp #3, #3, skr_c
-        nop()                   ; (delay slot)
-        nop()                   ; (delay slot)
-        yget(s1, SR_N)
-        alu s1, s1, s14, #OP_SUB
-        yput(SR_N, s1)
-        alu s4, s1, s0, #OP_ADD
-        ptst p3, s0, #LE4, #PTST
-        jmp #IF_NOT, #3, skr_k
-        nop()                   ; (delay slot)
-        nop()                   ; (delay slot)
-        ; the FIR: 48 outputs a millisecond, index = m inv_ratio_q16, 8 taps from buf[index >> 16]
-        ldi s1, #0
-        yput(SR_POS, s1)
-        yput(SR_FRAC, s1)
-        yget(s1, SR_M)
-        ldi s2, #48
-        x18.mpy s15, s3, s1, s2
-        yget(s1, SR_OUT)
-        ealu e11, s1, #1, #5
-skr_x:  yget(s1, SR_POS)
-        ldi s2, #XRB
-        alu s1, s1, s2, #OP_ADD
-        amov(A5, s1)
-        yget(s1, SR_FRAC)
-        ldi s2, #-8
-        alu s1, s2, s1, #ASR
-        ldi s2, #8
-        alu s1, s2, s1, #LSR    ; unsigned
-        ldi s2, #12
-        x18.mpy s1, s3, s1, s2
-        ldi s2, #16
-        alu s1, s2, s1, #ASR    ; ti
-        ldi s2, #-3
-        alu s1, s2, s1, #ASR
-        ldi s2, #XFT
-        alu s1, s1, s2, #OP_ADD
-        amov(A7, s1)
-        x03.tap0 s1, #5, s0, s0, s0
-        x03.tap0 s3, #7, s0, s0, s0
-        ldi s10, #0
-        ldi s11, #16384
-        alu s11, s11, s11, #OP_ADD ; 2^15: PSHR's rounding, on 2 sum
-        ldi s12, #8
-skr_t:  x03.tap s1, #5, s3, s10, s11
-        x03.tap0 s3, #7, s0, s0, s0
-        alu s12, s12, s14, #OP_SUB
-        ptst p3, s0, #LE12, #PTST
-        jmp #IF_NOT, #3, skr_t
-        nop()                   ; (delay slot)
-        nop()                   ; (delay slot)
-        ldi s2, #-8
-        alu s1, s2, s10, #ASR
-        ldi s2, #16
-        alu s3, s2, s11, #LSR
-        alu s1, s1, s3, #OP_ADD
-        sat16(s1, s2, s3)
-        x17.styi e11, #1, #0, e11
-        ; index += inv_ratio_q16
-        yget(s1, SR_FRAC)
-        yget(s2, SK_RIRL)
-        ldi s3, #-8
-        ldi s4, #8
-        alu s2, s3, s2, #ASR
-        alu s2, s4, s2, #LSR
-        alu s1, s3, s1, #ASR
-        alu s1, s4, s1, #LSR
-        alu s1, s1, s2, #OP_ADD
-        ldi s5, #16
-        alu s6, s5, s1, #ASR
-        alu s1, s3, s1, #ASR
-        alu s1, s4, s1, #LSR
-        yput(SR_FRAC, s1)
-        yget(s2, SR_POS)
-        alu s2, s2, s6, #OP_ADD
-        yget(s3, SK_RIRH)
-        alu s2, s2, s3, #OP_ADD
-        yput(SR_POS, s2)
-        sk_next(skr_x)
-        ; s_fir = buf[2 n .. 2 n + 8]
-        yget(s1, SR_M)
-        yget(s2, SK_FS)
-        x18.mpy s1, s3, s1, s2
-        alu s1, s1, s1, #OP_ADD
-        ldi s2, #XRB
-        alu s1, s1, s2, #OP_ADD
-        amov(A5, s1)
-        lde e11, #SK_RFIR
-        ldi s15, #8
-skr_g:  dld s3, A5, s0, e15
-        x17.styi e11, #3, #0, e11
-        x03.agu A5, A5, #1, #0, A0
-        sk_next(skr_g)
-        yget(s1, SR_OUT)
-        yget(s2, SR_M)
-        ldi s3, #48
-        x18.mpy s2, s3, s2, s3
-        alu s1, s1, s2, #OP_ADD
-        yput(SR_OUT, s1)
-        ; the next batch: min(10, what is left) ms, the frame's from in[fs - d] on
-        yget(s1, SR_M)
-        alu s4, s1, s14, #OP_SUB
-        ptst p3, s0, #EQ4, #PTST
-        jmp #IF_NOT, #3, skr_n
-        yget(s1, SK_FS)         ; (delay slots)
-        yget(s2, SK_RDLY)
-        alu s1, s1, s2, #OP_SUB
-        ldi s2, #SK_XQ
-        alu s1, s1, s2, #OP_ADD
-        yput(SR_SRC, s1)
-skr_n:  yget(s1, SR_REM)
-        alu s4, s1, s0, #OP_ADD
-        ptst p3, s0, #LE4, #PTST
-        jmp #3, #3, skr_d
-        ldi s2, #10             ; (delay slot)
-        alu s3, s1, s0, #OP_ADD ; (delay slot)
-        smin3(s3, s2, s4)
-        yput(SR_M, s3)
-        alu s1, s1, s3, #OP_SUB
-        jmp #ALWAYS, #0, skr_b
-        yput(SR_REM, s1)        ; (delay slots)
-skr_d:  ; delay_buf[0 .. d] = in[L - d ..], the sample before the next frame
         yget(s1, SK_LEN)
         ldi s2, #SK_XQ
         alu s1, s1, s2, #OP_ADD
@@ -3167,7 +2993,7 @@ skr_d:  ; delay_buf[0 .. d] = in[L - d ..], the sample before the next frame
         yget(s15, SK_RDLY)
         alu s4, s15, s0, #OP_ADD
         ptst p3, s0, #EQ4, #PTST
-        jmp #3, #3, skr_e
+        jmp #3, #3, rsd_n
         yget(s2, SK_LEN)        ; (delay slots)
         yget(s1, SK_RDLY)
         alu s2, s2, s1, #OP_SUB
@@ -3175,7 +3001,190 @@ skr_d:  ; delay_buf[0 .. d] = in[L - d ..], the sample before the next frame
         alu s2, s2, s1, #OP_ADD
         lde e11, #SK_RDB
         sk_ycopy(e11)
-skr_e:
+rsd_n:  ; X:XB[0 .. 8] = s_fir
+        x16.aset #2, #XB        ; A5
+        lde e7, #SK_RFIR
+        ldi s15, #8
+rsf_l:  ldy s3, e7
+        x18.eagu e7, e7, #AGU_INC
+        pks(3, A5, 0, s0, s0, 0)
+        sk_next(rsf_l)
+        ; ---- up2: chain c into X:XB[8 + 2 k + c] ----
+        ldi s1, #0
+        yput(SR_C, s1)
+rsc_c:  ; its coefficients, X:XUC = c0 << 7, c0, c1 << 7, c1, c2 << 7, c2, c0 << 7
+        x16.aset #3, #XUC       ; A7
+        yget(s1, SR_C)
+        ldi s2, #3
+        x18.mpy s2, s3, s1, s2
+        ldi s3, #ST_UP2 - 1
+        alu s2, s2, s3, #OP_ADD
+        ldi s15, #3
+rsc_k:  yidx(s3, s2)
+        ldi s4, #-7
+        alu s4, s4, s3, #ASR
+        stx A7, s4
+        x03.agu A7, A7, #1, #0, A0
+        stx A7, s3
+        x03.agu A7, A7, #1, #0, A0
+        alu s2, s2, s14, #OP_ADD
+        sk_next(rsc_k)
+        x16.aset #2, #XUC       ; A5
+        dld s3, A5, s0, e15
+        stx A7, s3              ; XUC[6] = XUC[0]
+        ; the output's A6 = XB + 8 + c, the input's A5, its end R6
+        yget(s1, SR_C)
+        ldi s2, #XB + 8
+        alu s1, s1, s2, #OP_ADD
+        amov(A6, s1)
+        yget(s1, SK_LEN)
+        ldi s2, #XIN
+        alu s1, s1, s2, #OP_ADD
+        rset_k(R6, s1, 1)
+        rimm R4, #2
+        x16.aset #2, #XIN       ; A5
+        ; the states
+        yget(s1, SR_C)
+        ldi s2, #6
+        x18.mpy s15, s3, s1, s2
+        ldi s2, #SK_RIIR - 1
+        alu s15, s15, s2, #OP_ADD
+        rs_ld(s1, s2, s15, s7, s8)
+        alu s15, s15, s14, #OP_ADD
+        alu s15, s15, s14, #OP_ADD
+        rs_ld(s3, s4, s15, s7, s8)
+        alu s15, s15, s14, #OP_ADD
+        alu s15, s15, s14, #OP_ADD
+        rs_ld(s5, s6, s15, s7, s8)
+        x16.aset #3, #XUC       ; A7
+        x03.tap0 s7, #7, s0, s0, s0
+        ldi s13, #17
+        x03.tap0 s8, #5, s0, s0, s0
+rsc_l:  rs_sec(s8, s0, s1, s2, s9, s12, s9, s12)
+        rs_sec(s9, s12, s3, s4, s8, s15, s8, s15)
+        rs_sec3(s8, s15, s5, s6, s9, s12, s9, s12)
+        ; sat16(rshift_round(out, 10)) = sat16((oh + (ol >> 7) + 4) >> 3)
+        ldi s15, #7
+        alu s12, s15, s12, #ASR
+        pkn(s8, A5, s0, s0, s0, 9, s9, s12, 0, 4, 3)
+        ldi s15, #-8
+        alu s9, s15, s9, #ASRRS
+        ldi s15, #8
+        alu s9, s15, s9, #ASR
+        pksf(9, A6, 0, s0, s0, 0, 2, R4)
+        pcond p3, R6, A5, #30
+        jmp #3, #3, rsc_l
+        x16.aset #3, #XUC + 1   ; A7 (delay slot)
+        nop()                   ; (delay slot)
+        ; the last pkn read one past the input: harmless. The states back
+        yget(s9, SR_C)
+        ldi s10, #6
+        x18.mpy s15, s10, s9, s10
+        ldi s10, #SK_RIIR - 1
+        alu s15, s15, s10, #OP_ADD
+        rs_st(s15, s1, s2, s7, s8)
+        alu s15, s15, s14, #OP_ADD
+        alu s15, s15, s14, #OP_ADD
+        rs_st(s15, s3, s4, s7, s8)
+        alu s15, s15, s14, #OP_ADD
+        alu s15, s15, s14, #OP_ADD
+        rs_st(s15, s5, s6, s7, s8)
+        yget(s1, SR_C)
+        alu s4, s1, s0, #OP_ADD
+        alu s1, s1, s14, #OP_ADD
+        yput(SR_C, s1)
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, rsc_c
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        ; ---- the FIR: groups of 3 (2 at 12 kHz) outputs over a window of 9 ----
+        ; its stream, X:XFC = Y:ST_RSC + 28 r, r = fs / 4 - 2
+        yget(s1, SK_FS)
+        ldi s2, #2
+        alu s2, s2, s1, #ASR
+        alu s2, s2, s14, #OP_SUB
+        alu s2, s2, s14, #OP_SUB
+        ldi s3, #28
+        x18.mpy s2, s3, s2, s3
+        ldi s3, #ST_RSC - 1
+        alu s2, s2, s3, #OP_ADD
+        ealu e7, s2, #1, #5
+        x16.aset #3, #XFC       ; A7
+        ldi s15, #28
+rsx_c:  ldy s3, e7
+        x18.eagu e7, e7, #AGU_INC
+        stx A7, s3
+        x03.agu A7, A7, #1, #0, A0
+        sk_next(rsx_c)
+        ; R5 = 8 - the window's step (2 at 16 kHz, else 1); p5: 12 kHz; R6 = XB + 2 L
+        yget(s1, SK_FS)
+        ldi s2, #16
+        alu s4, s1, s2, #OP_SUB
+        ptst p3, s0, #EQ4, #PTST
+        rimm R5, #7
+        jmp #IF_NOT, #3, rsx_w
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        rimm R5, #6
+rsx_w:  ldi s2, #12
+        alu s4, s1, s2, #OP_SUB
+        ptst p5, s0, #EQ4, #PTST
+        yget(s1, SK_LEN)
+        alu s1, s1, s1, #OP_ADD
+        ldi s2, #XB
+        alu s1, s1, s2, #OP_ADD
+        rset_k(R6, s1, 0)
+        yget(s1, SK_OUTA)
+        alu s1, s1, s14, #OP_SUB
+        ealu e11, s1, #1, #5
+        x16.aset #2, #XB        ; A5
+        x16.aset #3, #XFC       ; A7
+        x03.tap0 s2, #7, s0, s0, s0
+        ldi s7, #-9
+        ldi s8, #15
+        ldi s9, #-8
+        ldi s13, #8
+rsx_g:  ldi s3, #0
+        ldi s4, #0
+        ldi s5, #0
+        ldi s6, #0
+        ldi s10, #0
+        ldi s11, #0
+        ldi s12, #8
+rsx_t:  ; data words 0 .. 7 of the window, each into the three sums (s12 counts)
+        pk(s1, A5, s0, s0, s0, 12, s12, s14, 5, 0)
+        x03.tap s2, #7, s1, s3, s4
+        ptst p3, s0, #LE12, #PTST
+        jmp #IF_NOT, #3, rsx_t
+        x03.tap s2, #7, s1, s5, s6 ; (delay slot)
+        x03.tap s2, #7, s1, s10, s11 ; (delay slot)
+        pkf(s1, A5, s0, s0, s0, 0, s0, s0, 0, 0, 3, R5)
+        x03.tap s2, #7, s1, s3, s4
+        x03.tap s2, #7, s1, s5, s6
+        x03.tap s2, #7, s1, s10, s11
+        rs_fin(3, s3, s4)
+        rs_fin(5, s5, s6)
+        rs_fin(10, s10, s11)
+        pcond p3, R6, A5, #30
+        jmp #3, #5, rsx_m
+        x17.styi e11, #3, #0, e11 ; (delay slot)
+        x17.styi e11, #5, #0, e11 ; (delay slot)
+        x17.styi e11, #2, #1, e11
+rsx_m:  jmp #3, #3, rsx_g
+        x16.aset #3, #XFC + 1   ; A7 (delay slot)
+        nop()                   ; (delay slot)
+        ; s_fir = X:XB[2 L .. 2 L + 8]
+        yget(s1, SK_LEN)
+        alu s1, s1, s1, #OP_ADD
+        ldi s2, #XB
+        alu s1, s1, s2, #OP_ADD
+        amov(A5, s1)
+        lde e11, #SK_RFIR
+        ldi s15, #8
+rsf_s:  dld s3, A5, s0, e15
+        x17.styi e11, #3, #0, e11
+        x03.agu A5, A5, #1, #0, A0
+        sk_next(rsf_s)
 }
 
 ; ---- the entry ----

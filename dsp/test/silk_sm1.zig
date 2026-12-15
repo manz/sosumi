@@ -182,7 +182,11 @@ fn runFile(gpa: std.mem.Allocator, prog: []const u32, bytes: []const u8, worst: 
         try player.stage(&st, gpa);
         try ot.stageRange(&st, gpa, c.pkt, 1, c.rd);
         try stageState(&st, gpa, &c.before, c.ctl);
-        const n = try h.emu.runFrom(gpa, &st, prog, 0, 1 << 24);
+        const n = h.emu.runFrom(gpa, &st, prog, 0, 1 << 24) catch |e| {
+            std.debug.print("call {d}: {s} at pc {d}\n", .{ ci, @errorName(e), st.pc });
+            return e;
+        };
+        if (!st.halted) std.debug.print("call {d}: not halted at pc {d}\n", .{ ci, st.pc });
         try testing.expect(st.halted);
         worst.* = @max(worst.*, n);
         errdefer std.debug.print("call {d}: lbrr frames {d}\n", .{ ci, s.lbrr_frames });
@@ -275,4 +279,85 @@ test "silk_decode makes the twin's 48 kHz output and resampler state" {
     const base = try h.assemble(gpa, progSrc(""));
     defer gpa.free(base);
     std.debug.print("silk_decode: {d} syllables over the bare program\n", .{prog.len - base.len});
+}
+
+// profile_on: the worst silk_decode call of the WB fixtures, its bundles by macro line.
+const profile_on = false;
+test "silk_decode profile" {
+    if (!profile_on) return;
+    const gpa = testing.allocator;
+    var sites: std.ArrayList(h.Site) = .empty;
+    defer sites.deinit(gpa);
+    const prog = try h.assembleSites(gpa, progSrc(
+        \\        silk_decode()
+        \\
+    ), &sites);
+    defer gpa.free(prog);
+    const prof = try gpa.alloc(u64, prog.len);
+    defer gpa.free(prof);
+    const best = try gpa.alloc(u64, prog.len);
+    defer gpa.free(best);
+    var worst: u64 = 0;
+    inline for (.{ "silk_wb.pkts", "silk_wb10.pkts", "silk_wb60.pkts", "modes.pkts" }) |f| {
+        const pkts = try pk.split(gpa, @embedFile(f));
+        defer gpa.free(pkts);
+        const cs = try twin.calls(gpa, pkts);
+        defer gpa.free(cs);
+        for (cs) |c| {
+            var st: h.emu.State = .{};
+            defer st.deinit(gpa);
+            @memset(prof, 0);
+            st.profile = prof;
+            try player.stage(&st, gpa);
+            try ot.stageRange(&st, gpa, c.pkt, 1, c.rd);
+            try stageState(&st, gpa, &c.before, c.ctl);
+            const n = h.emu.runFrom(gpa, &st, prog, 0, 1 << 24) catch 1 << 24;
+            if (n > worst) {
+                worst = n;
+                @memcpy(best, prof);
+            }
+        }
+    }
+    std.debug.print("profile: worst {d}\n", .{worst});
+    var lines = std.AutoHashMap(usize, u64).init(gpa);
+    defer lines.deinit();
+    var calls = std.AutoHashMap(usize, u64).init(gpa);
+    defer calls.deinit();
+    for (sites.items) |s| {
+        if (s.pc >= best.len or best[s.pc] == 0) continue;
+        const key = s.line + (if (std.mem.endsWith(u8, s.file.get(), "opus_silk.sm")) @as(usize, 0) else 100000);
+        (try lines.getOrPutValue(key, 0)).value_ptr.* += best[s.pc];
+        (try calls.getOrPutValue(s.call_line, 0)).value_ptr.* += best[s.pc];
+    }
+    var it = lines.iterator();
+    while (it.next()) |e| if (e.value_ptr.* * 200 >= worst) std.debug.print("line {d}: {d}\n", .{ e.key_ptr.*, e.value_ptr.* });
+    var ic = calls.iterator();
+    while (ic.next()) |e| if (e.value_ptr.* * 100 >= worst) std.debug.print("call {d}: {d}\n", .{ e.key_ptr.*, e.value_ptr.* });
+}
+
+test "silk syllables by stage" {
+    const gpa = testing.allocator;
+    const base = try h.assemble(gpa, progSrc(""));
+    defer gpa.free(base);
+    inline for (.{ "silk_setup()", "silk_entropy()", "silk_params()", "silk_core()", "silk_resample()", "silk_decode()" }) |m| {
+        const p = try h.assemble(gpa, progSrc("        " ++ m ++ "\n"));
+        defer gpa.free(p);
+        std.debug.print("syllables {s}: {d}\n", .{ m, p.len - base.len });
+    }
+    const pre =
+        \\.include "lib/bitcore.sm"
+        \\.include "lib/mem.sm"
+        \\.include "lib/opus_map.sm"
+        \\.include "lib/opus_rd.sm"
+        \\.include "lib/opus_silk.sm"
+        \\dsp_entry:
+        \\        x17.halt
+        \\.include "lib/opus_rds.sm"
+        \\
+    ;
+    const a = try h.assemble(gpa, pre);
+    defer gpa.free(a);
+    const b = try h.assemble(gpa, pre ++ ".include \"lib/opus_silks.sm\"\n");
+    defer gpa.free(b);
+    std.debug.print("syllables leaves (opus_silks.sm): {d}\n", .{b.len - a.len});
 }
