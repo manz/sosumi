@@ -809,7 +809,6 @@ skp_sn: alu s15, s15, s14, #OP_ADD
 .const SK_STBL = SY + 0x6A      ; 1: stable
 .const SK_M2Q  = SY + 0x6B      ; mult2Q
 .const SK_IDX  = SY + 0x6C
-.const SK_DC   = SY + 0x6D
 .const SK_V0   = SY + 0x6E
 .const SK_FH2  = SY + 0x70      ; two-word scalars: f, rc, rc_mult1, inv_gain, rc_mult2,
 .const SK_RC2  = SY + 0x72      ; t1, t2, v1, the maximum
@@ -1825,15 +1824,12 @@ skz_qi: alu s1, s1, s14, #OP_ADD
         yput(SK_IT, s1)
         ; the stability loop: while unstable and fewer than 16 passes, expand by
         ; 65536 - 2 << i and convert again
-        ldi s3, #0
-        yput(SK_DC, s3)
+        ldi s8, #0              ; the DC response, in a register: a 16-bit Y word overflows
         ldi s15, #0
 skt_a:  yget(s1, SK_NOUT)
         alu s1, s1, s15, #OP_ADD
         yidx(s2, s1)
-        yget(s3, SK_DC)
-        alu s3, s3, s2, #OP_ADD
-        yput(SK_DC, s3)
+        alu s8, s8, s2, #OP_ADD
         ldi s3, #4
         alu s4, s3, s2, #ASR
         ldi s3, #-20
@@ -1851,9 +1847,8 @@ skt_a:  yget(s1, SK_NOUT)
         jmp #3, #3, skt_a
         nop()                   ; (delay slot)
         nop()                   ; (delay slot)
-        yget(s4, SK_DC)
         ldi s3, #4096
-        alu s4, s4, s3, #OP_SUB
+        alu s4, s8, s3, #OP_SUB
         ptst p3, s0, #LT4, #PTST
         jmp #IF_NOT, #3, skt_no
         ldi s1, #16384          ; (delay slot)
