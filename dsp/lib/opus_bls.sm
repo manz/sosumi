@@ -115,12 +115,12 @@ qi_b:   pk(s1, A11, s0, s0, s0, 0, s0, s0, 0, 0)
         nop()                   ; (delay slot)
         nop()                   ; (delay slot)
 
-; lcg_rand on the seed at X:XQ_SH, XQ_SL (pinned A5, A6; 16 bits each): seed = 1664525 seed +
-; 1013904223 mod 2^32, as products of 16-bit halves (x18.mpy: low 24 bits, high part). s1, s2 =
-; the new low and high halves. Uses s1..s11.
+; lcg_rand on the seed at X:XQ_SH, XQ_SL (16 bits each, through A3: no pin held across the band
+; loop, silicon15): seed = 1664525 seed + 1013904223 mod 2^32, as products of 16-bit halves
+; (x18.mpy: low 24 bits, high part). s1, s2 = the new low and high halves. Uses s1..s11, A3.
 qb_lcg_sub:
-        dld s1, A6, s0, e15     ; l
-        dld s2, A5, s0, e15     ; h
+        xget(s1, XQ_SL)         ; l
+        xget(s2, XQ_SH)         ; h
         ldi s7, #26125          ; a's low half 0x660D
         x18.mpy s3, s4, s1, s7  ; a_l l: low 24 bits, high
         x18.mpy s8, s0, s2, s7  ; a_l h, mod 2^24
@@ -148,10 +148,10 @@ qb_lcg_sub:
         ldi s6, #15470          ; c's high half 0x3C6E
         alu s3, s3, s6, #OP_ADD
         x18.and s2, s3, s5      ; the new high half
-        stx A6, s1
+        xput(XQ_SL, s1)
         jmp #ALWAYS, #0, qb_hi
-        stx A5, s2              ; (delay slot)
-        nop()                   ; (delay slot)
+        lda A3, #XQ_SH          ; (delay slot)
+        stx A3, s2              ; (delay slot)
 
 ; s1 = bits2pulses: s6 = the bits, s7 = the band's cache_bits row - 1 (Y): a six-step bisection
 ; over the row for bits - 1, then the nearer of its two ends. Uses s1..s9, e6.

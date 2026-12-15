@@ -1053,10 +1053,6 @@ bdone:
 ; masks into Y:CB_CM. Needs the allocation (CB_PUL, CL_CODED, X:XC_BAL), tf_res, spread, the
 ; seed at X:XQ_SH, XQ_SL.
 .macro celt_bands() {
-        ldi s1, #XQ_SH
-        lda A5, #XQ_SH
-        ldi s1, #XQ_SL
-        lda A6, #XQ_SL
         yld(s1, CL_LM)
         ldi s4, #-5
         alu s3, s4, s1, #ASR    ; 32 LM
@@ -1351,8 +1347,9 @@ up:     ys(QB_UPD)
 }
 
 ; anti_collapse (mono, LM 2 or 3; ref/opus/celt/bands.zig antiCollapse, libopus bands.c), when
-; CL_ACON: each short block whose collapse mask bit is clear gets +-r noise from the seed (a
-; copy: X:XQ_SH, XQ_SL are left as quant_all_bands left them), then the band is renormalised.
+; CL_ACON: each short block whose collapse mask bit is clear gets +-r noise from the seed, then
+; the band is renormalised. X:XQ_SH, XQ_SL are left as quant_all_bands left them: saved in
+; XQ_TT, XQ_TELL first, put back at the end (qb_lcg_sub works on XQ_SH, XQ_SL; silicon15).
 .macro celt_ac() {
         yld(s4, CL_ACON)
         ptst p3, s0, #EQ4, #PTST
@@ -1360,13 +1357,9 @@ up:     ys(QB_UPD)
         nop()                   ; (delay slot)
         nop()                   ; (delay slot)
         xget(s1, XQ_SH)
-        xput(XQ_TT, s1)         ; the seed's copy: XQ_TT, XQ_TELL
+        xput(XQ_TT, s1)         ; the seed's save: XQ_TT, XQ_TELL
         xget(s1, XQ_SL)
         xput(XQ_TELL, s1)
-        ldi s1, #XQ_TT
-        lda A5, #XQ_TT
-        ldi s1, #XQ_TELL
-        lda A6, #XQ_TELL
         yld(s15, CL_START)
 al:     eb(s1, s15)
         alu s2, s15, s14, #OP_ADD
@@ -1528,10 +1521,10 @@ akn:    yld(s3, QA_K)
         callx(qb_scale_sub)
         yld(s7, QA_N)           ; (delay slots)
 an:     cb_next(al)
-        ldi s1, #XQ_SH
-        lda A5, #XQ_SH
-        ldi s1, #XQ_SL
-        lda A6, #XQ_SL
+        xget(s1, XQ_TT)         ; the seed back
+        xput(XQ_SH, s1)
+        xget(s1, XQ_TELL)
+        xput(XQ_SL, s1)
 acd:
 }
 
