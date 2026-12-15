@@ -501,7 +501,7 @@ fractional FIR stepped by a Q16 index, batched through delay_buf; its macro is a
 syllables (silk_resample) plus 84 table words. A fixed-ratio polyphase FIR (L = 48 /
 fs_kHz phases: 3 for WB and hybrid, 4 for MB, 6 for NB; about 24 taps a phase over a
 continuous history) drops the all-pass chains, the fractional index and the batching:
-**ESTIMATED** 150 to 200 syllables, saving about 375 to 425, with 72 to 144 coefficient words
+**ESTIMATED** 150 to 200 syllables, saving about 530 to 580, with 72 to 144 coefficient words
 in X. With the taps unrolled as x03.tap chains it would also cost about 30 to 40 bundles an
 output, about 40K a 20 ms frame against the current path's roughly 55K.
 
