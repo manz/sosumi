@@ -6,7 +6,7 @@
 ; SILK is main code (its stages call the range decoder's leaves and its own, one level). Across
 ; a leaf only s14, s15, the e registers but e6, e7 and the A registers but A3 survive: the
 ; stages keep a loop's count in s15, its store pointer in e11, e12, the rest in Y scalars. e2,
-; e3, e5, e9, e10, A4 (cl_pin) and A18..A30, e15 (rd_pin) are left alone.
+; e3, e5, e9, e10, A4 (cl_pin) and A18..A25, e15 (rd_pin) are left alone.
 
 .const LSR     = 8              ; alu head: b >> a, logical (b as unsigned 24 bits)
 
