@@ -78,7 +78,7 @@ nb:     alu s12, s12, s14, #OP_SUB
         x16.mul s10, s1, s2, #5 ; g = MULT16_16_P15(rsqrt, gain)
         lde e6, #PV_XA
         ldy s3, e6
-        amov(A10, s3)
+        amy(A10, s3)
         lda A9, #XIY
         lde e6, #PV_N
         ldy s11, e6

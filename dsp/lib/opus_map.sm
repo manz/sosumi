@@ -100,6 +100,7 @@
 .const RU_UL   = 0x0024
 .const RL_FS   = 0x0025         ; rd_lap: fs, decay
 .const RL_DEC  = 0x0026
+.const YAM     = 0x0027         ; amy's word
 ; CELT side information (opus_side.sm), Y
 .const CS_BUD  = 0x0030         ; tf_decode: the budget, logp, tf_select_rsv, tf_changed, curr,
 .const CS_LOGP = 0x0031         ; the tf_select_table row
@@ -229,4 +230,13 @@
 .macro ys(addr) {
         lde e6, #addr
         stk e6, s3
+}
+
+; A<an> = the value in `src` through Y:YAM (stk, then x03.acp, fact 193: A from a Y word, which
+; also loads s7): nine syllables where mem.sm's amov takes seventeen. Uses e6, s7.
+.macro amy(an, src) {
+        lde e6, #YAM
+        stk e6, src
+        lde e6, #YAM
+        x03.acp an, A0, e6, #1
 }
