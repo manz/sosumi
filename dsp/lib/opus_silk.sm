@@ -2852,8 +2852,10 @@ skc_f:  ldi s2, #SK_XQ + 1
 ; ---- the resampler to 48 kHz (resampler.zig, silk/resampler*.c) ----
 .const SK_OUTA = SY + 0x5A      ; in: the 48 kHz output's Y address (240 nb_subfr words)
 .const SK_RIIR = SY3_END        ; s_iir: 2 chains x 3 sections, two-word (12)
-.const ST_RSC  = SY3_END + 12   ; the FIR's coefficient streams by rate (NB, MB, WB), 28 each
-.assert ST_RSC + 84 <= SY
+.const ST_RSC  = 0x2F10         ; the FIR's coefficient streams by rate (NB, MB, WB), 28 each,
+.assert PKT + PKT_MAX / 2 <= ST_RSC ; above the packet
+.assert SY3_END + 12 <= 0x1000  ; s_iir below CELT's YS (lib/opus_syn.sm)
+.assert ST_RSC + 84 <= 0x3000
 .const SR_C    = SY + 0x60      ; the all-pass chain, 0 or 1
 .const XB      = XSILK          ; s_fir (8), then the 2x stream: 2 k + chain (2 x 320)
 .const XIN     = XSILK + 648    ; the frame's input << 3 (320): delay_buf, then in
