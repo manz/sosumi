@@ -80,6 +80,11 @@ pub fn stage(st: *h.emu.State, gpa: std.mem.Allocator) !void {
     const fb: i32 = @intCast(map.at("FB"));
     const dm: i32 = @intCast(map.at("DM"));
     const xs: i32 = @intCast(map.at("XS"));
+    // the state as libopus's decoder starts it: decode_mem, the de-emphasis memory and the
+    // post-filter's parameters all 0
+    for (0..map.at("DM_LEN")) |k| try putx(st, gpa, "DM", k, 0);
+    try putx(st, gpa, "SX_DEM", 0, 0);
+    for (0..9) |k| try put(st, gpa, "PF", k, 0);
     try h.putAllX(st, gpa, map.at("TRIG1920"), &trig(1920));
     try h.putAllX(st, gpa, map.at("TRIG240"), &trig(240));
     try h.putAllX(st, gpa, map.at("WINDOW"), &mdct.window);
