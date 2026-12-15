@@ -1202,9 +1202,9 @@ lo2:    ; special_hybrid_folding at start + 1: norm[n1 .. n2) = norm[2 n1 - n2 .
         jmp #3, #3, nhf
         ldi s1, #XNORM          ; (delay slot)
         alu s2, s1, s6, #OP_ADD ; (delay slot)
-        amov(A10, s2)
         alu s1, s2, s6, #OP_ADD
-        alu s1, s1, s7, #OP_SUB
+        alu s1, s1, s7, #OP_SUB ; (amov's x19.a3 writes s7)
+        amov(A10, s2)
         amov(A9, s1)
 hfl:    pk(s1, A9, s0, s0, s0, 0, s0, s0, 0, 0)
         alu s12, s12, s14, #OP_SUB
