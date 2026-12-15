@@ -240,3 +240,11 @@
         lde e6, #YAM
         x03.acp an, A0, e6, #1
 }
+
+; D = min(D, X) = X - max(0, X - D): three syllables (relu, handbook "24-bit logic") where
+; mem.sm's smin takes six (x18.min). D not X.
+.macro smn(D, X) {
+        alu D, X, D, #OP_SUB
+        relu(D)
+        alu D, X, D, #OP_SUB
+}

@@ -109,9 +109,9 @@ fz:     alu s12, s12, s14, #OP_SUB
         alu s2, s11, s9, #OP_SUB
         ldi s3, #32
         alu s2, s2, s3, #OP_SUB
-        smin(s1, s2)
+        smn(s1, s2)
         ldi s3, #64
-        smin(s1, s3)            ; qb
+        smn(s1, s3)            ; qb
         ldi s3, #4
         alu s4, s1, s3, #OP_SUB
         ptst p3, s0, #LT4, #PTST
@@ -368,7 +368,7 @@ dd:     ; mbits = max(0, min(b, (b - delta) / 2)), sbits = b - mbits
         alu s4, s4, s3, #ASR
         alu s3, s3, s4, #OP_SUB
         alu s3, s14, s3, #ASR   ; trunc (b - delta) / 2
-        smin(s3, s2)
+        smn(s3, s2)
         relu(s3)
         fput(F_MB, s3)
         alu s5, s2, s3, #OP_SUB
@@ -1131,7 +1131,7 @@ b0:     xget(s2, XQ_TOT)
         nop()                   ; (delay slot)
         nop()                   ; (delay slot)
         ldi s2, #3
-        smin(s9, s2)
+        smn(s9, s2)
         xget(s1, XQ_BAL)
         alu s2, s9, s0, #OP_ADD
         sudiv()
@@ -1140,9 +1140,9 @@ b0:     xget(s2, XQ_TOT)
         alu s3, s3, s1, #OP_ADD
         xget(s2, XQ_REM)
         alu s2, s2, s14, #OP_ADD
-        smin(s3, s2)
+        smn(s3, s2)
         ldi s2, #16383
-        smin(s3, s2)
+        smn(s3, s2)
         relu(s3)
 bz:     ys(QB_BITS)
         ; the band's place and width
@@ -1412,7 +1412,7 @@ al:     eb(s1, s15)
         nop()                   ; (delay slot)
         alu s1, s14, s1, #ASR
         ldi s2, #32767
-        smin(s1, s2)
+        smn(s1, s2)
         alu s3, s14, s1, #ASR
         ys(QA_TH)
         ; sqrt_1 = rsqrt_norm((N0 << 3) << 2 (7 - shift)), shift = ilog2(N0 << 3) >> 1
@@ -1438,7 +1438,7 @@ al:     eb(s1, s15)
         xat(s5, EB_LOGE2, s15)
         xat(s2, EB_LOGE2 + 21, s15)
         smax(s5, s2)
-        smin(s1, s5)
+        smn(s1, s5)
         xat(s6, EB_OLD, s15)
         alu s6, s6, s1, #OP_SUB
         relu(s6)
@@ -1454,7 +1454,7 @@ al:     eb(s1, s15)
         nop()                   ; (delay slot)
         alu s3, s14, s1, #ASR
         ldi s2, #16383
-        smin(s3, s2)
+        smn(s3, s2)
         alu s3, s3, s3, #OP_ADD
 r0:     ; LM 3: r = 23170 min(23169, r) >> 14
         ldi s1, #-8
@@ -1465,13 +1465,13 @@ r0:     ; LM 3: r = 23170 min(23169, r) >> 14
         jmp #IF_NOT, #3, r1
         ldi s2, #23169          ; (delay slot)
         nop()                   ; (delay slot)
-        smin(s3, s2)
+        smn(s3, s2)
         alu s3, s3, s3, #OP_ADD
         ldi s2, #23170
         alu s2, s1, s2, #ASR
         x16.mul s3, s2, s3, #1
 r1:     yld(s2, QA_TH)
-        smin(s3, s2)
+        smn(s3, s2)
         alu s3, s14, s3, #ASR
         yld(s2, QA_SQ)
         alu s2, s1, s2, #ASR
@@ -1577,7 +1577,7 @@ dg:     ; lg = clamp(E + eMeans << 6), shift = 16 - (lg >> 10), g = exp2_frac(lg
         alu s1, s2, s1, #ASR
         alu s6, s6, s1, #OP_ADD
         ldi s2, #32767
-        smin(s6, s2)
+        smn(s6, s2)
         ldi s2, #-32768
         smax(s6, s2)
         ldi s2, #10
@@ -1619,7 +1619,7 @@ dgs:    cb_at(CB_DSH)
         nop()                   ; (delay slot)
         nop()                   ; (delay slot)
         yld(s3, QD_MIN)
-        smin(s3, s5)
+        smn(s3, s5)
         ys(QD_MIN)
 dgn:    cb_next(dg)
 dz:     yld(s3, QD_MIN)
@@ -1748,7 +1748,7 @@ pl:     pk(s2, A9, s0, s0, s0, 0, s0, s0, 0, 0)
         nop()                   ; (delay slot)
 pt:     pk(s2, A9, s0, s0, s0, 0, s0, s0, 0, 0)
         dld s1, A10, s0, e15
-        smin(s1, s2)
+        smn(s1, s2)
         alu s12, s12, s14, #OP_SUB
         ptst p3, s0, #LE12, #PTST
         jmp #IF_NOT, #3, pt

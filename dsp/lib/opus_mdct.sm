@@ -267,7 +267,7 @@ twd:
         ldi s4, #6
         alu s10, s4, s10, #OP_SUB
         ldi s4, #24
-        smin(s10, s4)
+        smn(s10, s4)
         ldi s4, #-24
         smax(s10, s4)
         c23()

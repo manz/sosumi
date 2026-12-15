@@ -3,7 +3,7 @@
 ; (isqrt32, bitexactCos, bitexactLog2tan); libopus celt/bands.c, rate.h, vq.c, mathops.c;
 ; RFC 6716 4.3.4. quant_all_bands' leaves, placed after the program's last halt beside
 ; lib/opus_rds.sm and lib/opus_cls.sm, called from CELT's main code only. Needs lib/opus_rd.sm
-; (callx, retx), lib/mem.sm (amov, rset_k, the x02 packs).
+; (callx, retx), lib/mem.sm (rset_k, the x02 packs), lib/opus_map.sm (amy, smn).
 
 ; haar1: s6 = X address, s7 = N0 (even), s8 = stride. Each pair (a, b) stride apart, 2 stride
 ; between pairs, becomes (PSHR(c a + c b, 15), PSHR(c a - c b, 15)), c = 23170: one x16.mul of
@@ -16,7 +16,7 @@ qb_haar_sub:
         ldi s9, #23170
         ldi s5, #-8
         alu s9, s5, s9, #ASR    ; c << 8
-qh_c:   amov(A11, s6)
+qh_c:   amy(A11, s6)
         alu s2, s6, s8, #OP_ADD
         amy(A12, s2)
         alu s5, s10, s0, #OP_ADD
@@ -87,7 +87,7 @@ qi_p:   x18.mpy s2, s0, s2, s5  ; d n0
         nop()                   ; (delay slot)
         nop()                   ; (delay slot)
 qi_in:  alu s3, s3, s2, #OP_ADD ; interleave: read x + d n0
-qi_go:  amov(A11, s3)
+qi_go:  amy(A11, s3)
         amy(A12, s1)
         alu s12, s5, s14, #OP_SUB ; n0 - 1 more
 qi_j:   pkf(s1, A11, s0, s0, s0, 0, s0, s0, 0, 0, 2, R8)
@@ -455,7 +455,7 @@ qd_nz:  alu s4, s11, s0, #OP_ADD
         jmp #3, #3, qd_m
         ldi s1, #8              ; (delay slot)
         alu s2, s11, s0, #OP_ADD ; (delay slot)
-        smin(s2, s1)            ; gs
+        smn(s2, s1)            ; gs
         alu s11, s11, s2, #OP_SUB ; xs
         alu s2, s0, s2, #OP_SUB
         alu s8, s2, s8, #ASR    ; g << gs
