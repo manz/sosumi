@@ -180,8 +180,10 @@ quant_partition's splits as a stack in Y:YQS, compute_theta, the PVQ leaves, noi
 renormalisation), the final energies, anti-collapse, denormalise (block floating point, the
 exponent at X:XD_E), the state after the frame (energies, oldLogE history, the next frame's
 folding seed from rng), the decode_mem shift, the IMDCT (`opus_mdct.sm`, `opus_syn.sm`) and
-de-emphasis into the slot, at every CELT frame size, 2.5 to 20 ms ("Frame sizes"). Not yet:
-SILK and hybrid, stereo. Every other packet is silence of its length (OPK_ST 3). `zig build sm1` builds `zig-out/sm1/opus.x17i`.
+de-emphasis into the slot, at every CELT frame size, 2.5 to 20 ms ("Frame sizes"); SILK-only
+(10 and 20 ms) and hybrid frames, with the redundant frames, the silent frame and the fades of
+mode switches ("Mode switches"). Not yet: packets of several frames (codes 1 to 3) and 40, 60
+ms SILK frames, stereo. Every other packet is silence of its length (OPK_ST 3). `zig build sm1` builds `zig-out/sm1/opus.x17i`.
 
 Playing a CELT-only clip (24 kb/s, lowdelay: CELT only; `-vbr off` keeps every packet one
 length, which `x17 play` needs, below):
@@ -216,8 +218,17 @@ writes it as it is.
   interleaved. **OPEN** for step 5: a 120 ms packet is 5,760 units mono, past one 1,920-word
   slot; either a frame a slot (six slots a packet) or a larger slot under a custom map.
 - P is 16,384 syllables, a hardware ceiling (fact 771; fact 1184: P's usable top is q
-  0x3FFF). The init pass is data plus a stub at row 0 and the program sits at row 0x40, so
-  the decoder pass's budget, about 16,128 syllables, is hard.
+  0x3FFF). The init pass is data plus a stub at row 0; the decoder pass loads at row 6
+  (`.pass decoder, 6`, x17 20af1df; the host arms it at q24), over the init pass's rows past
+  the stub the hardware keeps resident, so its budget is 16,360 syllables
+  (`dsp/opus_player.zig` decoder_row, budget).
+- The device keeps SRAM across images, so the init pass sets every X and Y word the decoder
+  reads before writing it: the stream's state, staged with the tables, and `opus_player`'s
+  unset_x and unset_y lists, which zero the first frame's slot and the scratch and table gaps
+  that paired loads read on the side (x17's read log over every clip with none of
+  them staged, runs closer than 16 words merged). `dsp/test/opus.zig` checks that no read finds an unset word and
+  that x17's poison (junk in every unset word) leaves the output byte-identical; `x17 play
+  --unset-reads` reports X 0, Y 1 on every clip (Y:0xFD94, the host's status word).
 - The packet's length in bytes is the host's store at Y:0xFD86 before each arm (the mono
   map's entry 12, Y:0xFD80..0xFDFF; **DIRECT**, coordinator). The packet arrives bare.
 - Fact 1185: a descriptor table the host writes itself takes effect, so a custom X/Y map up
@@ -263,6 +274,7 @@ device are normalised at encode instead, with ffmpeg's `loudnorm=I=-16:TP=-1.5` 
 | Y | 0x1000..0x1902 | the synthesis's descriptors (YS; M eBands by LM at 0x1282, YT_EBM), quant_all_bands' tables, ec_decode's reciprocals |
 | Y | 0x1910..0x2C87 | SILK: scalars and pulses (SY), its 4,041 words of tables (ST), the internal-rate frame |
 | Y | 0x2C90..0x2F0F | the packet |
+| Y | 0x2F10..0x2F64 | SILK's FIR coefficient streams by rate (ST_RSC, 84), the silent frame's 0xFFFF (OP_FF) |
 
 The mono map (`dsp/opus_player.zig` map_lines) runs Y to 0x2FFF (SRAM 0x18000..0x1DFFF,
 fact 1186's formula) and moves X 0x2000..0x247F to SRAM 0x1E000. It works on silicon (fact
@@ -283,13 +295,14 @@ chains: their leaf jumps into the other leaves' bodies with a stage number in X:
 bodies' shared ends (the division's tail, normalize, the raw read) go on to the next stage
 instead of returning while it is nonzero, so no body is copied and no call nests.
 
-The state's thirteen hot words are pinned: `rd_pin`, once per run, points A18..A30 at them, so
-each load is one `dld` (X:[A], its Y side a dummy read of Y:[e15] into s0) and each store one
-`stx`, where an address bundle and a four-syllable read took seven. This relies on dld's and
-stx's five-bit A field reaching A18..A30, which the emulator models and the encoding allows;
-x18.eagu's parked side write (A16, A17) is below them. The pins, `xget` and `xput` set A by
-`lda` (one syllable; x16.aset took three, x03.agu six), which the emulator models and the
-encoding allows; none of this has run on the device yet.
+The state's six hottest words are pinned: `rd_pin`, once per run, points A18..A23 at rng,
+val (two words each), the leaves' value and the chain's stage, so each load is one `dld`
+(X:[A], its Y side a dummy read of Y:[e15] into s0) and each store one `stx`, where an address
+bundle and a four-syllable read took seven. The other words (rem, offs, storage, nbits_total,
+ext, the raw-bit position) go through A3 (`lda A3`, then the access). x18.eagu's parked side
+write (A16, A17) is below the pins; A24..A31 are not used: a call or return moves A26..A30
+(fact 1202, which x17 traps as UndefinedA), and silicon moved A24, A25 after rd_init
+(silicon8). lda reaches A1..A30 on silicon.
 
 ### CELT frame opening
 
@@ -473,14 +486,44 @@ CELT-only frame, so it must stay one site in the program. Its contract:
 
 - in: Y:CL_LM = 1, CL_START = 0, CL_END by the packet's bandwidth (13, 17, 19, 21), CL_LEN =
   the redundant bytes; X:RS_FB = their first byte in Y:PKT (the packet's byte 1 + the main
-  frame's bytes), the range decoder's storage (A24, `stx A24`) = CL_LEN;
+  frame's bytes), the range decoder's storage (X:RS_STOR) = CL_LEN;
 - out: Y:OUT .. OUT + 239, the frame's 240 samples; the range decoder's rng (the redundant
   frame's final range); the CELT state advanced as libopus's (energies, decode_mem, the
   post-filter, de-emphasis);
 - the caller saves the main frame's range decoder in X:RS_SAVE before and the 240 samples
   out of the slot after (the main frame then writes the slot), and resets the CELT state
-  first where libopus does (SILK to CELT without celt_to_silk). Not tested on sm1 as a
-  redundant frame yet: the LM 1, start 0 path is the 5 ms clip's.
+  first where libopus does (SILK to CELT without celt_to_silk).
+
+### Mode switches
+
+`dsp/lib/opus_main.sm` decodes a frame as decoder.zig `decodeFrame` does (RFC 6716 4.5): SILK
+first (silk_reset after CELT or before any frame), the redundancy flags (`op_redflag`), then
+every CELT frame through the one `celt_frame` site, by Y:OP_CJ: 1 the redundant 5 ms frame
+before the main one (celt_to_silk; the main frame's range decoder copied to X:RS_SAVE and back),
+2 the frame's own CELT (hybrid from band 17, adding onto SILK's samples; CELT after another
+mode without redundancy from a reset) or, for SILK after hybrid, the silent 2.5 ms frame on
+the bytes {0xFF, 0xFF} (Y:OP_FF, staged), added onto SILK's, 3 the redundant frame after
+(redundancy without celt_to_silk, from a reset). Redundant frames decode into Y:OP_RBUF (over
+SILK's pulses, dead by then). Then the fades (smoothFade over 2.5 ms, `op_fade_sub`): the
+redundant frame's second half into the frame's last 2.5 ms (3), the redundant frame's first
+half copied and its second faded into the frame (1, when the frame before was not SILK or had
+redundancy after it), and the transition from silence (the frame's first 2.5 ms silent, the
+second fading in; a 2.5 ms frame fades in whole). The TOC's frame size, mode, end band and
+SILK rate come from one staged table, Y:YT_CFG, by config.
+
+Clips (`dspplay --check`, x17 759ea72, 16,331 syllables, **MEASURED**):
+
+| clip | packets | differ | worst bundles | mean |
+|---|---|---|---|---|
+| hybrid (podcast, hybrid and CELT with switches) | 1,501 | 0 | 714,857 | 510,141 |
+| modes (switches, redundancy) | 160 | 0 | 705,462 | 427,934 |
+| CELT clip | 1,501 | 0 | 459,919 | 352,489 |
+| silk_nb, silk_mb, silk_wb, silk_wb10 | 60 to 80 | 0 | 425,530 | |
+| celt_lm0, lm1, lm2 | 480, 240, 120 | 0 | 240,949 | |
+| silk_wb60 (60 ms: over a slot, silence) | 20 | 20 | | |
+
+The worst hybrid packet is under fact 1199's ceiling (1.07M bundles a 20 ms frame) and over
+the base clock's 534,759.
 
 ### Wanted map
 
@@ -558,7 +601,7 @@ Entry, `silk_decode()`: one 10 or 20 ms SILK frame.
   followed by SILK or hybrid, a decoder reset). A rate change inside SILK is handled by
   sk_newrate (out_buf, LPC state, the resampler zeroed) as libopus does.
 - Clobbers: every s, e6, e7, e11..e13, A3, A5..A15; keeps e2, e3, e5, e9, e10, A4 (cl_pin),
-  A18..A30 and e15 (rd_pin).
+  A18..A23 and e15 (rd_pin).
 
 Memory (mode 3 map):
 
@@ -607,6 +650,10 @@ output, about 40K a 20 ms frame against the current path's roughly 55K.
 
 ## Open questions
 
+- Packets of several frames (codes 1 to 3) and 40, 60 ms SILK: one ring publish per 20 ms of
+  output (the 1,920-word slot kept) waits on the host taking several publishes per arm; the
+  framing and the frame loop need about 110 syllables the decoder pass does not have (29
+  spare at 16,331).
 - Q39: does the device's audio path accept 48 kHz, or must Opus output be resampled (to
   44.1 kHz) on sm1 or the host?
 - Soft clipping: decided against on sm1, see "sm1 program".
