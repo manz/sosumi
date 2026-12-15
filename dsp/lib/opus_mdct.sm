@@ -134,38 +134,6 @@ twi:    pk(s4, A5, s0, s0, s0, 12, s12, s14, 5, 0) ; re
 twd:
 }
 
-; A kernel's loops: groups i < n from FB, butterflies j < m (A5 loads, A6 stores, each body
-; stepping both by 2), groups 2 mm apart. R1 = 2 m - 1, R2 = 2 (p - 1) m - 1 (the body's steps);
-; the group's end R10 from Y:SV_GE by rset_k (mem.sm: the bound form proven on silicon).
-.macro kloop(BODY) {
-        yr(R1, ST_R1)
-        yr(R2, ST_R2)
-        yr(R3, ST_G)
-        yr(R8, ST_2M)
-        yr(R9, SZ_FBE)
-        lda A5, #FB
-        lda A6, #FB
-        yld(s1, ST_2M)
-        ldi s3, #FB
-        alu s3, s3, s1, #OP_ADD
-        ys(SV_GE)
-kgi:    yld(s1, SV_GE)
-        rset_k(R10, s1, 0)
-        yld(s2, ST_2MM)
-        alu s3, s1, s2, #OP_ADD
-        ys(SV_GE)
-kgj:    BODY()
-        pcond p3, R10, A5, #30
-        jmp #3, #3, kgj
-        nop()                   ; (delay slot)
-        nop()                   ; (delay slot)
-        x02.aa A5, A5, R3, #2, A6, A0
-        pcond p3, R9, A5, #30
-        jmp #3, #3, kgi
-        nop()                   ; (delay slot)
-        nop()                   ; (delay slot)
-}
-
 ; radix 2 (mdct.zig bfly2 with its twiddles applied: F0 + F1, F0 - F1)
 .macro kb2() {
         pk(s1, A5, s0, s0, s0, 0, s0, s0, 0, 0)
@@ -390,22 +358,11 @@ stg:    yld(s13, SV_SP)
         nop()                   ; (delay slot)
         nop()                   ; (delay slot)
         mdct_tw()
-        yld(s4, ST_P)
-        ldi s5, #4
-        alu s4, s4, s5, #OP_SUB
-        ptst p3, s0, #EQ4, #PTST
-        jmp #3, #3, r4
-        alu s4, s4, s14, #OP_ADD ; (delay slot) p - 3
-        nop()                   ; (delay slot)
-        ptst p3, s0, #EQ4, #PTST
-        jmp #3, #3, r3
-        alu s4, s4, s14, #OP_ADD ; (delay slot) p - 2
-        nop()                   ; (delay slot)
-        ptst p3, s0, #EQ4, #PTST
-        jmp #3, #3, r2
-        nop()                   ; (delay slot)
-        nop()                   ; (delay slot)
-        lda A2, #SX_K
+        ; the radix kernel's loops, one for every radix: groups i < n from FB, butterflies
+        ; j < m (A5 loads, A6 stores, each body stepping both by 2), groups 2 mm apart. R1 =
+        ; 2 m - 1, R2 = 2 (p - 1) m - 1 (the body's steps); the group's end R10 from Y:SV_GE
+        ; by rset_k (mem.sm: the bound form proven on silicon). Each butterfly picks its
+        ; body by the stage's radix p.
         lda A3, #SX_K + 1
         lda A4, #SX_K + 2
         lda A7, #SX_K + 3
@@ -413,22 +370,60 @@ stg:    yld(s13, SV_SP)
         lda A13, #SX_K + 5
         yacp(A15, ST_2M)
         c23()
-        kloop(kb5)
+        yr(R1, ST_R1)
+        yr(R2, ST_R2)
+        yr(R3, ST_G)
+        yr(R8, ST_2M)
+        yr(R9, SZ_FBE)
+        lda A5, #FB
+        lda A6, #FB
+        yld(s1, ST_2M)
+        ldi s3, #FB
+        alu s3, s3, s1, #OP_ADD
+        ys(SV_GE)
+kgi:    yld(s1, SV_GE)
+        rset_k(R10, s1, 0)
+        yld(s2, ST_2MM)
+        alu s3, s1, s2, #OP_ADD
+        ys(SV_GE)
+kgj:    yld(s4, ST_P)
+        ldi s5, #4
+        alu s4, s4, s5, #OP_SUB
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, r4
+        alu s4, s4, s14, #OP_ADD ; (delay slot) p - 3
+        lda A2, #SX_K + 6       ; (delay slot) epi3
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, r3
+        alu s4, s4, s14, #OP_ADD ; (delay slot) p - 2
+        dld s12, A2, s0, e15    ; (delay slot)
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, r2
+        lda A2, #SX_K           ; (delay slot)
+        nop()                   ; (delay slot)
+        kb5()
+kt:     pcond p3, R10, A5, #30
+        jmp #3, #3, kgj
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        x02.aa A5, A5, R3, #2, A6, A0
+        pcond p3, R9, A5, #30
+        jmp #3, #3, kgi
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
         jmp #ALWAYS, #0, stg
         nop()                   ; (delay slot)
         nop()                   ; (delay slot)
-r4:     kloop(kb4)
-        jmp #ALWAYS, #0, stg
+r4:     kb4()
+        jmp #ALWAYS, #0, kt
         nop()                   ; (delay slot)
         nop()                   ; (delay slot)
-r3:     lda A2, #SX_K + 6
-        dld s12, A2, s0, e15
-        kloop(kb3)
-        jmp #ALWAYS, #0, stg
+r3:     kb3()
+        jmp #ALWAYS, #0, kt
         nop()                   ; (delay slot)
         nop()                   ; (delay slot)
-r2:     kloop(kb2)
-        jmp #ALWAYS, #0, stg
+r2:     kb2()
+        jmp #ALWAYS, #0, kt
         nop()                   ; (delay slot)
         nop()                   ; (delay slot)
 post:   mdct_post()
