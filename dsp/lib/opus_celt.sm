@@ -19,7 +19,7 @@
         lde e5, #CL_TRANS
         lde e9, #CL_START
         lde e10, #CL_END
-        x03.agu A4, A0, #XC_TOTB, #0, A0
+        lda A4, #XC_TOTB
 }
 
 ; e6 = Y:base + s15 (ealu #1, #5 adds 1: s13 = base - 1 + s15). Uses s13.
@@ -57,8 +57,8 @@
         alu s3, s4, s3, #ASR
         stk e2, s3      ; total_bits0
         ; mono: each band's energy the larger of its two channels' (libopus celt_decoder.c)
-        x03.agu A7, A0, #EB_OLD, #0, A0
-        x03.agu A8, A0, #EB_OLD + 21, #0, A0
+        lda A7, #EB_OLD
+        lda A8, #EB_OLD + 21
         ldi s15, #21
 mx:     pk(s5, A8, s0, s0, s0, 0, s0, s0, 0, 0)
         dld s1, A7, s0, e15

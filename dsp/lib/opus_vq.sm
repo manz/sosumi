@@ -22,7 +22,7 @@
         ldy s10, e6
         lde e6, #PV_N
         ldy s11, e6
-        x03.agu A9, A0, #XIY, #0, A0
+        lda A9, #XIY
         pvq_cwrs()
         ; the energy and the collapse mask, block by block (n0 = n / B words each)
         lde e6, #PV_N
@@ -32,7 +32,7 @@
         ldy s2, e6              ; (delay slot)
         ldy s12, e6             ; (delay slot)
         alu s11, s1, s0, #OP_ADD ; n0
-        x03.agu A9, A0, #XIY, #0, A0
+        lda A9, #XIY
         ldi s8, #0              ; ryy
         ldi s9, #0              ; the mask
         ldi s10, #1             ; its next bit
@@ -79,7 +79,7 @@ nb:     alu s12, s12, s14, #OP_SUB
         lde e6, #PV_XA
         ldy s3, e6
         amov(A10, s3)
-        x03.agu A9, A0, #XIY, #0, A0
+        lda A9, #XIY
         lde e6, #PV_N
         ldy s11, e6
 xl:     pk(s1, A9, s0, s0, s0, 0, s0, s0, 0, 0)

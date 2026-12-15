@@ -38,33 +38,32 @@
 ; ((x >> 15) << 15)).
 
 
-; Points A18..A30 at the state and e15 at Y scalars (x03.agu An <- A0 + #i, s7 clobbered by
-; its X read slot, mem.sm). Once per run, before any leaf.
+; Points A18..A30 at the state and e15 at Y scalars (lda An, #i). Once per run, before any leaf.
 .macro rd_pin() {
         lde e15, #YV
-        x03.agu A18, A0, #RS_RH, #0, A0
-        x03.agu A19, A0, #RS_RL, #0, A0
-        x03.agu A20, A0, #RS_VH, #0, A0
-        x03.agu A21, A0, #RS_VL, #0, A0
-        x03.agu A22, A0, #RS_REM, #0, A0
-        x03.agu A23, A0, #RS_OFFS, #0, A0
-        x03.agu A24, A0, #RS_STOR, #0, A0
-        x03.agu A25, A0, #RS_NBT, #0, A0
-        x03.agu A26, A0, #RS_RET, #0, A0
-        x03.agu A27, A0, #RS_EH, #0, A0
-        x03.agu A28, A0, #RS_EL, #0, A0
-        x03.agu A29, A0, #RS_K, #0, A0
-        x03.agu A30, A0, #RS_EBIT, #0, A0
+        lda A18, #RS_RH
+        lda A19, #RS_RL
+        lda A20, #RS_VH
+        lda A21, #RS_VL
+        lda A22, #RS_REM
+        lda A23, #RS_OFFS
+        lda A24, #RS_STOR
+        lda A25, #RS_NBT
+        lda A26, #RS_RET
+        lda A27, #RS_EH
+        lda A28, #RS_EL
+        lda A29, #RS_K
+        lda A30, #RS_EBIT
 }
 
-; s = X:[addr] and X:[addr] = s, through A3 (four syllables each, for words without a pin).
+; s = X:[addr] and X:[addr] = s, through A3 (lda: two syllables each, for words without a pin).
 .macro xget(s, addr) {
-        x16.aset #1, #addr
+        lda A3, #addr
         dld s, A3, s0, e15
 }
 
 .macro xput(addr, s) {
-        x16.aset #1, #addr
+        lda A3, #addr
         stx A3, s
 }
 
