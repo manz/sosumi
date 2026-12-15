@@ -98,11 +98,25 @@ pub fn build(b: *std.Build) void {
         }),
     });
     const sm1 = b.step("sm1", "Build zig-out/sm1/{aac,mp3,alac,opus}.x17i, the decoders' x17 images");
+    // x17 image reads the sources' .include files from dsp/lib itself: list each as an input,
+    // since a directory argument alone does not rerun the step when a file in it changes
+    var lib_sm: std.ArrayList(std.Build.LazyPath) = .empty;
+    {
+        const io = b.graph.io;
+        var dir = b.root.root_dir.handle.openDir(io, b.pathJoin(&.{ b.root.sub_path, "dsp/lib" }), .{ .iterate = true }) catch @panic("dsp/lib");
+        defer dir.close(io);
+        var it = dir.iterate();
+        while (it.next(io) catch @panic("dsp/lib")) |e| {
+            if (e.kind == .file and std.mem.endsWith(u8, e.name, ".sm"))
+                lib_sm.append(b.allocator, b.path(b.fmt("dsp/lib/{s}", .{e.name}))) catch @panic("OOM");
+        }
+    }
     for ([_][]const u8{ "aac", "mp3", "alac", "opus" }) |codec| {
         const gen = b.addRunArtifact(sm1image);
         gen.addArg(codec);
         gen.addDirectoryArg(b.path("dsp/lib"));
         const img = b.addRunArtifact(x17.artifact("x17"));
+        for (lib_sm.items) |f| img.addFileInput(f);
         img.addArgs(&.{ "image", "-o" });
         const x17i = img.addOutputFileArg(b.fmt("{s}.x17i", .{codec}));
         img.addArg("-g");
