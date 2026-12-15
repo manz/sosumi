@@ -2033,7 +2033,7 @@ skt_s2: alu s1, s3, s0, #OP_ADD
         nop()                   ; (delay slot)
         ldi s7, #23
         alu s8, s7, s1, #ASR
-        alu s8, s3, s8, #OP_SUB ; 0 when it fits 32 bits
+        alu s8, s12, s8, #OP_SUB ; 0 when it fits 32 bits
         ptst p3, s0, #EQ8, #PTST
         jmp #IF_NOT, #3, skt_no
         nop()                   ; (delay slot)
@@ -2247,21 +2247,25 @@ tp:     x16.mul s4, s2, s3, #1  ; floor(c (l << 7) / 2^23)
 }
 
 ; Each of the s15 values at X:[A13] (h) and X:[A13 + DL] (l << 7) times the two-word Y:[W]:
-; smulww through sk_mul_sub. Uses s1..s13, A11, A13.
+; smulww through sk_mul_sub, which keeps W in s3, s4. Uses s1..s13, A11, A13.
 .macro sk_scale(DL, W) {
+        ld2k(s3, s4, W, s5)
 ss:     dld s1, A13, s0, e15
         x03.agu A11, A13, #DL, #0, A0
         dld s2, A11, s0, e15
-        ldi s3, #7
-        alu s2, s3, s2, #ASR
-        ld2k(s3, s4, W, s5)
+        ldi s5, #7
+        alu s2, s5, s2, #ASR
         mul2(1, 0)
         stx A13, s1
-        ldi s3, #-7
-        alu s2, s3, s2, #ASR
+        ldi s5, #-7
+        alu s2, s5, s2, #ASR
         stx A11, s2
-        x03.agu A13, A13, #1, #0, A0
-        sk_next(ss)
+        alu s15, s15, s14, #OP_SUB
+        alu s12, s15, s0, #OP_ADD
+        ptst p3, s0, #LE12, #PTST
+        jmp #IF_NOT, #3, ss
+        x03.agu A13, A13, #1, #0, A0 ; (delay slot)
+        nop()                   ; (delay slot)
 }
 
 ; core.zig decode: the excitation, the long-term and short-term synthesis filters, the gain, into
