@@ -217,12 +217,9 @@ put:    ys(OPK_NF)
         celt_ac()
         celt_dnm()
         celt_post()
-        syn_shift()
         xget(s3, XD_E)
         ys(SV_E)
-        syn_imdct()
-        syn_clamp()
-        syn_deemph()
+        celt_synth()
         ldi s3, #ST_CELT
         ys(OPK_ST)
 noc:
