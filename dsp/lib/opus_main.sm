@@ -1,0 +1,284 @@
+; Twin: ref/opus/decoder.zig, packet.zig (RFC 6716 3, 4.5); specs/opus.md "sm1 program".
+; The decoder pass's main code, at the program's level rather than as a macro: its labels stay
+; global, so the far blocks (lib/opus_op.sm FAR_ROW, dsp/opus_player.zig far_blocks) can jump
+; back to them. Included once, after opus_main's pins; ends at the halt.
+
+; One packet: read it, frame it; until the decoders are in, every packet is silence of its
+; length (at most a slot: 1920 samples), mono.
+        pk_read()
+        yld(s4, OPK_ST)
+        ptst p3, s0, #EQ4, #PTST
+        jmp #IF_NOT, #3, om_bad
+        nop()
+        nop()
+        yld(s4, OPK_LEN)
+        ptst p3, s0, #LE4, #PTST ; empty: invalid
+        jmp #IF_NOT, #3, om_some
+        nop()
+        nop()
+        ldi s3, #ST_BAD
+        jmp #ALWAYS, #0, om_bad
+        ys(OPK_ST)              ; (delay slots)
+om_some:
+        pk_toc(s1)
+        alu s3, s1, s0, #OP_ADD
+        ys(OPK_TOC)
+        pk_fs()
+        yld(s1, OPK_TOC)
+        pk_nf()
+        yld(s4, OPK_NF)
+        ptst p3, s0, #LE4, #PTST
+        jmp #IF_NOT, #3, om_valid
+        nop()
+        nop()
+        ldi s3, #ST_BAD
+        jmp #ALWAYS, #0, om_bad
+        ys(OPK_ST)              ; (delay slots)
+om_valid:  ldi s3, #ST_SKIP
+        ys(OPK_ST)
+; The packet's frames (RFC 6716 3.2), code 0 so far: one frame from byte 1 through op_frame
+; (lib/opus_op.sm), when this build decodes it: mono, SILK up to a slot (40 ms), hybrid, CELT of
+; 20 ms. OPK_ST is ST_DEC then. A frame of one byte or none is silence (no PLC).
+        yld(s1, OPK_TOC)
+        op_mode()
+        yld(s1, OPK_TOC)
+        ldi s4, #4
+        x18.and s4, s1, s4
+        ptst p3, s0, #EQ4, #PTST ; stereo: not yet
+        jmp #IF_NOT, #3, om_noc
+        ldi s4, #3              ; (delay slot)
+        x18.and s4, s1, s4      ; (delay slot) code
+        ptst p3, s0, #EQ4, #PTST
+        jmp #IF_NOT, #3, om_noc
+        yld(s2, OPK_FS)         ; (delay slots)
+        ldi s3, #OUT_LEN
+        alu s4, s3, s2, #OP_SUB
+        ptst p3, s0, #LT4, #PTST ; past the slot
+        jmp #3, #3, om_noc
+        yld(s4, OP_MODE)        ; (delay slots)
+        ldi s3, #2
+        alu s4, s4, s3, #OP_SUB
+        ptst p3, s0, #EQ4, #PTST
+        jmp #IF_NOT, #3, om_nocl
+        ldi s3, #960            ; (delay slot)
+        alu s4, s2, s3, #OP_SUB ; (delay slot)
+        ptst p3, s0, #EQ4, #PTST ; CELT: 20 ms only, so far
+        jmp #IF_NOT, #3, om_noc
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+om_nocl:   yld(s3, OPK_LEN)
+        alu s3, s3, s14, #OP_SUB
+        alu s4, s3, s14, #OP_SUB
+        ptst p3, s0, #LE4, #PTST ; one byte or none: silence
+        jmp #3, #3, om_noc
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        ys(OP_FLEN)
+        alu s3, s14, s0, #OP_ADD
+        ys(OP_FB)
+        ldi s3, #OUT
+        ys(OP_FOUT)
+; One frame (decoder.zig decodeFrame), mono: OP_FLEN (> 1) bytes from byte OP_FB of the
+; packet, OPK_FS samples into Y:OP_FOUT. OP_MODE, OP_BW set.
+        op_trans()
+        yld(s3, OP_FLEN)
+        ys(CL_LEN)
+        stx A24, s3             ; storage
+        yld(s3, OP_FB)
+        xput(RS_FB, s3)
+        call(rd_init_sub)
+        ldi s3, #0
+        ys(OP_RED)
+        ys(OP_C2S)
+        ys(OP_RB)
+        yld(s4, OP_MODE)
+        ldi s3, #2
+        alu s4, s4, s3, #OP_SUB
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, om_ofcelt      ; CELT only
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+; SILK over the frame (RFC 6716 4.2): silk_reset after CELT or before any frame; the internal
+; rate by the bandwidth (8, 12, 16 kHz; 16 in hybrid); payload_ms = max(10, the frame's ms);
+; silk_decode's calls store from OP_FOUT on.
+        yld(s4, OP_PM)
+        ldi s3, #2
+        alu s4, s4, s3, #OP_SUB
+        ptst p3, s0, #LT4, #PTST
+        jmp #3, #3, om_oskr        ; prev SILK or hybrid: no reset
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        silk_reset()
+om_oskr:   yld(s1, OP_BW)
+        ldi s2, #2
+        smin(s1, s2)
+        yld(s4, OP_MODE)
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, om_osks
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        ldi s1, #2              ; hybrid: 16 kHz
+om_osks:   alu s1, s1, s1, #OP_ADD
+        alu s1, s1, s1, #OP_ADD
+        ldi s2, #8
+        alu s3, s1, s2, #OP_ADD ; 8 + 4 min(bw, 2)
+        ys(SK_RATE)
+        yld(s1, OPK_FS)
+        ldi s2, #1366
+        x18.mpy s3, s4, s1, s2
+        ldi s2, #16
+        alu s3, s2, s3, #ASR    ; fs / 48 (fs 480 .. 2880)
+        ys(SK_PMS)
+        ldi s3, #1
+        ys(SK_FIRST)
+        ldi s3, #0
+        ys(OP_DEC)
+om_osl:    yld(s1, OP_FOUT)
+        yld(s2, OP_DEC)
+        alu s3, s1, s2, #OP_ADD
+        ys(SK_OUTA)
+        ; silk_decode (lib/opus_silk.sm), its set-up and resampler far
+        jmp #ALWAYS, #0, far_sksetup
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+far_sksetup_ret:
+        silk_entropy()
+        silk_params()
+        silk_core()
+        silk_resample()
+        yget(s1, SK_NFD)
+        alu s1, s1, s14, #OP_ADD
+        yput(SK_NFD, s1)
+        ldi s3, #0
+        ys(SK_FIRST)
+        yld(s1, SK_PMS)
+        ldi s2, #10
+        alu s4, s1, s2, #OP_SUB
+        ptst p3, s0, #EQ4, #PTST
+        jmp #IF_NOT, #3, om_osln
+        ldi s3, #960            ; (delay slot)
+        nop()                   ; (delay slot)
+        ldi s3, #480
+om_osln:   yld(s1, OP_DEC)
+        alu s3, s1, s3, #OP_ADD
+        ys(OP_DEC)
+        yld(s4, OPK_FS)
+        alu s4, s3, s4, #OP_SUB
+        ptst p3, s0, #LT4, #PTST
+        jmp #3, #3, om_osl
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        op_redflag()
+om_ofcelt:
+        ; CELT's part (decoder.zig decodeFrame, after the flags): the end band by the
+        ; bandwidth; with SILK, CELT from band 17 adding onto SILK's samples; CELT after another
+        ; mode (and no redundancy before) from a reset
+        yld(s1, OP_BW)
+        ldi s2, #OP_ENDT - 1
+        alu s1, s1, s2, #OP_ADD
+        ealu e6, s1, #1, #5
+        ldy s3, e6
+        ys(CL_END)
+        yld(s4, OP_MODE)
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, om_ocdone   ; SILK only
+        ldi s3, #0              ; (delay slot)
+        ldi s5, #2              ; (delay slot)
+        alu s4, s4, s5, #OP_SUB
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, om_ocst
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        ldi s3, #17
+om_ocst: ys(CL_START)
+        ldi s5, #23
+        alu s3, s5, s4, #ASR    ; SV_ACC: -1 with SILK (mode - 2 < 0), else 0
+        ys(SV_ACC)
+        yld(s3, OP_FOUT)
+        ys(SV_OUT)
+        yld(s1, OP_PM)
+        ldi s2, #3
+        alu s4, s1, s2, #OP_SUB
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, om_ocgo     ; no prev_mode
+        yld(s2, OP_MODE)        ; (delay slots)
+        alu s4, s1, s2, #OP_SUB
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, om_ocgo
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        yld(s4, OP_PRED)
+        ptst p3, s0, #EQ4, #PTST
+        jmp #IF_NOT, #3, om_ocgo
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        jmp #ALWAYS, #0, far_creset
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+far_creset_ret:
+om_ocgo: ldi s3, #3
+        ys(CL_LM)               ; 20 ms (LM 3); other sizes: opus-lm
+        ; the CELT frame (RFC 6716 4.3; ref/opus/celt/decoder.zig `decode`), its cold blocks far
+        celt_front()
+        celt_side()
+        celt_alloc()
+        celt_fine()
+        celt_bands()
+        celt_final()
+        celt_ac()
+        celt_dnm()
+        celt_post()
+        xget(s3, XD_E)
+        ys(SV_E)
+        ; celt_synth (lib/opus_syn.sm), from the clamp on far
+        syn_shift()
+        syn_imdct()
+        jmp #ALWAYS, #0, far_synth
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+far_synth_ret:
+om_ocdone:
+        op_fades()
+        yld(s3, OP_MODE)
+        ys(OP_PM)
+        yld(s1, OP_C2S)
+        yld(s3, OP_RED)
+        alu s3, s3, s1, #OP_SUB
+        relu(s3)
+        ys(OP_PRED)             ; redundancy and not celt_to_silk
+        ldi s3, #ST_DEC
+        ys(OPK_ST)
+om_noc:
+
+        ; n = frame size x frames, at most a slot
+        yld(s5, OPK_FS)
+        yld(s6, OPK_NF)
+        ldi s7, #0
+om_mul:    alu s7, s7, s5, #OP_ADD
+        alu s6, s6, s14, #OP_SUB
+        alu s4, s6, s0, #OP_ADD
+        ptst p3, s0, #LE4, #PTST
+        jmp #IF_NOT, #3, om_mul
+        nop()
+        nop()
+        ldi s4, #OUT_LEN
+        alu s4, s4, s7, #OP_SUB
+        ptst p3, s0, #LT4, #PTST
+        jmp #IF_NOT, #3, om_out
+        nop()
+        nop()
+om_bad:    ldi s7, #960            ; 20 ms
+om_out:    alu s3, s7, s0, #OP_ADD
+        ys(OPK_N)               ; mono: a unit a sample
+        alu s3, s7, s0, #OP_ADD
+        yld(s4, OPK_ST)
+        ldi s3, #ST_DEC
+        alu s4, s4, s3, #OP_SUB
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, om_pcm         ; the frames wrote the slot
+        nop()
+        nop()
+        out_zero()
+om_pcm:
+        yld(s7, OPK_N)
+        ring_publish1()

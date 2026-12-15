@@ -46,6 +46,9 @@ pub const libs = [_]struct { path: []const u8, text: []const u8 }{
     .{ .path = "lib/opus.sm", .text = @embedFile("lib/opus.sm") },
     .{ .path = "lib/opus_silk.sm", .text = @embedFile("lib/opus_silk.sm") },
     .{ .path = "lib/opus_silks.sm", .text = @embedFile("lib/opus_silks.sm") },
+    .{ .path = "lib/opus_op.sm", .text = @embedFile("lib/opus_op.sm") },
+    .{ .path = "lib/opus_ops.sm", .text = @embedFile("lib/opus_ops.sm") },
+    .{ .path = "lib/opus_main.sm", .text = @embedFile("lib/opus_main.sm") },
 };
 
 fn load(ctx: ?*anyopaque, gpa: std.mem.Allocator, path: []const u8) anyerror!?[]u8 {
@@ -67,7 +70,7 @@ pub fn assembleImage(gpa: std.mem.Allocator, src: []const u8) !asm_mod.Program {
     return switch (try asm_mod.assembleProgram(gpa, src, .{ .path = "t.sm", .loader = .{ .load = load } })) {
         .ok => |p| p,
         .err => |fe| {
-            std.debug.print("line {d}: {s}\n", .{ fe.line, fe.lineText() });
+            std.debug.print("line {d}: {s}: {s}\n", .{ fe.line, fe.lineText(), fe.diag.msg_buf[0..fe.diag.msg_len] });
             return error.Assemble;
         },
     };
@@ -78,7 +81,7 @@ pub fn assembleSites(gpa: std.mem.Allocator, src: []const u8, sites: ?*std.Array
     return switch (try asm_mod.assembleFileWith(gpa, src, .{ .path = "t.sm", .loader = .{ .load = load }, .sites = sites })) {
         .ok => |p| p,
         .err => |fe| {
-            std.debug.print("line {d}: {s}\n", .{ fe.line, fe.lineText() });
+            std.debug.print("line {d}: {s}: {s}\n", .{ fe.line, fe.lineText(), fe.diag.msg_buf[0..fe.diag.msg_len] });
             return error.Assemble;
         },
     };

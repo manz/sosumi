@@ -1,0 +1,67 @@
+; opus_op.sm's leaves: included once, after the program's last halt. Each may use s1..s13,
+; A2, A3, e6..e8, p3; keeps s14 = 1 and s15.
+
+; Y:s6 .. s6 + s7 - 1 = 0 (s7 >= 1).
+op_zero_sub:
+        alu s3, s6, s14, #OP_SUB
+        ealu e7, s3, #1, #5
+        ldi s3, #0
+ozl:    alu s7, s7, s14, #OP_SUB
+        alu s4, s7, s0, #OP_ADD
+        ptst p3, s0, #LE4, #PTST
+        jmp #IF_NOT, #3, ozl
+        x17.styi e7, #3, #0, e7 ; (delay slot)
+        nop()                   ; (delay slot)
+        retx()
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+
+; Y:s6 .. s6 + s8 - 1 = Y:s7 .. (s8 >= 1).
+op_copy_sub:
+        alu s3, s7, s14, #OP_SUB
+        ealu e6, s3, #1, #5
+        alu s3, s6, s14, #OP_SUB
+        ealu e7, s3, #1, #5
+ocl:    ldy s3, e6
+        x18.eagu e6, e6, #AGU_INC
+        alu s8, s8, s14, #OP_SUB
+        alu s4, s8, s0, #OP_ADD
+        ptst p3, s0, #LE4, #PTST
+        jmp #IF_NOT, #3, ocl
+        x17.styi e7, #3, #0, e7 ; (delay slot)
+        nop()                   ; (delay slot)
+        retx()
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+
+; smoothFade over 2.5 ms (decoder.zig): Y:s8 + i = (w in2 + (32767 - w) in1) >> 15, in1 at
+; Y:s6, in2 at Y:s7 (s8 may be s7), w = window[i]^2 >> 31 (X:XF holds w << 8): two x18.macf
+; of the weights << 8, so hi is the sum over 2^15, exact.
+op_fade_sub:
+        alu s3, s6, s14, #OP_SUB
+        ealu e6, s3, #1, #5
+        alu s3, s7, s14, #OP_SUB
+        ealu e8, s3, #1, #5
+        alu s3, s8, s14, #OP_SUB
+        ealu e7, s3, #1, #5
+        lda A2, #XF
+        ldi s9, #32767
+        ldi s4, #-8
+        alu s9, s4, s9, #ASR    ; 32767 << 8
+        ldi s12, #120
+ofl:    ldy s1, e6              ; in1
+        x18.eagu e6, e6, #AGU_INC
+        ldy s2, e8              ; in2
+        x18.eagu e8, e8, #AGU_INC
+        pk(s4, A2, s0, s0, s0, 0, s0, s0, 0, 0) ; w << 8
+        alu s5, s9, s4, #OP_SUB
+        x18.macf s3, #5, s4, s2, s0, s0, s11
+        x18.macf s3, #5, s5, s1, s3, s11, s11
+        alu s12, s12, s14, #OP_SUB
+        ptst p3, s0, #LE12, #PTST
+        jmp #IF_NOT, #3, ofl
+        x17.styi e7, #3, #0, e7 ; (delay slot)
+        nop()                   ; (delay slot)
+        retx()
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)

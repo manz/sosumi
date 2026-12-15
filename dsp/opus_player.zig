@@ -30,6 +30,11 @@ pub const Player = struct {
         return p;
     }
 
+    /// Counts the bundles run at each syllable into `counts` (dspplay --profile).
+    pub fn profile(self: *Player, counts: []u64) void {
+        self.host.state.profile = counts;
+    }
+
     pub fn deinit(self: *Player) void {
         self.host.deinit();
     }
@@ -47,21 +52,37 @@ pub const Player = struct {
 
 /// The decoder pass assembled from dsp/lib (caller frees).
 pub fn assembleProgram(gpa: std.mem.Allocator) ![]u32 {
+    return programSites(gpa, null);
+}
+
+/// `assembleProgram`, also listing where each bundle came from when `sites` is set.
+pub fn programSites(gpa: std.mem.Allocator, sites: ?*std.ArrayList(h.Site)) ![]u32 {
     var src: std.Io.Writer.Allocating = .init(gpa);
     defer src.deinit();
     try program(&src.writer, "lib");
-    return h.assemble(gpa, src.written());
+    return h.assembleSites(gpa, src.written(), sites);
 }
 const syn = @import("opus_syn.zig");
 
-/// The mono podcast map (specs/opus.md, "Host contract"; facts 1185, 1186, 1188): X 0..0x247F
-/// in 4-byte cells, Y 0..0x2FFF in 2-byte cells (SRAM 0x18000..0x1DFFF), X 0x2000.. above it
-/// at 0x1E000; the SRAM from 0x1F200 (Y 0x3900..) stays spare for a P window (fact 1195).
+/// The mono podcast map (specs/opus.md, "Memory map"; facts 1185, 1186, 1188, 1195). P past
+/// q0x3FFF is striped over the SRAM's upper four 16 KB quarters, a lane each (x17 memmap
+/// pSramByte), so code there needs the same bytes free in all four: offsets 0x3A00..0x3EFF
+/// (q0x7A00..0x7EFF, 1,280 syllables, the far code). X 0..0x21FF (4-byte cells) and Y
+/// 0..0x2FFF (2-byte) fill the quarters below that, Y 0 at 0x18000 for the host's ring.
 pub const map_lines = [_][]const u8{
-    "x address=0000-1fff base=0x10000",
-    "x address=2000-247f base=0x1e000",
-    "y address=0000-2fff",
+    "p address=0000-3fff entry=0",
+    "p address=7a00-7eff entry=1",
+    "x address=0000-0e7f base=0x10000",
+    "x address=0e80-1cff base=0x14000",
+    "x address=1d00-21ff base=0x1e600",
+    "y address=0000-1cff base=0x18000",
+    "y address=1d00-2fff base=0x1c000",
 };
+
+/// The far code's first row (q0x7A00), opus_op.sm's FAR_ROW.
+pub const far_row = 0x1E80;
+/// Its syllables, to q0x7EFF.
+pub const far_len = 0x7F00 - 4 * far_row;
 
 /// The descriptor table of `map_lines`, as x17 compiles them.
 pub fn monoTable() memmap.Table {
@@ -79,7 +100,7 @@ pub fn monoTable() memmap.Table {
 pub const host_len = 0xFD86;
 
 /// The libraries the decoder pass includes, in order.
-pub const libs = [_][]const u8{ "bitcore", "stream", "mem", "ring", "opus_map", "opus_rd", "opus_celt", "opus_side", "opus_alloc", "opus_fine", "opus_pvq", "opus_vq", "opus_bands", "opus_syn", "opus_mdct", "opus" };
+pub const libs = [_][]const u8{ "bitcore", "stream", "mem", "ring", "opus_map", "opus_rd", "opus_celt", "opus_side", "opus_alloc", "opus_fine", "opus_pvq", "opus_vq", "opus_bands", "opus_syn", "opus_mdct", "opus_silk", "opus_op", "opus" };
 
 /// ec_tell_frac's thresholds (RFC 6716 4.1.6, libopus entcode.c).
 pub const tell_corr = [8]i32{ 35733, 38967, 42495, 46340, 50535, 55109, 60097, 65535 };
@@ -142,6 +163,10 @@ pub fn stage(st: *h.emu.State, gpa: std.mem.Allocator) !void {
     // the synthesis: the IMDCT's tables and descriptors (opus_syn.zig)
     try syn.stage(st, gpa);
     try @import("silk_stage.zig").stage(st, gpa);
+    // the Opus layer (opus_op.sm): no frame before, CELT's end band by bandwidth
+    try h.putY(st, gpa, map.at("OP_PM"), 3);
+    try h.putY(st, gpa, map.at("OP_PRED"), 0);
+    for ([5]i32{ 13, 17, 17, 19, 21 }, 0..) |v, k| try h.putY(st, gpa, map.at("OP_ENDT") + @as(u32, @intCast(k)), v);
 }
 
 const exp2_table8 = [8]i32{ 16384, 17866, 19483, 21247, 23170, 25267, 27554, 30048 };
@@ -156,20 +181,60 @@ fn putBytes(st: *h.emu.State, gpa: std.mem.Allocator, at: u32, bytes: []const u8
 /// The program's decoder pass.
 pub fn program(w: *std.Io.Writer, lib: []const u8) !void {
     for (libs) |f| try w.print(".include \"{s}/{s}.sm\"\n", .{ lib, f });
+    // the leaves first, so that every call's target stays within x00.ctl's 14 bits of
+    // dsp_entry; the main code after them
     try w.writeAll(
         \\dsp_entry:
         \\        stream_on_at(OPUS_ON)
         \\        ldi s14, #1
+        \\        jmp #ALWAYS, #0, opus_main
+        \\        nop()
+        \\        nop()
+        \\
+    );
+    for (leaves) |f| try w.print(".include \"{s}/{s}.sm\"\n", .{ lib, f });
+    try w.writeAll(
+        \\opus_main:
         \\        rd_pin()
         \\        cl_pin()
-        \\        opus_packet()
+        \\
+    );
+    try w.print(".include \"{s}/opus_main.sm\"\n", .{lib});
+    try w.writeAll(
         \\        x17.halt
         \\
     );
-    try w.print(".include \"{s}/opus_rds.sm\"\n", .{lib});
-    try w.print(".include \"{s}/opus_cls.sm\"\n", .{lib});
-    try w.print(".include \"{s}/opus_bls.sm\"\n", .{lib});
+    try w.writeAll(far_blocks);
 }
+
+/// The far code (opus_op.sm FAR_ROW, map_lines' second P window): cold blocks run once a
+/// frame, call-free (no call or return crosses into far code), each entered by a jmp from
+/// lib/opus_main.sm and jumping back to the label after its site.
+pub const far_blocks =
+    \\        .org FAR_ROW
+    \\far_synth:
+    \\        syn_clamp()
+    \\        syn_post()
+    \\        syn_deemph()
+    \\        cl_pin_a4()
+    \\        jmp #ALWAYS, #0, far_synth_ret
+    \\        nop()
+    \\        nop()
+    \\far_sksetup:
+    \\        silk_setup()
+    \\        jmp #ALWAYS, #0, far_sksetup_ret
+    \\        nop()
+    \\        nop()
+    \\far_creset:
+    \\        celt_reset()
+    \\        jmp #ALWAYS, #0, far_creset_ret
+    \\        nop()
+    \\        nop()
+    \\
+;
+
+/// The leaves the decoder pass places after its entry, ahead of the main code.
+pub const leaves = [_][]const u8{ "opus_rds", "opus_cls", "opus_bls", "opus_silks", "opus_ops" };
 
 /// opus_packet's x17 image source: the init pass, then the decoder pass, its libraries from
 /// `lib` (dsp/lib).

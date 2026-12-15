@@ -423,10 +423,24 @@ fn playOpus(gpa: std.mem.Allocator, w: *std.Io.Writer, file: []const u8, mode: M
     std.debug.print("Opus, {d} packets\n", .{pkts.items.len});
     const check = mode == .check;
     if (mode == .play) std.debug.print("play: | ffplay -nodisp -autoexit -f s16le -ar 48000 -ch_layout stereo -\n", .{});
-    const prog = try dsp.opus.assembleProgram(gpa);
+    var prof: Profile = .{};
+    defer prof.deinit(gpa);
+    const prog = try dsp.opus.programSites(gpa, if (mode == .profile) &prof.sites else null);
+    {
+        // the main code below the far rows, and the far code (dsp/opus_player.zig map_lines)
+        const far_q = 4 * dsp.opus.far_row;
+        var low: usize = @min(prog.len, far_q);
+        while (low > 0 and prog[low - 1] == 0) low -= 1;
+        std.debug.print("decoder pass: {d} syllables low (of 16,128 from q0x100), {d} far (of 1,280)\n", .{ low, prog.len -| far_q });
+    }
     defer gpa.free(prog);
     var player = try dsp.opus.Player.init(gpa, prog);
     defer player.deinit();
+    if (mode == .profile) {
+        prof.counts = try gpa.alloc(u64, prog.len);
+        @memset(prof.counts, 0);
+        player.profile(prof.counts);
+    }
     const twin = try gpa.create(opus.decoder.Decoder);
     defer gpa.destroy(twin);
     twin.* = opus.decoder.Decoder.init(1);
@@ -452,11 +466,20 @@ fn playOpus(gpa: std.mem.Allocator, w: *std.Io.Writer, file: []const u8, mode: M
                 t.bad += 1;
                 continue;
             }
+            var first: ?usize = null;
+            var last: usize = 0;
+            var count: usize = 0;
+            var max: u32 = 0;
             for (0..n) |j| if (pcm[j] != want[j]) {
-                if (t.bad < 20) std.debug.print("packet {d}: sample {d} want {d} got {d}\n", .{ k, j, want[j], pcm[j] });
-                t.bad += 1;
-                break;
+                if (first == null) first = j;
+                last = j;
+                count += 1;
+                max = @max(max, @abs(@as(i32, pcm[j]) - want[j]));
             };
+            if (first) |j| {
+                if (t.bad < 20) std.debug.print("packet {d} (TOC 0x{x:0>2}, {d} bytes): sample {d} want {d} got {d}; {d} differ in [{d}, {d}], up to {d}\n", .{ k, pkt[0], pkt.len, j, want[j], pcm[j], count, j, last, max });
+                t.bad += 1;
+            }
             continue;
         }
         if (mode == .profile) continue;
@@ -464,6 +487,7 @@ fn playOpus(gpa: std.mem.Allocator, w: *std.Io.Writer, file: []const u8, mode: M
     }
     std.debug.print("worst packet {d} ({d} bytes)\n", .{ worst_k, pkts.items[worst_k].len });
     t.report(48000, check, "ref/opus");
+    if (mode == .profile) try prof.report(gpa, t.packets, profile_rows);
 }
 
 fn playMp3(gpa: std.mem.Allocator, w: *std.Io.Writer, file: []const u8, mode: Mode) !void {

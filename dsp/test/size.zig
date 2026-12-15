@@ -40,11 +40,17 @@ test "opus_packet fits program memory" {
     const gpa = std.testing.allocator;
     var src: std.Io.Writer.Allocating = .init(gpa);
     defer src.deinit();
-    try @import("../opus_player.zig").program(&src.writer, "lib");
+    const player = @import("../opus_player.zig");
+    try player.program(&src.writer, "lib");
     const prog = try h.assemble(gpa, src.written());
     defer gpa.free(prog);
-    std.testing.expect(prog.len <= budget) catch |e| {
-        std.log.err("opus_packet: {d} syllables", .{prog.len});
+    // the main code below the far rows (dsp/opus_player.zig map_lines), the far code from them
+    const far_q = 4 * player.far_row;
+    var low: usize = @min(prog.len, far_q);
+    while (low > 0 and prog[low - 1] == 0) low -= 1;
+    const far = prog.len -| far_q;
+    std.testing.expect(low <= budget and far <= player.far_len) catch |e| {
+        std.log.err("opus_packet: {d} syllables low, {d} far", .{ low, far });
         return e;
     };
 }
