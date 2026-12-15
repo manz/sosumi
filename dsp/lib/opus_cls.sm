@@ -2,14 +2,21 @@
 ; (after the program's last halt, beside lib/opus_rds.sm): called from CELT's main code like
 ; the range decoder's, never from another leaf. Needs lib/opus_rd.sm (callx, retx).
 
-; s1 = s1 / s2 (0 <= s1 < 2^23, 0 < s2), by restoring steps from bit 22 down. Uses s1..s5.
+; s1 = s1 / s2 (0 <= s1 < 2^23, 0 < s2), by restoring steps from k = bitlen(s1) - bitlen(s2)
+; down (x01.norm: 23 - bit length; r < d << (k + 1) there, so the quotient's higher bits are
+; 0). Uses s1..s5.
 cl_udiv_sub:
+        x01.norm s4, s1
+        x01.norm s5, s2
+        alu s5, s5, s4, #OP_SUB ; k
         alu s3, s1, s0, #OP_ADD ; the remainder
-        ldi s1, #0
-        ldi s5, #22             ; k
-cud_k:  alu s4, s5, s3, #ASR    ; r >> k
-        alu s4, s4, s2, #OP_SUB
+        alu s4, s5, s0, #OP_ADD
         ptst p3, s0, #LT4, #PTST
+        jmp #3, #3, cud_x       ; r < d: 0
+        ldi s1, #0              ; (delay slot)
+        alu s4, s5, s3, #ASR    ; (delay slot) r >> k
+        alu s4, s4, s2, #OP_SUB
+cud_k:  ptst p3, s0, #LT4, #PTST
         jmp #3, #3, cud_n
         alu s1, s1, s1, #OP_ADD ; (delay slot) q <<= 1
         alu s4, s0, s5, #OP_SUB ; (delay slot) -k
@@ -20,9 +27,9 @@ cud_n:  alu s5, s5, s14, #OP_SUB
         alu s4, s5, s0, #OP_ADD
         ptst p3, s0, #LT4, #PTST
         jmp #IF_NOT, #3, cud_k
-        nop()
-        nop()
-        retx()
+        alu s4, s5, s3, #ASR    ; (delay slot) the next r >> k
+        alu s4, s4, s2, #OP_SUB ; (delay slot)
+cud_x:  retx()
         nop()                   ; (delay slot)
         nop()                   ; (delay slot)
 

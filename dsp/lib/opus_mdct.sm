@@ -16,11 +16,11 @@
         ldi s10, #0
         ldi s3, #0
         pkf(s1, A, s0, s0, s0, 0, s0, s0, 0, 0, 2, R)
-sc:     x18.una s3, s1, #7, R13, s0
-        pcond p3, R3, A, #30    ; more: A != R3
+        x18.una s3, s1, #7, R13, s0
+sc:     pcond p3, R3, A, #30    ; more: A != R3
         jmp #3, #3, sc
         pkf(s1, A, s0, s0, s0, 10, s10, s3, 2, 31, 2, R) ; (delay slot) next; s10 |= |x|
-        nop()                   ; (delay slot)
+        x18.una s3, s1, #7, R13, s0 ; (delay slot)
 }
 
 ; s11 = 2^23 (0x800000: the macf's low word, unsigned). Uses s4.
