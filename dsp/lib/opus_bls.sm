@@ -20,6 +20,7 @@ qh_c:   amov(A11, s6)
         alu s2, s6, s8, #OP_ADD
         amov(A12, s2)
         alu s5, s10, s0, #OP_ADD
+        alu s12, s5, s14, #OP_SUB ; s5 - 1 more
 qh_j:   dld s1, A11, s0, e15
         dld s2, A12, s0, e15
         alu s3, s1, s2, #OP_ADD
@@ -27,12 +28,10 @@ qh_j:   dld s1, A11, s0, e15
         x16.mul s3, s3, s9, #5
         x16.mul s4, s4, s9, #5
         pksf(3, A11, 0, s0, s0, 0, 2, R8)
-        alu s5, s5, s14, #OP_SUB
-        alu s12, s5, s0, #OP_ADD
         ptst p3, s0, #LE12, #PTST
         jmp #IF_NOT, #3, qh_j
         pksf(4, A12, 0, s0, s0, 0, 2, R8) ; (delay slot)
-        nop()                   ; (delay slot)
+        alu s12, s12, s14, #OP_SUB ; (delay slot)
         alu s11, s11, s14, #OP_SUB
         alu s12, s11, s0, #OP_ADD
         ptst p3, s0, #LE12, #PTST
@@ -90,14 +89,12 @@ qi_p:   x18.mpy s2, s0, s2, s5  ; d n0
 qi_in:  alu s3, s3, s2, #OP_ADD ; interleave: read x + d n0
 qi_go:  amov(A11, s3)
         amov(A12, s1)
-        alu s6, s5, s0, #OP_ADD
+        alu s12, s5, s14, #OP_SUB ; n0 - 1 more
 qi_j:   pkf(s1, A11, s0, s0, s0, 0, s0, s0, 0, 0, 2, R8)
-        alu s6, s6, s14, #OP_SUB
-        alu s12, s6, s0, #OP_ADD
         ptst p3, s0, #LE12, #PTST
         jmp #IF_NOT, #3, qi_j
         pksf(1, A12, 0, s0, s0, 0, 2, R9) ; (delay slot)
-        nop()                   ; (delay slot)
+        alu s12, s12, s14, #OP_SUB ; (delay slot)
         alu s11, s11, s14, #OP_ADD
         alu s12, s11, s8, #OP_SUB
         ptst p3, s0, #LT12, #PTST
@@ -105,18 +102,17 @@ qi_j:   pkf(s1, A11, s0, s0, s0, 0, s0, s0, 0, 0, 2, R8)
         nop()                   ; (delay slot)
         nop()                   ; (delay slot)
         ; back: x[0 .. n0 stride) = T
-        x18.mpy s6, s0, s5, s8
+        x18.mpy s12, s0, s5, s8
         ldi s1, #XIY
         amov(A11, s1)
         yld(s3, QB_SAVE)
         amov(A12, s3)
+        alu s12, s12, s14, #OP_SUB ; n0 stride - 1 more
 qi_b:   pk(s1, A11, s0, s0, s0, 0, s0, s0, 0, 0)
-        alu s6, s6, s14, #OP_SUB
-        alu s12, s6, s0, #OP_ADD
         ptst p3, s0, #LE12, #PTST
         jmp #IF_NOT, #3, qi_b
         pks(1, A12, 0, s0, s0, 0) ; (delay slot)
-        nop()                   ; (delay slot)
+        alu s12, s12, s14, #OP_SUB ; (delay slot)
         retx()
         nop()                   ; (delay slot)
         nop()                   ; (delay slot)
@@ -300,14 +296,13 @@ qb_ener_sub:
         amov(A11, s6)
         ldi s2, #0
         ldi s3, #0
+        alu s12, s5, s14, #OP_SUB ; s5 - 1 more
 qe_l:   pk(s1, A11, s0, s0, s0, 0, s0, s0, 0, 0)
         x18.macf s2, #5, s1, s1, s2, s3, s3
-        alu s5, s5, s14, #OP_SUB
-        alu s12, s5, s0, #OP_ADD
         ptst p3, s0, #LE12, #PTST
         jmp #IF_NOT, #3, qe_l
         nop()                   ; (delay slot)
-        nop()                   ; (delay slot)
+        alu s12, s12, s14, #OP_SUB ; (delay slot)
         ; sum = s2 2^23 + (s3 unsigned) >> 1; e = sum + 1 as (eh, el), el < 2^23
         ldi s9, #-23
         alu s9, s9, s14, #ASR   ; 2^23
@@ -353,15 +348,14 @@ qb_scale_sub:
         alu s8, s2, s8, #ASR
         ldi s2, #14
         alu s9, s9, s2, #OP_SUB
+        alu s12, s10, s14, #OP_SUB ; s10 - 1 more
 qs_l:   dld s1, A11, s0, e15
         alu s1, s9, s1, #ASR
         x16.mul s1, s1, s8, #5
-        alu s10, s10, s14, #OP_SUB
-        alu s12, s10, s0, #OP_ADD
         ptst p3, s0, #LE12, #PTST
         jmp #IF_NOT, #3, qs_l
         pks(1, A11, 0, s0, s0, 0) ; (delay slot)
-        nop()                   ; (delay slot)
+        alu s12, s12, s14, #OP_SUB ; (delay slot)
         retx()
         nop()                   ; (delay slot)
         nop()                   ; (delay slot)
@@ -466,15 +460,14 @@ qd_nz:  alu s4, s11, s0, #OP_ADD
         alu s2, s0, s2, #OP_SUB
         alu s8, s2, s8, #ASR    ; g << gs
         alu s11, s0, s11, #OP_SUB
+        alu s12, s10, s14, #OP_SUB ; s10 - 1 more
 qd_l:   dld s1, A11, s0, e15
         alu s1, s11, s1, #ASR
         x16.mul s1, s1, s8, #5
-        alu s10, s10, s14, #OP_SUB
-        alu s12, s10, s0, #OP_ADD
         ptst p3, s0, #LE12, #PTST
         jmp #IF_NOT, #3, qd_l
         pks(1, A11, 0, s0, s0, 0) ; (delay slot)
-        nop()                   ; (delay slot)
+        alu s12, s12, s14, #OP_SUB ; (delay slot)
         retx()
         nop()                   ; (delay slot)
         nop()                   ; (delay slot)
@@ -484,15 +477,14 @@ qd_m:   ldi s1, #24
         alu s7, s1, s14, #ASR   ; 2^(rel - 24)
         ldi s1, #23
         alu s9, s9, s1, #OP_SUB ; rel - 23
+        alu s12, s10, s14, #OP_SUB ; s10 - 1 more
 qd_ml:  dld s1, A11, s0, e15
         x18.macf s3, #5, s1, s8, s7, s0, s13
         alu s3, s9, s3, #ASR
-        alu s10, s10, s14, #OP_SUB
-        alu s12, s10, s0, #OP_ADD
         ptst p3, s0, #LE12, #PTST
         jmp #IF_NOT, #3, qd_ml
         pks(3, A11, 0, s0, s0, 0) ; (delay slot)
-        nop()                   ; (delay slot)
+        alu s12, s12, s14, #OP_SUB ; (delay slot)
         retx()
         nop()                   ; (delay slot)
         nop()                   ; (delay slot)
