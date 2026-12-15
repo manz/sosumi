@@ -465,10 +465,8 @@ blk:    yld(s13, SV_BP)
         nop()                   ; (delay slot)
 }
 
-; SIG_SAT: decode_mem[2048 - N, 2048) clamped to +-S, S = 4687500 (libopus's 300000000 in Q6). With
-; the sign bit flipped (x = v + 2^23) the order is unsigned, so the clamp is two unsigned mins
-; (handbook "24-bit logic": alu.m 0x2B, m 1): x to 2^23 + S, then z = 2^23 + S - x to 2 S, and
-; v = S - z. opus_syn.sm's comb clamps the same way.
+; SIG_SAT: decode_mem[2048 - N, 2048) clamped to +-S, S = 4687500 (libopus's 300000000 in Q6),
+; as sig_s describes; opus_syn.sm's comb clamps the same way.
 .macro syn_clamp() {
         yacp(A9, SV_A0)
         yacp(A10, SV_A0)
@@ -479,10 +477,11 @@ blk:    yld(s13, SV_BP)
 cl:     pk(s1, A9, s0, s0, s0, 0, s0, s0, 0, 0)
         alu s1, s1, s3, #OP_ADD
         alu.m s1, s1, s13, #0x2B, #1, #0
-        alu s1, s13, s1, #OP_SUB
+        alu s1, s12, s1, #OP_SUB
         alu.m s1, s1, s15, #0x2B, #1, #0
+        alu s1, s12, s1, #OP_SUB
         pcond p3, R3, A9, #30
         jmp #3, #3, cl
-        alu s1, s12, s1, #OP_SUB ; (delay slot)
+        alu s1, s1, s3, #OP_ADD ; (delay slot)
         pks(1, A10, 0, s0, s0, 0) ; (delay slot)
 }

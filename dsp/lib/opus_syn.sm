@@ -15,7 +15,7 @@
 .const XF      = SX + 0x10      ; the comb's cross-fade weight f = window^2 >> 31, << 8, 120 words
 .const TRIG960 = SX + 0x88      ; cos(2 pi (i + 1/8) / 960), i < 480, Q23 (LM 2's long block)
 .const TRIG480 = SX + 0x268     ; the same for 480, i < 240 (LM 1's), to 0x2457
-.const SX_SAT  = SX + 0x358     ; SIG_SAT's S, 2^23 + S, 2 S (sig_s)
+.const SX_SAT  = SX + 0x358     ; SIG_SAT's S, 2^23 + S, 2 S (sig_s reads 2^23 + S)
 
 ; ---- Y ----
 .const YS      = 0x1000
@@ -174,15 +174,15 @@ de:     pk(s1, A9, s0, s0, s0, 0, s0, s0, 0, 0) ; x
         pks(5, A10, 0, s0, s0, 0)
 }
 
-; s12 = S = 4687500 (SIG_SAT in Q6), s13 = 2^23 + S, s15 = 2 S, from X:SX_SAT: SIG_SAT as two
-; unsigned mins on v + 2^23 (handbook "24-bit logic": alu.m 0x2B, m 1). Uses A3.
+; SIG_SAT, S = 4687500 (in Q6), as two unsigned mins on x = v + 2^23 (handbook "24-bit logic":
+; alu.m 0x2B, m 1): x1 = min(x, 2^23 + S), then on its complement min(~x1, 2^23 + S - 1), and v =
+; ~that + 2^23. ~x is -1 - x, the one subtraction no 24-bit x overflows (fact 1209: alu sub
+; saturates). s12 = -1, s13 = 2^23 + S (X:SX_SAT + 1), s15 = 2^23 + S - 1. Uses A3.
 .macro sig_s() {
-        lda A3, #SX_SAT
-        dld s12, A3, s0, e15
         lda A3, #SX_SAT + 1
         dld s13, A3, s0, e15
-        lda A3, #SX_SAT + 2
-        dld s15, A3, s0, e15
+        ldi s12, #-1
+        alu s15, s13, s14, #OP_SUB
 }
 
 ; The comb's tap gains of both sets (J = 0: from, 1: to): X:SX_G + 3J + k = round(g
@@ -332,9 +332,10 @@ sm:     pkf(s2, A10, s0, s0, s0, 3, s11, s0, 0, 0, 2, R0) ; x; s3 = 2^23
         x03.tapa s1, #11, s10, s2, s3, #3, R4
         alu s2, s2, s11, #OP_ADD ; x = v + 2^23: unsigned order
         alu.m s2, s2, s13, #0x2B, #1, #0 ; min(x, 2^23 + S)
-        alu s2, s13, s2, #OP_SUB ; z = 2^23 + S - x
-        alu.m s2, s2, s15, #0x2B, #1, #0 ; min(z, 2 S)
-        alu s2, s12, s2, #OP_SUB ; S - z
+        alu s2, s12, s2, #OP_SUB ; ~x
+        alu.m s2, s2, s15, #0x2B, #1, #0 ; min(~x, 2^23 + S - 1)
+        alu s2, s12, s2, #OP_SUB
+        alu s2, s2, s11, #OP_ADD ; v
         pks(2, A10, 0, s0, s0, 0)
         pcond p3, R3, A10, #30
         jmp #3, #3, sm
@@ -366,9 +367,10 @@ st:     pkf(s2, A10, s0, s0, s0, 3, s11, s0, 0, 0, 2, R0) ; x; s3 = 2^23
         x03.tapa s1, #11, s10, s2, s3, #3, R4
         alu s2, s2, s11, #OP_ADD
         alu.m s2, s2, s13, #0x2B, #1, #0
-        alu s2, s13, s2, #OP_SUB
+        alu s2, s12, s2, #OP_SUB
         alu.m s2, s2, s15, #0x2B, #1, #0
         alu s2, s12, s2, #OP_SUB
+        alu s2, s2, s11, #OP_ADD
         pks(2, A10, 0, s0, s0, 0)
         pcond p3, R3, A10, #30
         jmp #3, #3, st

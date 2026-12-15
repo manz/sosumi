@@ -302,9 +302,8 @@ qe_l:   pk(s1, A11, s0, s0, s0, 0, s0, s0, 0, 0)
         nop()                   ; (delay slot)
         alu s12, s12, s14, #OP_SUB ; (delay slot)
         ; sum = s2 2^23 + (s3 unsigned) >> 1; e = sum + 1 as (eh, el), el < 2^23
-        ldi s9, #-23
-        alu s9, s9, s14, #ASR   ; 2^23
-        alu s10, s9, s14, #OP_SUB ; 0x7FFFFF
+        ldi s10, #-1
+        alu s10, s14, s10, #LSR ; 0x7FFFFF (fact 1209: 2^23 - 1 saturates)
         alu s3, s14, s3, #ASR
         x18.and s3, s3, s10
         alu s3, s3, s14, #OP_ADD

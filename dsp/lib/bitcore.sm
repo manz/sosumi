@@ -13,6 +13,7 @@
 .const SHIFT   = 23
 .const ASR     = 6               ; alu head: b >> a, a negative a shifts left (fact 774)
 .const ASRRS   = 7               ; the same, rounding right, saturating left
+.const LSR     = 8               ; alu head: b >> a, logical (b as unsigned 24 bits)
 .const AGU_INC = 2
 .const PTST    = 0x0B
 ; ptst conditions (reference.md `ptst`, own-ptst-c1-*; c1 = a <= -s4 on silicon, 7 of 7): the b-only rows,
