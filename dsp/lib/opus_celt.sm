@@ -223,9 +223,9 @@ band:   callx(rd_tell_sub)
         ldy s7, e6              ; prob[2i + 1]
         ldi s4, #-7
         alu s6, s4, s6, #ASR
-        ldi s4, #-6
-        alu s7, s4, s7, #ASR
-        call(rd_lap_sub)
+        callx(rd_lap_sub)
+        ldi s4, #-6             ; (delay slot)
+        alu s7, s4, s7, #ASR    ; (delay slot)
         jmp #ALWAYS, #0, have
         nop()
         nop()

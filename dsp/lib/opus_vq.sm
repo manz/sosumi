@@ -246,10 +246,8 @@ s2d:    alu s3, s6, s0, #OP_ADD
         yld(s2, PV_B)
         alu s3, s2, s0, #OP_ADD
         ys(PV_BLK)
-        yld(s1, PV_N)
         callx(cl_udiv_sub)
-        nop()                   ; (delay slot)
-        nop()                   ; (delay slot)
+        yld(s1, PV_N)           ; (delay slot)
         alu s3, s1, s0, #OP_ADD
         ys(PV_LEN)
         yld(s3, PV_XA)

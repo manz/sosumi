@@ -81,11 +81,9 @@ qi_p:   x18.mpy s2, s0, s2, s5  ; d n0
         ldi s1, #XIY            ; (delay slot)
         alu s1, s1, s11, #OP_ADD ; (delay slot) interleave: T + i
         ldi s1, #XIY
-        alu s1, s1, s2, #OP_ADD ; deinterleave: write T + d n0
-        alu s3, s3, s11, #OP_ADD ; read x + i
         jmp #ALWAYS, #0, qi_go
-        nop()                   ; (delay slot)
-        nop()                   ; (delay slot)
+        alu s1, s1, s2, #OP_ADD ; (delay slot) deinterleave: write T + d n0
+        alu s3, s3, s11, #OP_ADD ; (delay slot) read x + i
 qi_in:  alu s3, s3, s2, #OP_ADD ; interleave: read x + d n0
 qi_go:  amy(A11, s3)
         amy(A12, s1)
