@@ -29,4 +29,7 @@ test {
     _ = @import("test/opus_vq.zig");
     _ = @import("test/opus_bands.zig");
     _ = @import("test/opus_syn.zig");
+    _ = @import("test/silk_twin.zig");
+    _ = @import("test/silk_arith.zig");
+    _ = @import("test/silk_sm1.zig");
 }

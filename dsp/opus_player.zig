@@ -54,12 +54,13 @@ pub fn assembleProgram(gpa: std.mem.Allocator) ![]u32 {
 }
 const syn = @import("opus_syn.zig");
 
-/// The mono podcast map (specs/opus.md, "Host contract"; facts 1185, 1188): X 0..0x247F in
-/// 4-byte cells, Y 0..0x25FF in 2-byte cells from the host's ring base.
+/// The mono podcast map (specs/opus.md, "Host contract"; facts 1185, 1186, 1188): X 0..0x247F
+/// in 4-byte cells, Y 0..0x2FFF in 2-byte cells (SRAM 0x18000..0x1DFFF), X 0x2000.. above it
+/// at 0x1E000; the SRAM from 0x1F200 (Y 0x3900..) stays spare for a P window (fact 1195).
 pub const map_lines = [_][]const u8{
     "x address=0000-1fff base=0x10000",
-    "x address=2000-247f base=0x1d000",
-    "y address=0000-25ff",
+    "x address=2000-247f base=0x1e000",
+    "y address=0000-2fff",
 };
 
 /// The descriptor table of `map_lines`, as x17 compiles them.
@@ -140,6 +141,7 @@ pub fn stage(st: *h.emu.State, gpa: std.mem.Allocator) !void {
     std.debug.assert(map.at("YT_EMEANS") + 21 == map.at("YT4_END"));
     // the synthesis: the IMDCT's tables and descriptors (opus_syn.zig)
     try syn.stage(st, gpa);
+    try @import("silk_stage.zig").stage(st, gpa);
 }
 
 const exp2_table8 = [8]i32{ 16384, 17866, 19483, 21247, 23170, 25267, 27554, 30048 };

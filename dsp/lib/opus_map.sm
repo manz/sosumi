@@ -217,7 +217,7 @@
 .const YQS_END = 0x16EA
 .const YT_RCP  = 0x1700         ; floor(2^23 / d) + 1 as >> 12, & 0xFFF at + 2 d, d < 257 (opus_rds.sm)
 
-.const PKT     = 0x2380         ; the packet, two bytes a word, big-endian, to Y's top
+.const PKT     = 0x2C90         ; the packet, two bytes a word, big-endian, above SILK's Y
 .const PKT_MAX = 1280           ; bytes
 .const HOST_LEN = 0xFD86        ; the packet's length in bytes, the host's store before the arm
 
