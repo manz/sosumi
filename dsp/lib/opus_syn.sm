@@ -12,7 +12,7 @@
 .const SX_DEM  = SX             ; de-emphasis memory (preemph_mem), 24-bit
 .const SX_G    = SX + 1         ; the comb's six tap gains of a call (scratch)
 .const SX_K    = SX + 8         ; constants: bfly5's ya.r, yb.r, ya.i, yb.i, -yb.i, -ya.i; bfly3's epi3
-.const XF      = SX + 0x10      ; the comb's cross-fade weight, (window^2 >> 31) << 7, 120 + 1 words
+.const XF      = SX + 0x10      ; the comb's cross-fade weight f = window^2 >> 31, << 8, 120 words
 
 ; ---- Y ----
 .const YS      = 0x1000
@@ -70,7 +70,14 @@
 .const PF_P0   = PF
 .const PF_P1   = PF + 3
 .const PF_P2   = PF + 6
-.const SV_K    = YS_V + 53      ; the comb's call
+.const SV_K    = YS_V + 53      ; the comb's call: 0, 1
+.const SV_C    = YS_V + 54      ; its T0, g0, tapset0, T1, g1, tapset1 (T raised to 15 in place)
+.const SV_AT   = YS_V + 60      ; its first sample's X address, its length
+.const SV_N    = YS_V + 61
+.const SV_E1   = YS_V + 62      ; the cross-fade's end, the filter's end (X addresses)
+.const SV_E2   = YS_V + 63
+.const SV_PH   = YS_V + 64      ; 1 in the cross-fade, 0 after
+.const SV_T    = YS_V + 65      ; a tap pointer's start (scratch)
 
 ; e7 = Y:addr's word + 1 (a descriptor's pointer - 1 field). Uses s13.
 .macro yptr(addr) {
@@ -134,4 +141,286 @@ de:     pk(s1, A9, s0, s0, s0, 0, s0, s0, 0, 0) ; x
         nop()                   ; (delay slot)
         lda A10, #SX_DEM
         pks(5, A10, 0, s0, s0, 0)
+}
+
+; s12 = S = 4687500 (SIG_SAT in Q6), s13 = S / 2, s15 = -S. Uses s4, s5.
+.macro sig_s() {
+        ldi s12, #18310
+        ldi s4, #-8
+        alu s12, s4, s12, #ASR
+        ldi s5, #140
+        alu s12, s12, s5, #OP_ADD
+        alu s13, s14, s12, #ASR
+        alu s15, s0, s12, #OP_SUB
+}
+
+; The comb's tap gains of set J (0: from, 1: to): X:SX_G + 3J + k = round(g comb_gains[tapset][k]
+; / 2^15) (mulP15), each an x18.macf of g << 8 from a low word of 2^23 (s11).
+.macro comb_g(J) {
+        yld(s1, SV_C + 3 * J + 1)
+        ldi s4, #-8
+        alu s1, s4, s1, #ASR
+        yld(s2, SV_C + 3 * J + 2)
+        alu s3, s2, s2, #OP_ADD
+        alu s3, s3, s2, #OP_ADD
+        ldi s4, #YS_CG - 1
+        alu s3, s3, s4, #OP_ADD
+        ealu e8, s3, #1, #5
+        ldy s5, e8
+        x18.eagu e8, e8, #AGU_INC
+        ldy s6, e8
+        x18.eagu e8, e8, #AGU_INC
+        ldy s8, e8
+        x18.macf s9, #5, s1, s5, s0, s11, s13
+        x18.macf s10, #5, s1, s6, s0, s11, s13
+        x18.macf s12, #5, s1, s8, s0, s11, s13
+        lda A13, #SX_G + 3 * J
+        pks(9, A13, 0, s0, s0, 0)
+        pks(10, A13, 0, s0, s0, 0)
+        pks(12, A13, 0, s0, s0, 0)
+}
+
+; The cross-fade's tap coefficients, a row of 6 in FB for each sample i < ov (s6): mulQ15(32767 -
+; f, g0k), mulQ15(f, g1k), each an x16.mul (a b >> 23, truncating) of the weight << 8, then << 8
+; for the taps; then the steady row: 0, 0, 0, g1k << 8. Leaves A13 past it.
+.macro comb_rows() {
+        lda A9, #SX_G
+        lda A8, #XF
+        lda A13, #FB
+        rset_k(R6, s6, XF)
+        alu s8, s6, s0, #OP_ADD
+        ptst p3, s0, #EQ8, #PTST ; ov = 0
+        ldi s12, #32767
+        ldi s7, #-8
+        alu s12, s7, s12, #ASR
+        pk(s4, A9, s0, s0, s0, 0, s0, s0, 0, 0)
+        pk(s5, A9, s0, s0, s0, 0, s0, s0, 0, 0)
+        pk(s6, A9, s0, s0, s0, 0, s0, s0, 0, 0)
+        pk(s8, A9, s0, s0, s0, 0, s0, s0, 0, 0)
+        pk(s9, A9, s0, s0, s0, 0, s0, s0, 0, 0)
+        jmp #3, #3, rst
+        pk(s10, A9, s0, s0, s0, 0, s0, s0, 0, 0) ; (delay slot)
+        nop()                   ; (delay slot)
+rw:     pk(s1, A8, s0, s0, s0, 0, s0, s0, 0, 0) ; f << 8
+        alu s2, s12, s1, #OP_SUB ; (32767 - f) << 8
+        x16.mul s3, s2, s4, #1
+        alu s3, s7, s3, #ASR
+        pks(3, A13, 0, s0, s0, 0)
+        x16.mul s3, s2, s5, #1
+        alu s3, s7, s3, #ASR
+        pks(3, A13, 0, s0, s0, 0)
+        x16.mul s3, s2, s6, #1
+        alu s3, s7, s3, #ASR
+        pks(3, A13, 0, s0, s0, 0)
+        x16.mul s3, s1, s8, #1
+        alu s3, s7, s3, #ASR
+        pks(3, A13, 0, s0, s0, 0)
+        x16.mul s3, s1, s9, #1
+        alu s3, s7, s3, #ASR
+        pks(3, A13, 0, s0, s0, 0)
+        x16.mul s3, s1, s10, #1
+        alu s3, s7, s3, #ASR
+        pcond p3, R6, A8, #30
+        jmp #3, #3, rw
+        pks(3, A13, 0, s0, s0, 0) ; (delay slot)
+        nop()                   ; (delay slot)
+rst:    ldi s3, #1
+        alu s3, s3, s14, #OP_SUB ; 0 (no store from s0)
+        pks(3, A13, 0, s0, s0, 0)
+        pks(3, A13, 0, s0, s0, 0)
+        pks(3, A13, 0, s0, s0, 0)
+        alu s3, s7, s8, #ASR
+        pks(3, A13, 0, s0, s0, 0)
+        alu s3, s7, s9, #ASR
+        pks(3, A13, 0, s0, s0, 0)
+        alu s3, s7, s10, #ASR
+        pks(3, A13, 0, s0, s0, 0)
+}
+
+; The comb over the call's samples, in place (postfilter.zig comb: the taps read outputs
+; already written): for each, {s2:s3} = x 2^24 + 2^23, ten x03.tap taps of 2 y c (c the row's
+; coefficients << 8: 2^9 c y) through A9 (x - T0 - 2 ..) and A11 (x - T1 - 2 ..), so s2 =
+; round((x 2^15 + sum c y) / 2^15); clamped to +-S as syn_clamp. The cross-fade's rows step by 6
+; (R5), the steady row repeats (R5 = 0).
+.macro comb_run() {
+        yacp(A10, SV_AT)
+        yld(s1, SV_AT)
+        ldi s4, #2
+        yld(s2, SV_C)
+        alu s3, s1, s2, #OP_SUB
+        alu s3, s3, s4, #OP_SUB
+        ys(SV_T)
+        yacp(A9, SV_T)
+        yld(s2, SV_C + 3)
+        alu s3, s1, s2, #OP_SUB
+        alu s3, s3, s4, #OP_SUB
+        ys(SV_T)
+        yacp(A11, SV_T)
+        lda A12, #FB
+        lda A13, #FB
+        rimm R4, #4
+        rimm R5, #6
+        yr(R3, SV_E1)
+        ldi s3, #1
+        ys(SV_PH)
+        c23()
+        sig_s()
+ph:     pcond p3, R3, A10, #30
+        jmp #IF_NOT, #3, nx     ; an empty phase
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+sm:     pkf(s2, A10, s0, s0, s0, 3, s11, s0, 0, 0, 2, R0) ; x; s3 = 2^23
+        pk(s4, A13, s0, s0, s0, 0, s0, s0, 0, 0)
+        pk(s5, A13, s0, s0, s0, 0, s0, s0, 0, 0)
+        pk(s6, A13, s0, s0, s0, 0, s0, s0, 0, 0)
+        pk(s8, A13, s0, s0, s0, 0, s0, s0, 0, 0)
+        pk(s9, A13, s0, s0, s0, 0, s0, s0, 0, 0)
+        pk(s10, A13, s0, s0, s0, 0, s0, s0, 0, 0)
+        x02.aa A12, A12, R5, #2, A13, A0 ; the next row
+        x03.tap s1, #9, s0, s2, s3
+        x03.tap s1, #9, s6, s2, s3 ; y[x - T0 - 2] c02
+        x03.tap s1, #9, s5, s2, s3
+        x03.tap s1, #9, s4, s2, s3
+        x03.tap s1, #9, s5, s2, s3
+        x03.tapa s1, #9, s6, s2, s3, #3, R4 ; y[x - T0 + 2] c02; A9 - 4
+        x03.tap s1, #11, s0, s2, s3
+        x03.tap s1, #11, s10, s2, s3
+        x03.tap s1, #11, s9, s2, s3
+        x03.tap s1, #11, s8, s2, s3
+        x03.tap s1, #11, s9, s2, s3
+        x03.tapa s1, #11, s10, s2, s3, #3, R4
+        alu s3, s14, s2, #ASR
+        alu s4, s13, s3, #OP_SUB
+        alu s8, s3, s13, #OP_ADD
+        ptst p3, s0, #LE4, #PTST ; v >= S
+        ptst p5, s0, #LT8, #PTST ; v < -S
+        alu s3, s12, s2, #OP_SUB
+        alu s7, s15, s2, #OP_SUB
+        psel s2, s3, s2, p3, #1, #4
+        psel s2, s7, s2, p5, #1, #4
+        pks(2, A10, 0, s0, s0, 0)
+        pcond p3, R3, A10, #30
+        jmp #3, #3, sm
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+nx:     yld(s4, SV_PH)
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, dn
+        ldi s3, #0              ; (delay slot)
+        nop()                   ; (delay slot)
+        ys(SV_PH)
+        yr(R3, SV_E2)
+        rimm R5, #0
+        jmp #ALWAYS, #0, ph
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+dn:
+}
+
+; One comb call (postfilter.zig comb) on Y:SV_C's parameters, from Y:SV_AT for Y:SV_N samples:
+; none when both gains are 0; the cross-fade over 120 samples unless nothing changes; the steady
+; filter after it unless the new gain is 0.
+.macro syn_comb() {
+        yld(s1, SV_C + 1)
+        yld(s2, SV_C + 4)
+        x18.or s4, s1, s2
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, cskip       ; both gains 0
+        ldi s2, #15             ; (delay slot)
+        nop()                   ; (delay slot)
+        yld(s1, SV_C)
+        smax(s1, s2)
+        alu s3, s1, s0, #OP_ADD
+        ys(SV_C)
+        yld(s1, SV_C + 3)
+        smax(s1, s2)
+        alu s3, s1, s0, #OP_ADD
+        ys(SV_C + 3)
+        c23()
+        comb_g(0)
+        comb_g(1)
+        yld(s1, SV_C)
+        yld(s2, SV_C + 3)
+        alu s4, s1, s2, #OP_SUB
+        yld(s1, SV_C + 1)
+        yld(s2, SV_C + 4)
+        alu s5, s1, s2, #OP_SUB
+        x18.or s4, s4, s5
+        yld(s1, SV_C + 2)
+        yld(s2, SV_C + 5)
+        alu s5, s1, s2, #OP_SUB
+        x18.or s4, s4, s5
+        ptst p3, s0, #EQ4, #PTST ; nothing changes: no cross-fade
+        jmp #IF_NOT, #3, cov
+        ldi s6, #120            ; (delay slot)
+        nop()                   ; (delay slot)
+        ldi s6, #0
+cov:    yld(s1, SV_AT)
+        alu s3, s1, s6, #OP_ADD
+        ys(SV_E1)
+        yld(s2, SV_N)
+        yld(s4, SV_C + 4)
+        ptst p3, s0, #EQ4, #PTST ; the new gain 0: the cross-fade only
+        jmp #IF_NOT, #3, cln
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        alu s2, s6, s0, #OP_ADD
+cln:    alu s3, s1, s2, #OP_ADD
+        ys(SV_E2)
+        comb_rows()
+        comb_run()
+cskip:
+}
+
+; The frame's synthesis, mono 20 ms (decoder.zig `synthesis`, the two comb calls, `deemphasis`).
+; In: X:XS the denormalised coefficients, Y:SV_E their exponent, Y:CL_TRANS, Y:CL_PFP, CL_PFG,
+; CL_PFT (this frame's post-filter); state X:DM, X:SX_DEM, Y:PF. Out: Y:OUT, 960 words.
+; Restores cl_pin's A4 at the end.
+.macro celt_synth() {
+        syn_shift()
+        syn_imdct()
+        syn_clamp()
+        syn_post()
+        syn_deemph()
+        x03.agu A4, A0, #XC_TOTB, #0, A0
+}
+
+; The post-filter: this frame's parameters into PF_P2, comb call 0 (decode_mem[1088, 1208), old to
+; current), call 1 ([1208, 2048), current to this frame's), then old = current = this frame's.
+.macro syn_post() {
+        ldi s1, #CL_PFP - 1
+        ycpy(PF_P2, s1, 3)
+        ldi s3, #0
+        ys(SV_K)
+cmb:    yld(s1, SV_K)
+        alu s2, s1, s1, #OP_ADD
+        alu s2, s2, s1, #OP_ADD
+        ldi s3, #PF - 1
+        alu s2, s2, s3, #OP_ADD
+        ycpy(SV_C, s2, 6)       ; call k: PF + 3k .. + 6
+        yld(s4, SV_K)
+        ldi s3, #DM + 1088
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, ck0
+        ldi s5, #120            ; (delay slot)
+        nop()                   ; (delay slot)
+        ldi s3, #DM + 1208
+        ldi s5, #840
+ck0:    ys(SV_AT)
+        alu s3, s5, s0, #OP_ADD
+        ys(SV_N)
+        syn_comb()
+        yld(s3, SV_K)
+        alu s3, s3, s14, #OP_ADD
+        ys(SV_K)
+        ldi s4, #2
+        alu s4, s3, s4, #OP_SUB
+        ptst p3, s0, #LT4, #PTST
+        jmp #3, #3, cmb
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        ldi s1, #PF_P2 - 1      ; LM 3: old = current = this frame's
+        ycpy(PF_P0, s1, 3)
+        ldi s1, #PF_P2 - 1
+        ycpy(PF_P1, s1, 3)
 }
