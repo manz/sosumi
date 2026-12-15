@@ -1,0 +1,251 @@
+; The Opus program's memory map and conventions (specs/opus.md, "sm1 program").
+; The mono map (`.map` lines, facts 1185, 1188): X 0..0x247F (24-bit words in 4-byte cells), Y
+; 0..0x25FF (16-bit, read sign-extended), the host's Y:0xFD80..0xFDFF.
+;
+; Registers: s0 reads 0; s14 = 1 everywhere (lib/bitcore.sm's constant); s15 belongs to the
+; main code: no leaf touches it. Leaves (called with x00.ctl, one level, never nested) may use
+; s1..s13, A2, A3, e6, e7 and p3, and say what else. Tests use only p3 and p5, on s4, s8, s12.
+;
+; 32-bit libopus quantities (range coder state, PVQ indices) are two words, w = h 2^15 + l
+; with 0 <= l < 2^15 ("hi/lo15"): both halves fit a 24-bit word with room, and l is a
+; positive 16-bit value wherever it is stored.
+
+; ---- X, 24-bit words ----
+.const DM      = 0x0000         ; CELT synthesis memory, 2048 + 120 words (decode_mem, Q6)
+.const DM_LEN  = 2168
+.const XS      = 0x0878         ; CELT shapes, then MDCT coefficients (960)
+.const XNORM   = 0x0C38         ; CELT folding copy (624)
+.const XIY     = 0x0EA8         ; PVQ pulses (176)
+.const XSILK   = 0x0878         ; SILK per-frame scratch over the CELT scratch (2400 words)
+.const XSILK_END = 0x11D8
+.const TRIG1920 = 0x11D8        ; cos(2 pi (i + 1/8) / 1920), i < 960, Q23
+.const TRIG240 = 0x1598         ; the same for 240, i < 120
+.const WINDOW  = 0x1610         ; the MDCT window, 120 Q23 words
+.const TWID    = 0x1688         ; exp(-2 pi i k / 480), 480 (re, im) pairs, Q23
+.const PVQU    = 0x1A48         ; U(n, k) rows 3..14 as hi/lo15 pairs (pvq_u_data[525..])
+.const PVQU_LEN = 1494
+.const XV      = 0x2020         ; scalars, 224 words to 0x20FF
+.const RS      = XV             ; the range decoder, 12 words (opus_rd.sm)
+.const RS_RH   = RS             ; rng >> 15
+.const RS_RL   = RS + 1         ; rng & 0x7FFF
+.const RS_VH   = RS + 2         ; val, the same split
+.const RS_VL   = RS + 3
+.const RS_EH   = RS + 4         ; ext (ec_decode's rng / ft), the same split
+.const RS_EL   = RS + 5
+.const RS_REM  = RS + 6         ; the last byte read from the front
+.const RS_OFFS = RS + 7         ; bytes read from the front
+.const RS_STOR = RS + 8         ; the frame's bytes (storage)
+.const RS_NBT  = RS + 9         ; nbits_total
+.const RS_EBIT = RS + 10        ; raw bits read from the end
+.const RS_FB   = RS + 11        ; the frame's first byte in the packet buffer
+.const RS_RET  = RS + 12        ; the leaves' value across normalize
+.const RS_K    = RS + 13        ; the chain's stage: 0, or where rd_uint, rd_lap go on (opus_rd.sm)
+.const RD_FT1H = RS + 14        ; rd_uint: ft - 1's high half (up to 2^17: X, not Y)
+.const RS_SAVE = RS + 16        ; 12 words: the main frame's decoder while a redundant one runs
+.const EB_OLD  = XV + 48        ; CELT log energies, Q10, 2 x 21 (oldEBands)
+.const EB_LOGE = XV + 90        ; their minimum over the last frames (oldLogE), 2 x 21
+.const EB_LOGE2 = XV + 132      ; and the frame before's (oldLogE2), 2 x 21
+.const CL_PREV = XV + 174       ; coarse energy's prediction state, Q17
+.const XC_TOTB = XV + 175       ; dynalloc's total_bits (1/8 bits; past Y's 16 bits)
+.const XC_BITS = XV + 176       ; the bits the allocation shares out (1/8 bits)
+.const XC_TOTAL = XV + 177      ; the allocation's total and psum, the balance after it
+.const XC_PSUM = XV + 178
+.const XC_BAL  = XV + 179
+.const XQ_TOT  = XV + 180       ; quant_all_bands (opus_bands.sm): total_bits, balance and
+.const XQ_BAL  = XV + 181       ; remaining_bits (1/8 bits), the band's tell
+.const XQ_REM  = XV + 182
+.const XQ_TELL = XV + 183
+.const XQ_SH   = XV + 184       ; the folding seed (st->rng), its high and low 16 bits
+.const XQ_SL   = XV + 185
+.const XQ_TT   = XV + 186       ; compute_theta's tell
+.const XD_E    = XV + 187       ; denormalise's block exponent: X:XS = freq 2^XD_E (Q12 units)
+
+; ---- Y, 16-bit words ----
+.const YV      = 0x0008         ; scalars, 0x08..0x7F (Y:0..6 are the ring's header and entry)
+.const OPUS_ON = 0x0008         ; the stream enable's flag (lib/stream.sm), 0 after the init pass
+.const OPK_LEN  = 0x0009         ; the packet's bytes
+.const OPK_ST   = 0x000A         ; status: 0 ok, else why the packet is silence
+.const OUT     = 0x0080         ; the ring's one slot: 960 stereo frames (1920 words)
+.const OUT_LEN = 1920
+.const YT      = 0x0800         ; tables (dsp/opus_player.zig `stage`)
+.const YT_SMALL = YT            ; small_energy_icdf and tapset_icdf: 2, 1, 0
+.const YT_COEF = YT + 3         ; pred_coef / 256, by LM
+.const YT_BETA = YT + 7         ; beta_coef, by LM
+.const YT_EPROB = YT + 11       ; e_prob_model: [LM][intra] 42 bytes
+.const YT_CORR = YT + 11 + 336  ; ec_tell_frac's 8 thresholds - 32768
+.const YT_END  = YT + 11 + 344
+
+; CELT frame scalars (Y)
+.const CL_LEN  = 0x0010         ; the frame's bytes
+.const CL_TOT  = 0x0011         ; its bits (total_bits0)
+.const CL_START = 0x0012        ; the first band: 0, 17 under SILK
+.const CL_END  = 0x0013         ; the last band + 1, by bandwidth
+.const CL_LM   = 0x0014         ; log2(frame / 2.5 ms)
+.const CL_SIL  = 0x0015         ; silence
+.const CL_PFP  = 0x0016         ; post-filter pitch, gain (Q15), tapset
+.const CL_PFG  = 0x0017
+.const CL_PFT  = 0x0018
+.const CL_TRANS = 0x0019        ; transient (short blocks)
+.const CL_INTRA = 0x001A
+.const CL_I    = 0x001B         ; the band loop's index
+.const CL_COEF = 0x001C         ; this frame's coarse prediction: alpha / 256 and beta
+.const CL_BETA = 0x001D
+.const CL_PB   = 0x001E         ; its e_prob_model row - 1
+.const CL_EBM  = 0x001F         ; YT_EBM's row for CL_LM, less 1 (celt_bands sets it)
+; range decoder chains (opus_rd.sm)
+.const RU_FT1L = 0x0020         ; rd_uint: ft - 1's low half, ftb, the symbol's ft, the symbol,
+.const RU_FTB  = 0x0021         ; the low bits read first
+.const RU_UFT  = 0x0022
+.const RU_US   = 0x0023
+.const RU_UL   = 0x0024
+.const RL_FS   = 0x0025         ; rd_lap: fs, decay
+.const RL_DEC  = 0x0026
+.const YAM     = 0x0027         ; amy's word
+; CELT side information (opus_side.sm), Y
+.const CS_BUD  = 0x0030         ; tf_decode: the budget, logp, tf_select_rsv, tf_changed, curr,
+.const CS_LOGP = 0x0031         ; the tf_select_table row
+.const CS_RSV  = 0x0032
+.const CS_CHG  = 0x0033
+.const CS_CUR  = 0x0034
+.const CS_ROW  = 0x0035
+.const CS_DLOGP = 0x0036        ; dynalloc: dynalloc_logp, quanta, the loop's logp, the boost
+.const CS_QUANTA = 0x0037
+.const CS_LL   = 0x0038
+.const CS_BOOST = 0x0039
+.const CL_SPREAD = 0x003A       ; spread, alloc_trim, the anti-collapse reserve (1/8 bits)
+.const CL_TRIM = 0x003B
+.const CL_ACRSV = 0x003C
+.const CL_SKRSV = 0x003D        ; the allocation: skip_rsv, skip_start, a band's bits, coded_bands
+.const CL_SKIP = 0x003E
+.const CL_BB   = 0x003F
+.const CL_CODED = 0x0040
+.const CL_ACON = 0x0041         ; the anti-collapse bit; finalise's bits left and pass
+.const CL_BL   = 0x0042
+.const CL_PRIO = 0x0043
+.const PV_K    = 0x0044         ; the PVQ codeword (opus_pvq.sm): k and n across ec_dec_uint
+.const PV_N    = 0x0045
+; CELT per-band arrays (Y, 21 words each, one 32-word row apart)
+.const CB      = 0x0C00
+.const CB_TF   = CB             ; tf_res
+.const CB_CAP  = CB + 0x20      ; cap (1/8 bits)
+.const CB_OFFS = CB + 0x40      ; the dynalloc boosts (1/8 bits)
+.const CB_THR  = CB + 0x60      ; the allocation: thresh, trim_offset, bits1, bits2 (1/8 bits)
+.const CB_TOFF = CB + 0x80
+.const CB_B1   = CB + 0xA0
+.const CB_B2   = CB + 0xC0
+.const CB_PUL  = CB + 0xE0      ; the shape's bits (1/8 bits), fine_quant, fine_priority
+.const CB_FQ   = CB + 0x100
+.const CB_FP   = CB + 0x120
+; CELT tables (Y, dsp/opus_player.zig `stage`)
+.const YT2     = 0x0D80
+.const YT_TFSEL = YT2           ; tf_select_table, [LM][8], signed
+.const YT_SPREAD = YT2 + 32     ; spread_icdf (4), trim_icdf (11)
+.const YT_TRIM = YT2 + 36
+.const YT_EB   = YT2 + 47       ; eBands (22)
+.const YT_CAPS = YT2 + 69       ; cache_caps (168)
+.const YT_ALLOC = YT2 + 237     ; band_allocation (11 x 21)
+.const YT_LOGN = YT2 + 468      ; logN (21)
+.const YT2_END = YT2 + 489
+.const YT3     = 0x0F70
+.const YT_PVQR = YT3            ; PVQ U's rows 3..14: X:PVQU - 2 + 2 (pvq_u_row[a] - 525), at a
+.const CB_CM   = CB + 0x140     ; the collapse masks
+; quant_all_bands' scalars (opus_bands.sm), Y
+.const QB      = 0x0F80
+.const QB_M    = QB             ; M = 1 << LM, the frame's B, norm_offset, lowband_offset,
+.const QB_B0   = QB + 1         ; update_lowband
+.const QB_NOFF = QB + 2
+.const QB_LOFF = QB + 3
+.const QB_UPD  = QB + 4
+.const QB_I    = QB + 5         ; the band, its first coefficient, its width, its bits
+.const QB_LO   = QB + 6
+.const QB_N    = QB + 7
+.const QB_BITS = QB + 8
+.const QB_LB   = QB + 9         ; quant_band: the lowband's X address (-1: none), lowband_out's,
+.const QB_OUT  = QB + 10        ; lowband_scratch's, fill, tf_change
+.const QB_SCR  = QB + 11
+.const QB_FILL = QB + 12
+.const QB_TFC  = QB + 13
+.const QB_RECO = QB + 14        ; recombine, time_divide, B, n_b, B0, n_b0, long blocks, the mask
+.const QB_TD   = QB + 15
+.const QB_BB   = QB + 16
+.const QB_NB   = QB + 17
+.const QB_BB0  = QB + 18
+.const QB_NB0  = QB + 19
+.const QB_LONG = QB + 20
+.const QB_CM   = QB + 21
+.const QP_X    = QB + 24        ; quant_partition's arguments: x, n, b, B, lowband, LM, gain, fill
+.const QP_N    = QB + 25
+.const QP_BITS = QB + 26
+.const QP_B    = QB + 27
+.const QP_LB   = QB + 28
+.const QP_LM   = QB + 29
+.const QP_G    = QB + 30
+.const QP_FILL = QB + 31
+.const QP_SP   = QB + 32        ; the stack's top (X), the row of cache_bits
+.const QP_CROW = QB + 33
+.const QT_QN   = QB + 34        ; compute_theta: qn, itheta, imid, iside, delta, qalloc
+.const QT_ITH  = QB + 35
+.const QT_MID  = QB + 36
+.const QT_SIDE = QB + 37
+.const QT_DLT  = QB + 38
+.const QT_QAL  = QB + 39
+.const QT_FT   = QB + 40        ; the triangular pdf's ft, fs, fl
+.const QT_FS   = QB + 41
+.const QT_FL   = QB + 42
+.const QB_SAVE = QB + 43        ; a word kept across a leaf
+.const QA_N0   = QB + 44        ; anti_collapse: the band's width, X address, 1 / sqrt(N0 << LM),
+.const QA_X    = QB + 45        ; its shift, thresh, the noise level r, the block, renormalise
+.const QA_SQ   = QB + 46
+.const QA_SH   = QB + 47
+.const QA_TH   = QB + 48
+.const QA_R    = QB + 49
+.const QA_K    = QB + 50
+.const QA_REN  = QB + 51
+.const QA_N    = QB + 53        ; anti_collapse: N0 << LM
+.const QD_MIN  = QB + 52        ; denormalise: the smallest shift of a band with a gain
+.const CB_DSH  = CB_B1          ; denormalise's shift and gain per band, over the allocation's
+.const CB_DG   = CB_B2          ; bits1 and bits2 (dead after it)
+; quant_all_bands' tables (Y, dsp/opus_player.zig `stage`), above the synthesis's Y:YS block
+.const YT_CIDX = 0x1380         ; cache_index (105)
+.const YT_CBITS = 0x13F0        ; cache_bits (392)
+.const YT_EXP8 = 0x1580         ; compute_qn's exp2_table8 (8)
+.const YT_ORD  = 0x1588         ; ordery_table (30)
+.const YT_BIL  = 0x15A8         ; bit_interleave (16), bit_deinterleave (16)
+.const YT_BDL  = 0x15B8
+.const YT_SQN  = 0x15C8         ; sqrt(n << 22) (celt_sqrt), n < 177
+.const YT_EMEANS = 0x1679       ; eMeans (21), Q4
+.const YT4_END = 0x168E
+.const YQS     = 0x1690         ; quant_partition's stack (opus_bands.sm): QF words a split, 5 deep
+.const QF      = 18
+.const YQS_END = 0x16EA
+.const YT_EBM  = 0x1282         ; by LM, rows of 32: eBands << LM, then 120 << LM (23), in YS's block
+.const YT_RCP  = 0x1700         ; floor(2^23 / d) + 1 as >> 12, & 0xFFF at + 2 d, d < 257 (opus_rds.sm)
+
+.const PKT     = 0x2C90         ; the packet, two bytes a word, big-endian, above SILK's Y
+.const PKT_MAX = 1280           ; bytes
+.const HOST_LEN = 0xFD86        ; the packet's length in bytes, the host's store before the arm
+
+; Y:[addr] = s3: lde, then the one-syllable store (st1, reference.md `st1`, facts 61, 101;
+; own-st1, own-stk), where mem.sm's yst takes x17.sty's three. Uses e6.
+.macro ys(addr) {
+        lde e6, #addr
+        stk e6, s3
+}
+
+; A<an> = the value in `src` through Y:YAM (stk, then x03.acp, fact 193: A from a Y word, which
+; also loads s7): nine syllables where mem.sm's amov takes seventeen. Uses e6, s7. The bundle
+; before x03.acp has no head immediate: after one, silicon's A0 is that immediate (fact 1206).
+.macro amy(an, src) {
+        lde e6, #YAM
+        stk e6, src             ; no post-modify: e6 stays YAM
+        nop()                   ; fact 1206
+        x03.acp an, A0, e6, #1
+}
+
+; D = min(D, X) = X - max(0, X - D): three syllables (relu, handbook "24-bit logic") where
+; mem.sm's smin takes six (x18.min). D not X.
+.macro smn(D, X) {
+        alu D, X, D, #OP_SUB
+        relu(D)
+        alu D, X, D, #OP_SUB
+}

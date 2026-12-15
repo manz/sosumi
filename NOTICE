@@ -25,3 +25,18 @@ ISO/IEC 11172-3 synthesis window is converted into ref/mp3/tables/synth_window.z
 Apple's ALAC reference decoder (third_party/alac), Copyright (c) 2011 Apple Inc., Apache
 License 2.0. ref/alac/ is a port of its decoder (ag_dec.c, dp_dec.c, matrix_dec.c,
 ALACDecoder.cpp).
+
+libopus v1.5.2 (third_party/libopus, github.com/xiph/opus), Copyright 2001-2023 Xiph.Org,
+Skype Limited, Octasic, Jean-Marc Valin, Timothy B. Terriberry, CSIRO, Gregory Maxwell, Mark
+Borgerding, Erik de Castro Lopo, Mozilla, Amazon. Licensed under the BSD 3-clause licence
+(third_party/libopus/COPYING). ref/opus/ follows its FIXED_POINT decoder: range.zig follows
+celt/entdec.c and laplace.c; packet.zig src/opus.c; decoder.zig src/opus_decoder.c; fx.zig and
+mathops.zig celt/fixed_generic.h, mathops.c and silk/SigProc_FIX.h; celt/ follows
+celt_decoder.c, bands.c, quant_bands.c, rate.c, cwrs.c, vq.c, mdct.c, kiss_fft.c and celt.c,
+with tables from modes.c, static_modes_fixed.h and quant_bands.c; silk/ follows dec_API.c,
+decode_frame.c, decode_indices.c, decode_pulses.c, shell_coder.c, code_signs.c,
+decode_parameters.c, gain_quant.c, NLSF_*.c, NLSF2A.c, LPC_fit.c, LPC_inv_pred_gain.c,
+decode_pitch.c, decode_core.c, LPC_analysis_filter.c, stereo_*.c, decoder_set_fs.c and
+init_decoder.c, with its tables from silk/tables_*.c, table_LSF_cos.c and pitch_est_tables.c;
+resampler.zig follows silk/resampler*.c. tools/opusdec/compare.zig is a port of
+src/opus_compare.c.

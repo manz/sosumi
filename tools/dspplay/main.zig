@@ -20,8 +20,9 @@
 const std = @import("std");
 const ref = @import("ref");
 const dsp = @import("dsp");
+const opus = @import("opus");
 
-const mp4 = ref.alac.mp4;
+const mp4 = ref.mp4;
 
 const bundle_ns = 37.4;
 
@@ -220,6 +221,7 @@ pub fn main(init: std.process.Init) !void {
     defer w.flush() catch {};
 
     if (std.mem.endsWith(u8, args[1], ".mp3")) return playMp3(gpa, w, file, mode);
+    if (std.mem.endsWith(u8, args[1], ".pkts")) return playOpus(gpa, w, file, mode);
     if (ref.aac.adts.parse(file)) |hd| {
         var u: Units = .{ .adts = .{ .file = file } };
         return playAac(gpa, w, &hd.config, &u, mode);
@@ -403,6 +405,83 @@ fn playAac(gpa: std.mem.Allocator, w: *std.Io.Writer, config: []const u8, units:
         @memcpy(prof.counts, worst);
         try prof.report(gpa, 1, profile_rows);
     } else if (mode == .profile) try prof.report(gpa, t.packets, profile_rows);
+}
+
+/// Opus packets as `opusdec --dump` writes them (per packet a little-endian u32 length, then
+/// the packet), mono, through opus_packet under the mono map; --check against ref/opus.
+fn playOpus(gpa: std.mem.Allocator, w: *std.Io.Writer, file: []const u8, mode: Mode) !void {
+    var pkts: std.ArrayList([]const u8) = .empty;
+    defer pkts.deinit(gpa);
+    var at: usize = 0;
+    while (at + 4 <= file.len) {
+        const n = std.mem.readInt(u32, file[at..][0..4], .little);
+        at += 4;
+        if (n > file.len - at) return error.BadPacketFile;
+        try pkts.append(gpa, file[at..][0..n]);
+        at += n;
+    }
+    std.debug.print("Opus, {d} packets\n", .{pkts.items.len});
+    const check = mode == .check;
+    if (mode == .play) std.debug.print("play: | ffplay -nodisp -autoexit -f s16le -ar 48000 -ch_layout stereo -\n", .{});
+    var prof: Profile = .{};
+    defer prof.deinit(gpa);
+    const prog = try dsp.opus.programSites(gpa, if (mode == .profile) &prof.sites else null);
+    std.debug.print("decoder pass: {d} syllables (of {d} from row {d})\n", .{ prog.len, dsp.opus.budget, dsp.opus.decoder_row });
+    defer gpa.free(prog);
+    var player = try dsp.opus.Player.init(gpa, prog);
+    defer player.deinit();
+    if (mode == .profile) {
+        prof.counts = try gpa.alloc(u64, prog.len);
+        @memset(prof.counts, 0);
+        player.profile(prof.counts);
+    }
+    const twin = try gpa.create(opus.decoder.Decoder);
+    defer gpa.destroy(twin);
+    twin.* = opus.decoder.Decoder.init(1);
+    var want: [opus.decoder.max_frame * 2]i16 = undefined;
+    var t: Tally = .{};
+    var worst_k: usize = 0;
+    for (pkts.items, 0..) |pkt, k| {
+        const pcm = player.feed(gpa, pkt) catch |e| {
+            if (t.failed < 5) std.debug.print("packet {d}: {s}\n", .{ k, @errorName(e) });
+            t.failed += 1;
+            continue;
+        };
+        if (player.bundles > t.worst) worst_k = k;
+        t.add(player.bundles, pcm.len);
+        if (check) {
+            const n = twin.decode(pkt, &want) catch |e| {
+                if (t.bad < 20) std.debug.print("packet {d}: twin {s}\n", .{ k, @errorName(e) });
+                t.bad += 1;
+                continue;
+            };
+            if (n != pcm.len) {
+                if (t.bad < 20) std.debug.print("packet {d}: {d} frames, want {d}\n", .{ k, pcm.len, n });
+                t.bad += 1;
+                continue;
+            }
+            var first: ?usize = null;
+            var last: usize = 0;
+            var count: usize = 0;
+            var max: u32 = 0;
+            for (0..n) |j| if (pcm[j] != want[j]) {
+                if (first == null) first = j;
+                last = j;
+                count += 1;
+                max = @max(max, @abs(@as(i32, pcm[j]) - want[j]));
+            };
+            if (first) |j| {
+                if (t.bad < 20) std.debug.print("packet {d} (TOC 0x{x:0>2}, {d} bytes): sample {d} want {d} got {d}; {d} differ in [{d}, {d}], up to {d}\n", .{ k, pkt[0], pkt.len, j, want[j], pcm[j], count, j, last, max });
+                t.bad += 1;
+            }
+            continue;
+        }
+        if (mode == .profile) continue;
+        writeStereo(w, pcm, 1) catch break;
+    }
+    std.debug.print("worst packet {d} ({d} bytes)\n", .{ worst_k, pkts.items[worst_k].len });
+    t.report(48000, check, "ref/opus");
+    if (mode == .profile) try prof.report(gpa, t.packets, profile_rows);
 }
 
 fn playMp3(gpa: std.mem.Allocator, w: *std.Io.Writer, file: []const u8, mode: Mode) !void {

@@ -173,8 +173,9 @@ pub fn emitData(w: *std.Io.Writer, gpa: std.mem.Allocator, dir: []const u8, mem:
 /// the stream enable's flag at Y:`on` (lib/stream.sm: BITS_ON, or the image's own), which no
 /// .ydata reaches: the first packet after the load enables the stream. Then the decoder
 /// pass's header. `mode`, when set, is the image's codec mode (`.mode`: x17 checks every .ydata
-/// word against that mode's Y map, fact 960, and play picks the map from it).
-pub fn initPass(gpa: std.mem.Allocator, w: *std.Io.Writer, st: *h.emu.State, slots: u32, on: u32, mode: ?u8) !void {
+/// word against that mode's Y map, fact 960, and play picks the map from it). `row`, when set,
+/// is the decoder pass's first P row (`.pass decoder, ROW`; 0x40 when null).
+pub fn initPass(gpa: std.mem.Allocator, w: *std.Io.Writer, st: *h.emu.State, slots: u32, on: u32, mode: ?u8, row: ?u32) !void {
     for (0..2 * slots) |k| try st.y_mem.put(gpa, map.at("RING_E") + @as(u32, @intCast(k)), 0);
     if (mode) |m| try w.print(".mode {d}\n", .{m});
     try w.writeAll(".pass init\n");
@@ -186,9 +187,9 @@ pub fn initPass(gpa: std.mem.Allocator, w: *std.Io.Writer, st: *h.emu.State, slo
         \\        x17.sty e6, #3, #0      ; the stream enable's flag = 0
         \\        x17.halt
         \\
-        \\.pass decoder
         \\
     , .{on});
+    if (row) |r| try w.print(".pass decoder, {d}\n", .{r}) else try w.writeAll(".pass decoder\n");
 }
 
 /// aac_packet's x17 image source: one init pass carrying, as .xdata and .ydata, every word the
@@ -206,7 +207,7 @@ pub fn imageSource(gpa: std.mem.Allocator, w: *std.Io.Writer, lib: []const u8, f
     for (0..2) |c| try st.y_mem.put(gpa, map.at("AK_SHP") + @as(u32, @intCast(c)), 0);
     try st.y_mem.put(gpa, map.at("AK_OSL"), 0);
     try w.print("; aac_packet's image (dsp/aac_player.zig imageSource: freq_index {d}, {d} channels)\n", .{ fi, nch });
-    try initPass(gpa, w, &st, 2, map.at("BITS_ON"), 0);
+    try initPass(gpa, w, &st, 2, map.at("BITS_ON"), 0, null);
     for ([_][]const u8{ "bits", "mem", "huffman", "sections", "dequant", "stereo", "pns", "tns", "imdct", "window", "ring", "aac" }) |f|
         try w.print(".include \"{s}/{s}.sm\"\n", .{ lib, f });
     try w.writeAll(

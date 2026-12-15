@@ -18,4 +18,18 @@ test {
     _ = @import("test/mp3_player.zig");
     _ = @import("mp3/tables.zig");
     _ = @import("test/size.zig");
+    _ = @import("test/opus_rd.zig");
+    _ = @import("test/opus.zig");
+    _ = @import("test/opus_celt.zig");
+    _ = @import("test/opus_twin.zig");
+    _ = @import("test/opus_side.zig");
+    _ = @import("test/opus_alloc.zig");
+    _ = @import("test/opus_fine.zig");
+    _ = @import("test/opus_pvq.zig");
+    _ = @import("test/opus_vq.zig");
+    _ = @import("test/opus_bands.zig");
+    _ = @import("test/opus_syn.zig");
+    _ = @import("test/silk_twin.zig");
+    _ = @import("test/silk_arith.zig");
+    _ = @import("test/silk_sm1.zig");
 }

@@ -1,0 +1,614 @@
+; opus_rd.sm's leaves (see there for the contract): included once, after the program's last
+; halt, so that only calls and the chains' jumps reach them.
+
+; ec_dec_init: rem = the first byte (0 for an empty frame), rng = 2^7, val = 127 - (rem >> 1),
+; nbits_total 9, then normalize.
+rd_init_sub:
+        xget(s8, RS_STOR)
+        ldi s12, #0             ; rem
+        ptst p3, s0, #LE8, #PTST ; an empty frame
+        jmp #3, #3, rdi_e
+        ldi s10, #0             ; (delay slot) offs
+        lda A3, #RS_FB     ; (delay slot) A3
+        rget(s8, A3)
+        rd_byte(s12, s8, s6, s7)
+        ldi s10, #1
+rdi_e:  lda A3, #RS_REM
+        stx A3, s12
+        lda A3, #RS_OFFS
+        stx A3, s10
+        ldi s4, #9
+        xput(RS_NBT, s4)
+        ldi s4, #0
+        lda A3, #RS_EBIT
+        stx A3, s4              ; no raw bits
+        stx A23, s4             ; no chain
+        stx A22, s4
+        ldi s11, #15
+        ldi s1, #0
+        ldi s2, #128
+        alu s5, s14, s12, #ASR
+        ldi s3, #127
+        jmp #ALWAYS, #0, rd_fin
+        alu s5, s3, s5, #OP_SUB ; (delay slot)
+        ldi s3, #0              ; (delay slot)
+
+; ec_dec_bit_logp: s = rng >> logp; the bit is val < s.
+rd_logp_sub:
+        rd_load()
+        w_shr(s7, s8, s1, s2, s6, s9, s10) ; s
+        w_cmp(s12, s3, s5, s7, s8, s9)
+        ptst p3, s0, #LT12, #PTST
+        jmp #IF_NOT, #3, rdl_0
+        ldi s9, #1              ; (delay slot)
+        nop()                   ; (delay slot)
+        alu s1, s7, s0, #OP_ADD ; rng = s
+        jmp #ALWAYS, #0, rd_fin
+        alu s2, s8, s0, #OP_ADD ; (delay slot)
+        stx A22, s9             ; (delay slot)
+rdl_0:  w_sub(s3, s5, s7, s8, s10) ; val -= s
+        w_sub(s1, s2, s7, s8, s10) ; rng -= s
+        ldi s9, #0
+        jmp #ALWAYS, #0, rd_fin
+        stx A22, s9             ; (delay slot)
+        nop()                   ; (delay slot)
+
+; ec_dec_icdf: r = rng >> ftb; the first k with val >= r table[k] (t, the previous product,
+; in s1, s2, from rng); then val -= r table[k], rng = t - r table[k].
+rd_icdf_sub:
+        rd_load()
+        ealu e6, s6, #1, #5          ; e6 = the table
+        w_shr(s9, s10, s1, s2, s7, s4, s8) ; r
+        ldi s6, #0              ; k
+rdc_n:  ldy s4, e6              ; table[k]
+        x18.eagu e6, e6, #AGU_INC
+        x18.mpy s12, s8, s10, s4 ; s = r table[k]: rl m below 2^23
+        x18.mpy s7, s8, s9, s4
+        alu s8, s11, s12, #ASR
+        alu s7, s7, s8, #OP_ADD
+        alu s8, s13, s8, #ASR
+        alu s12, s12, s8, #OP_SUB
+        w_cmp(s8, s3, s5, s7, s12, s4)
+        ptst p3, s0, #LT8, #PTST ; val < s: the next
+        jmp #IF_NOT, #3, rdc_g
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        alu s1, s7, s0, #OP_ADD ; t = s
+        jmp #ALWAYS, #0, rdc_n
+        alu s2, s12, s0, #OP_ADD ; (delay slot)
+        alu s6, s6, s14, #OP_ADD ; (delay slot)
+rdc_g:  w_sub(s3, s5, s7, s12, s8) ; val -= s
+        w_sub(s1, s2, s7, s12, s8) ; rng = t - s
+        jmp #ALWAYS, #0, rd_fin
+        stx A22, s6             ; (delay slot)
+        nop()                   ; (delay slot)
+
+; ec_decode(ft): ext = rng / ft, then rd_dq. For 2 <= ft <= 256 (ec_dec_uint's), two divisions
+; by the reciprocal r = floor(2^23 / ft) + 1 (Y:YT_RCP + 2 ft: r >> 12, r & 0xFFF), each x16.mul (a b >> 23) of n < 2^23,
+; at most one too large, then corrected: rh / ft, then (rh mod ft) 2^15 + rl (< 2^23) / ft, the
+; 15 low quotient bits. Else 33 restoring steps: 18 over rh shifted up 6, 15 over rl.
+rd_dec_sub:
+        rd_load()
+        stx A22, s6             ; ft
+        ldi s4, #257
+        alu s4, s6, s4, #OP_SUB
+        ptst p3, s0, #LT4, #PTST
+        jmp #IF_NOT, #3, rdd_s
+        ldi s4, #YT_RCP - 1     ; (delay slot) (ealu adds 1)
+        alu s4, s4, s6, #OP_ADD ; (delay slot)
+        alu s4, s4, s6, #OP_ADD
+        ealu e6, s4, #1, #5
+        ldy s8, e6              ; 1 / ft: its bits 12.. (Y words are 16 bits)
+        x18.eagu e6, e6, #AGU_INC
+        ldy s9, e6              ; and its bits 0..11
+        ldi s4, #-12
+        alu s8, s4, s8, #ASR
+        alu s8, s8, s9, #OP_ADD
+        ldi s9, #23
+        x16.mul s7, s1, s8, #1  ; q
+        x18.mpy s4, s0, s7, s6
+        alu s10, s1, s4, #OP_SUB ; r = rh - q ft
+        alu s4, s9, s10, #ASR   ; -1 when q was one too large
+        alu s7, s7, s4, #OP_ADD
+        x18.and s4, s4, s6
+        alu s10, s10, s4, #OP_ADD
+        ldi s4, #-15
+        alu s10, s4, s10, #ASR
+        alu s10, s10, s2, #OP_ADD ; r 2^15 + rl
+        x16.mul s12, s10, s8, #1
+        x18.mpy s4, s0, s12, s6
+        alu s10, s10, s4, #OP_SUB
+        alu s4, s9, s10, #ASR
+        jmp #ALWAYS, #0, rd_dq
+        alu s10, s12, s4, #OP_ADD ; (delay slot)
+        ldi s13, #-15           ; (delay slot)
+rdd_s:  ldi s9, #23
+        ldi s10, #0             ; R
+        ldi s7, #0
+        ldi s4, #-6
+        alu s1, s4, s1, #ASR    ; bit 17 to bit 23
+        ldi s4, #18
+        dsteps(s7, s1, s6)
+        ldi s13, #0
+        ldi s4, #-9
+        alu s2, s4, s2, #ASR    ; bit 14 to bit 23
+        ldi s4, #15
+        dsteps(s13, s2, s6)
+        alu s10, s13, s0, #OP_ADD
+        jmp #ALWAYS, #0, rd_dq
+        ldi s13, #-15           ; (delay slot)
+        nop()                   ; (delay slot)
+
+; ec_decode_bin(nbits): ext = rng >> nbits, then as rd_dec with ft = 2^nbits.
+rd_decb_sub:
+        rd_load()
+        w_shr(s7, s10, s1, s2, s6, s9, s12)
+        alu s9, s0, s6, #OP_SUB
+        alu s9, s9, s14, #ASR   ; 2^nbits
+        stx A22, s9
+        ; falls into rd_dq
+
+; ec_decode's and ec_decode_bin's end, ext in s7, s10 and ft in RS_RET: s = val / ext (d
+; shifted up below n's top, then a compare and subtract a quotient bit), fs = ft - min(s + 1,
+; ft).
+rd_dq:  lda A3, #RS_EH
+        stx A3, s7
+        lda A3, #RS_EL
+        stx A3, s10
+        ldi s1, #0              ; q
+        ldi s9, #0              ; shifts
+rdq_u:  alu s2, s7, s7, #OP_ADD ; 2 d
+        alu s6, s10, s10, #OP_ADD
+        alu s12, s11, s6, #ASR
+        alu s2, s2, s12, #OP_ADD
+        alu s12, s13, s12, #ASR
+        alu s6, s6, s12, #OP_SUB
+        w_cmp(s12, s3, s5, s2, s6, s8)
+        ptst p3, s0, #LT12, #PTST ; n < 2 d
+        jmp #3, #3, rdq_d
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        alu s7, s2, s0, #OP_ADD
+        jmp #ALWAYS, #0, rdq_u
+        alu s10, s6, s0, #OP_ADD ; (delay slot)
+        alu s9, s9, s14, #OP_ADD ; (delay slot)
+rdq_d:  w_cmp(s12, s3, s5, s7, s10, s8)
+        ptst p3, s0, #LT12, #PTST ; n < d: a 0 bit
+        jmp #3, #3, rdq_z
+        alu s1, s1, s1, #OP_ADD ; (delay slot)
+        nop()                   ; (delay slot)
+        w_sub(s3, s5, s7, s10, s8)
+        alu s1, s1, s14, #OP_ADD
+rdq_z:  alu s4, s9, s0, #OP_ADD
+        ptst p3, s0, #LE4, #PTST
+        jmp #3, #3, rdq_o
+        alu s9, s9, s14, #OP_SUB ; (delay slot)
+        alu s8, s14, s7, #ASR   ; (delay slot) d >>= 1
+        alu s4, s8, s8, #OP_ADD
+        alu s4, s7, s4, #OP_SUB ; dh & 1
+        alu s7, s8, s0, #OP_ADD
+        alu s10, s14, s10, #ASR
+        ldi s8, #-14
+        alu s4, s8, s4, #ASR
+        jmp #ALWAYS, #0, rdq_d
+        alu s10, s10, s4, #OP_ADD ; (delay slot)
+        nop()                   ; (delay slot)
+rdq_o:  rget(s6, A22)
+        alu s1, s1, s14, #OP_ADD
+        alu s12, s6, s1, #OP_SUB
+        relu(s12)
+        alu s1, s12, s0, #OP_ADD
+        rd_ret()
+
+; ec_dec_update(fl, fh, ft): s = ext (ft - fh); val -= s; rng = fl > 0 ? ext (fh - fl) : rng - s.
+rd_upd_sub:
+        rd_load()
+        alu s4, s6, s0, #OP_ADD
+        ptst p5, s0, #LE4, #PTST ; fl == 0
+        alu s8, s8, s7, #OP_SUB ; ft - fh
+        alu s7, s7, s6, #OP_SUB ; fh - fl
+        lda A3, #RS_EH
+        rget(s9, A3)
+        lda A3, #RS_EL
+        rget(s10, A3)
+        w_mul(s6, s4, s9, s10, s8, s12, s2) ; s
+        w_sub(s3, s5, s6, s4, s12) ; val -= s
+        jmp #IF_NOT, #5, rdu_m
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        rget(s2, A19)           ; rng - s
+        w_sub(s1, s2, s6, s4, s12)
+        jmp #ALWAYS, #0, rd_fin
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+rdu_m:  w_mul(s1, s2, s9, s10, s7, s12, s4) ; ext (fh - fl)
+        ; falls into rd_fin
+
+; The leaves' shared end: ec_dec_normalize (while rng <= 2^23, shift a byte in), store the
+; state, return RS_RET in s1.
+rd_fin:
+rdf_t:  ldi s6, #-8
+        ldi s7, #7
+        ldi s9, #-7
+        ldi s10, #255
+        alu s12, s2, s14, #OP_SUB
+        alu s12, s11, s12, #ASR ; -1 when rng's low half is 0
+        alu s12, s12, s1, #OP_ADD
+        alu s12, s12, s10, #OP_SUB ; <= 0: rng <= 2^23
+        ptst p3, s0, #LE12, #PTST
+        jmp #IF_NOT, #3, rdf_d
+        alu s4, s7, s2, #ASR    ; (delay slot) rl >> 7
+        alu s8, s7, s5, #ASR    ; (delay slot) vl >> 7
+        alu s1, s6, s1, #ASR    ; rng <<= 8
+        alu s1, s1, s4, #OP_ADD
+        alu s4, s9, s4, #ASR
+        alu s2, s2, s4, #OP_SUB
+        alu s2, s6, s2, #ASR
+        ldi s4, #8              ; val <<= 8, kept below 2^31
+        alu s12, s4, s3, #ASR
+        alu s12, s6, s12, #ASR
+        alu s3, s3, s12, #OP_SUB ; vh & 255
+        alu s3, s6, s3, #ASR
+        alu s3, s3, s8, #OP_ADD
+        alu s8, s9, s8, #ASR
+        alu s5, s5, s8, #OP_SUB
+        alu s5, s6, s5, #ASR
+        ; rem = the next front byte while offs < storage, else 0
+        lda A3, #RS_OFFS
+        rget(s4, A3)            ; offs
+        xget(s8, RS_STOR)
+        alu s8, s4, s8, #OP_SUB
+        ptst p3, s0, #LT8, #PTST
+        jmp #IF_NOT, #3, rdf_n
+        ldi s12, #0             ; (delay slot)
+        lda A3, #RS_FB     ; (delay slot)
+        rget(s8, A3)
+        alu s8, s8, s4, #OP_ADD
+        alu s4, s4, s14, #OP_ADD
+        lda A3, #RS_OFFS
+        stx A3, s4
+        rd_byte(s12, s8, s4, s6)
+rdf_n:  lda A3, #RS_REM
+        rget(s4, A3)            ; the old rem
+        stx A3, s12
+        ; val += 255 - ((rem_old & 1) << 7) - (rem >> 1)
+        alu s8, s14, s4, #ASR
+        alu s8, s8, s8, #OP_ADD
+        alu s4, s4, s8, #OP_SUB
+        ldi s6, #-7
+        alu s4, s6, s4, #ASR
+        alu s8, s14, s12, #ASR
+        alu s4, s4, s8, #OP_ADD
+        ldi s8, #255
+        alu s4, s8, s4, #OP_SUB
+        alu s5, s5, s4, #OP_ADD
+        xget(s4, RS_NBT)
+        ldi s8, #8
+        jmp #ALWAYS, #0, rdf_t
+        alu s4, s4, s8, #OP_ADD ; (delay slot)
+        stx A3, s4              ; (delay slot)
+rdf_d:  stx A18, s1
+        stx A19, s2
+        stx A20, s3
+        stx A21, s5
+        rget(s1, A22)
+        rd_ret()
+
+; ec_dec_bits(n): bits p .. p + n - 1 from the end, LSB first, from three bytes (0 past the
+; frame's start).
+rd_bits_sub:
+        lda A3, #RS_EBIT
+        rget(s9, A3)            ; p
+        alu s10, s9, s6, #OP_ADD
+        stx A3, s10
+        lda A3, #RS_NBT
+        rget(s10, A3)
+        alu s10, s10, s6, #OP_ADD
+        stx A3, s10
+        ldi s10, #3
+        alu s10, s10, s9, #ASR  ; j = p >> 3
+        xget(s5, RS_STOR)
+        lda A3, #RS_FB
+        rget(s3, A3)
+        alu s3, s3, s5, #OP_ADD
+        alu s3, s3, s14, #OP_SUB ; FB + storage - 1
+        ldi s1, #0              ; the window
+        ldi s7, #0              ; -8 k
+        ldi s2, #3
+rdb_b:  alu s8, s10, s5, #OP_SUB ; j - storage
+        ptst p3, s0, #LT8, #PTST
+        jmp #IF_NOT, #3, rdb_p
+        ldi s12, #0             ; (delay slot)
+        alu s4, s3, s10, #OP_SUB ; (delay slot) FB + storage - 1 - j
+        rd_byte(s12, s4, s8, s13)
+rdb_p:  alu s12, s7, s12, #ASR
+        alu s1, s1, s12, #OP_ADD
+        ldi s12, #-8
+        alu s7, s7, s12, #OP_ADD
+        alu s2, s2, s14, #OP_SUB
+        alu s12, s2, s0, #OP_ADD
+        ptst p3, s0, #LE12, #PTST
+        jmp #IF_NOT, #3, rdb_b
+        alu s10, s10, s14, #OP_ADD ; (delay slot)
+        nop()                   ; (delay slot)
+        ldi s3, #7
+        x18.and s3, s9, s3      ; p & 7
+        alu s1, s3, s1, #ASR
+        alu s6, s0, s6, #OP_SUB
+        alu s6, s6, s14, #ASR   ; 2^n
+        alu s6, s6, s14, #OP_SUB
+        x18.and s1, s1, s6
+        rd_ret()
+
+; ilog(rng) = 15 + bitlen(rh) = 38 - norm(rh): rng > 2^23 after normalize.
+rd_tell_sub:
+        rget(s2, A18)
+        x01.norm s3, s2
+        xget(s1, RS_NBT)
+        ldi s4, #38
+        alu s3, s4, s3, #OP_SUB
+        jmp #ALWAYS, #0, rds_ret
+        alu s1, s1, s3, #OP_SUB ; (delay slot)
+        nop()                   ; (delay slot)
+
+; ec_tell_frac: l = ilog(rng); r = rng >> (l - 16); b = (r >> 12) - 8, + 1 when r > corr[b]
+; (Y:YT_CORR, each - 32768); 8 nbits_total - (8 l + b).
+rd_tellf_sub:
+        rget(s2, A18)
+        rget(s5, A19)
+        x01.norm s3, s2
+        ldi s4, #23
+        alu s3, s4, s3, #OP_SUB ; bl = bitlen(rh)
+        ldi s4, #16
+        alu s4, s3, s4, #OP_SUB
+        alu s6, s4, s2, #ASR    ; rh >> (bl - 16)
+        alu s4, s3, s14, #OP_SUB
+        alu s7, s4, s5, #ASR    ; rl >> (bl - 1)
+        alu s6, s6, s7, #OP_ADD ; r
+        ldi s4, #12
+        alu s7, s4, s6, #ASR
+        ldi s4, #YT_CORR - 9
+        alu s4, s4, s7, #OP_ADD
+        ealu e7, s4, #1, #5
+        ldy s8, e7              ; corr[b] - 32768
+        ldi s4, #-32768
+        alu s4, s6, s4, #OP_ADD
+        alu s8, s8, s4, #OP_SUB ; corr[b] - r: negative adds 1
+        ldi s4, #23
+        alu s8, s4, s8, #ASR
+        alu s7, s7, s8, #OP_SUB
+        ldi s4, #8
+        alu s7, s7, s4, #OP_SUB ; b
+        ldi s4, #15
+        alu s3, s3, s4, #OP_ADD ; l
+        ldi s4, #-3
+        alu s3, s4, s3, #ASR
+        alu s3, s3, s7, #OP_ADD
+        xget(s1, RS_NBT)
+        jmp #ALWAYS, #0, rds_ret
+        alu s1, s4, s1, #ASR    ; (delay slot)
+        alu s1, s1, s3, #OP_SUB ; (delay slot)
+
+; ec_dec_uint(ft), s6, s7 = ft - 1: ftb = ilog(ft - 1) - 8; ftb <= 0 is one symbol of ft;
+; else a symbol of ((ft - 1) >> ftb) + 1, then ftb raw bits (at most 15 a read), the value
+; clamped to ft - 1 (ec's error). Chained: stage 1 after rd_dq, 2 after rd_fin, 3 and 4 after
+; the raw reads.
+rd_uint_sub:
+        lda A3, #RD_FT1H
+        stx A3, s6
+        lde e6, #RU_FT1L
+        stk e6, s7
+        alu s4, s6, s0, #OP_ADD
+        ptst p3, s0, #LE4, #PTST ; ft - 1 < 2^15
+        jmp #IF_NOT, #3, rui_h
+        alu s8, s6, s0, #OP_ADD ; (delay slot)
+        ldi s5, #15             ; (delay slot)
+        alu s8, s7, s0, #OP_ADD
+        ldi s5, #0
+rui_h:  x01.norm s9, s8
+        ldi s4, #15
+        alu s4, s4, s5, #OP_ADD
+        alu s9, s4, s9, #OP_SUB ; ftb = bitlen + (15 or 0) - 8
+        lde e6, #RU_FTB
+        stk e6, s9
+        relu(s9)
+        ldi s4, #15
+        alu s4, s9, s4, #OP_SUB
+        alu s6, s4, s6, #ASR    ; (ft - 1) >> ftb: the high half's share
+        alu s7, s9, s7, #ASR
+        alu s6, s6, s7, #OP_ADD
+        alu s6, s6, s14, #OP_ADD ; the symbol's ft
+        lde e6, #RU_UFT
+        stk e6, s6
+        ldi s4, #1
+        jmp #ALWAYS, #0, rd_dec_sub
+        stx A23, s4             ; (delay slot) stage 1
+        nop()                   ; (delay slot)
+
+; ec_laplace_decode(fs, decay): fm = ec_decode_bin(15), then stage 5 after rd_dq.
+rd_lap_sub:
+        lde e6, #RL_FS
+        stk e6, s6
+        lde e6, #RL_DEC
+        stk e6, s7
+        ldi s4, #5
+        stx A23, s4
+        jmp #ALWAYS, #0, rd_decb_sub
+        ldi s6, #15             ; (delay slot)
+        nop()                   ; (delay slot)
+
+; The chains' next stage, s4 = RS_K.
+rd_cont:
+        alu s4, s4, s14, #OP_SUB
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, rk_1
+        alu s4, s4, s14, #OP_SUB ; (delay slot)
+        ldi s11, #15            ; (delay slot)
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, rk_2
+        alu s4, s4, s14, #OP_SUB ; (delay slot)
+        lde e6, #RU_FTB         ; (delay slot)
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, rk_3
+        alu s4, s4, s14, #OP_SUB ; (delay slot)
+        ldy s9, e6              ; (delay slot) ftb
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, rk_4
+        lde e6, #RU_US          ; (delay slot)
+        nop()                   ; (delay slot)
+        ; stage 5, rd_lap: s1 = fm. fl = 0, val = 0 when fm < fs; else fl = fs, fs = the next
+        ; frequency, while fs > 1 and fm >= fl + 2 fs: fl += 2 fs, the next; past that, steps of
+        ; 2; the sign from fm < fl + fs.
+        lde e6, #RL_FS
+        ldy s3, e6              ; fs
+        lde e6, #RL_DEC
+        ldy s7, e6              ; decay
+        ldi s10, #-8
+        alu s7, s10, s7, #ASR   ; decay << 8: (a 2) (b << 8) >> 24 = a b >> 15, b < 2^15
+        alu s2, s1, s0, #OP_ADD ; fm
+        ldi s5, #0              ; fl
+        ldi s9, #0              ; val
+        alu s4, s2, s3, #OP_SUB
+        ptst p3, s0, #LT4, #PTST ; fm < fs: 0
+        jmp #3, #3, rk5_u
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        ldi s9, #1
+        alu s5, s3, s0, #OP_ADD ; fl = fs
+        ldi s4, #32736          ; 32768 - 2 nmin minp
+        alu s4, s4, s3, #OP_SUB
+        alu s4, s4, s4, #OP_ADD
+        ldi s8, #16384
+        alu s8, s10, s8, #ASR
+        alu s8, s8, s7, #OP_SUB ; (16384 - decay) << 8
+        x18.mpy s12, s3, s4, s8 ; hi = (32736 - fs) (16384 - decay) >> 15
+        alu s3, s3, s14, #OP_ADD ; fs
+rk5_g:  alu s4, s3, s14, #OP_SUB
+        ptst p3, s0, #LE4, #PTST ; fs <= minp
+        jmp #3, #3, rk5_t
+        alu s8, s5, s3, #OP_ADD ; (delay slot)
+        alu s8, s8, s3, #OP_ADD ; (delay slot) fl + 2 fs
+        alu s8, s2, s8, #OP_SUB
+        ptst p3, s0, #LT8, #PTST ; fm < fl + 2 fs
+        jmp #3, #3, rk5_s
+        alu s3, s3, s3, #OP_ADD ; (delay slot) fs *= 2, undone below when taken
+        nop()                   ; (delay slot)
+        alu s5, s5, s3, #OP_ADD ; fl += fs
+        ldi s4, #2
+        alu s4, s3, s4, #OP_SUB
+        alu s4, s4, s4, #OP_ADD
+        x18.mpy s12, s3, s4, s7 ; (fs - 2) decay >> 15
+        jmp #ALWAYS, #0, rk5_g
+        alu s3, s3, s14, #OP_ADD ; (delay slot)
+        alu s9, s9, s14, #OP_ADD ; (delay slot)
+rk5_t:  alu s4, s2, s5, #OP_SUB ; fs <= minp: the rest in steps of 2 minp
+        alu s4, s14, s4, #ASR   ; di
+        alu s9, s9, s4, #OP_ADD
+        alu s5, s5, s4, #OP_ADD
+        jmp #ALWAYS, #0, rk5_n
+        alu s5, s5, s4, #OP_ADD ; (delay slot) fl += 2 di
+        nop()                   ; (delay slot)
+rk5_s:  alu s3, s14, s3, #ASR   ; the doubling, undone
+rk5_n:  alu s8, s5, s3, #OP_ADD
+        alu s8, s2, s8, #OP_SUB
+        ptst p3, s0, #LT8, #PTST ; fm < fl + fs: negative
+        jmp #IF_NOT, #3, rk5_p
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        jmp #ALWAYS, #0, rk5_u
+        alu s9, s0, s9, #OP_SUB ; (delay slot)
+        nop()                   ; (delay slot)
+rk5_p:  alu s5, s5, s3, #OP_ADD
+rk5_u:  stx A22, s9             ; the value, returned by rd_fin
+        ldi s4, #0
+        stx A23, s4             ; the chain ends with the update
+        alu s6, s5, s0, #OP_ADD ; fl
+        alu s7, s5, s3, #OP_ADD ; fl + fs
+        ldi s8, #0x7FFF
+        alu s8, s8, s14, #OP_ADD ; 32768
+        alu s4, s7, s8, #OP_SUB
+        relu(s4)
+        jmp #ALWAYS, #0, rd_upd_sub
+        alu s7, s7, s4, #OP_SUB ; (delay slot) min(fl + fs, 32768)
+        nop()                   ; (delay slot)
+
+; stage 1, rd_uint: s1 = the symbol: ec_dec_update(s, s + 1, ft).
+rk_1:   lde e6, #RU_US
+        stk e6, s1
+        alu s6, s1, s0, #OP_ADD
+        alu s7, s1, s14, #OP_ADD
+        lde e6, #RU_UFT
+        ldy s8, e6
+        ldi s4, #2
+        jmp #ALWAYS, #0, rd_upd_sub
+        stx A23, s4             ; (delay slot)
+        nop()                   ; (delay slot)
+
+; stage 2: ftb <= 0 is the symbol itself; else min(ftb, 15) raw bits. e6 at RU_FTB.
+rk_2:   ldy s9, e6
+        lde e6, #RU_US
+        ldy s2, e6
+        alu s4, s9, s0, #OP_ADD
+        ptst p3, s0, #LE4, #PTST
+        jmp #3, #3, rk_e
+        ldi s1, #0              ; (delay slot)
+        alu s6, s9, s11, #OP_SUB ; (delay slot)
+        relu(s6)
+        alu s6, s9, s6, #OP_SUB ; min(ftb, 15)
+        ldi s4, #3
+        jmp #ALWAYS, #0, rd_bits_sub
+        stx A23, s4             ; (delay slot)
+        nop()                   ; (delay slot)
+
+; stage 3: s1 = the low bits, s9 = ftb. ftb <= 15: t = (s << ftb) + bits; else the rest of
+; the bits first.
+rk_3:   lde e6, #RU_US
+        ldy s2, e6              ; s
+        alu s4, s9, s11, #OP_SUB
+        ptst p3, s0, #LE4, #PTST
+        jmp #IF_NOT, #3, rk3_m
+        alu s6, s0, s9, #OP_SUB ; (delay slot)
+        alu s2, s6, s2, #ASR    ; (delay slot) s << ftb, below 2^23
+        alu s2, s2, s1, #OP_ADD
+        alu s1, s11, s2, #ASR   ; th
+        ldi s4, #-15
+        alu s4, s4, s1, #ASR
+        alu s2, s2, s4, #OP_SUB ; tl
+
+        jmp #ALWAYS, #0, rk_c
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+rk3_m:  lde e6, #RU_UL
+        stk e6, s1
+        alu s6, s9, s11, #OP_SUB ; ftb - 15
+        ldi s4, #4
+        jmp #ALWAYS, #0, rd_bits_sub
+        stx A23, s4             ; (delay slot)
+        nop()                   ; (delay slot)
+
+; stage 4: s1 = the high bits: th = (s << (ftb - 15)) + bits, tl = the low bits. s9 = ftb, e6
+; at RU_US.
+rk_4:   ldy s2, e6              ; s
+        alu s6, s9, s11, #OP_SUB
+        alu s6, s0, s6, #OP_SUB
+        alu s2, s6, s2, #ASR
+        alu s1, s2, s1, #OP_ADD ; th
+        lde e6, #RU_UL
+        ldy s2, e6              ; tl, below 2^15
+        ; t > ft - 1: ft - 1
+rk_c:   lda A3, #RD_FT1H
+        rget(s3, A3)
+        lde e6, #RU_FT1L
+        ldy s5, e6
+        w_cmp(s12, s3, s5, s1, s2, s4) ; ft - 1 - t
+        ptst p3, s0, #LT12, #PTST
+        jmp #IF_NOT, #3, rk_e
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        alu s1, s3, s0, #OP_ADD
+        alu s2, s5, s0, #OP_ADD
+rk_e:   ldi s4, #0
+        stx A23, s4
+rds_ret:retx()
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)

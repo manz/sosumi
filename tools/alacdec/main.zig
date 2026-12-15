@@ -11,7 +11,7 @@
 const std = @import("std");
 const ref = @import("ref");
 
-const mp4 = ref.alac.mp4;
+const mp4 = ref.mp4;
 
 pub fn main(init: std.process.Init) !void {
     const gpa = init.gpa;

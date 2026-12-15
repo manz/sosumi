@@ -1,0 +1,193 @@
+; Twin: ref/opus/range.zig (the oracle's decoder; ref/dsp/opus.zig lays its state out at RS).
+; RFC 6716 4.1, libopus celt/entdec.c and celt/laplace.c.
+; Opus's range decoder on sm1. Needs lib/bitcore.sm, lib/mem.sm and lib/opus_map.sm first;
+; lib/opus_rds.sm places the leaves after the program's last halt.
+;
+; State at X:RS (opus_map.sm): rng and val as hi/lo15 pairs, the front cursor, the raw-bit
+; position, nbits_total. The frame's bytes sit in the packet buffer (Y:PKT, two a word,
+; big-endian) from byte RS_FB on, RS_STOR of them. Raw bits (4.1.4) are read from the end by
+; a bit position rather than libopus's 32-bit window: the same bits, since a frame's storage
+; does not change after its first raw read.
+;
+; Pinned registers (handbook "Keeping P small": one-syllable memory forms). rd_pin, once per
+; run before any leaf, points A18..A23 at the hottest state words, so that each is one `dld`
+; (X:[A] and a dummy Y read at e15, pinned at YV) or one `stx`:
+;   A18 RH  A19 RL  A20 VH  A21 VL  A22 RET  A23 K
+; REM, OFFS, STOR, NBT, EH, EL and EBIT go through A3. Nothing else may write A18..A23 or e15
+; (x18.eagu's side write is parked on A16, A17). Not A24..A31: a call or return moves A26..A30
+; (fact 1202), and silicon moved A24, A25 after rd_init (silicon8).
+;
+; The leaves (subroutines, called with x00.ctl #4; the two bundles after the call are its delay
+; slots and run before the leaf, so they carry the arguments): arguments in s6, s7, s8, the
+; result in s1. Each may use s1..s13, A3, e6, e7, p3, p5, and keeps s14 = 1 and s15.
+;   rd_init_sub                     ec_dec_init on RS_FB, RS_STOR
+;   rd_logp_sub  s6 logp            s1 = ec_dec_bit_logp
+;   rd_icdf_sub  s6 table - 1 (Y, one byte a word), s7 ftb    s1 = ec_dec_icdf
+;   rd_dec_sub   s6 ft (2..2^16)    s1 = ec_decode
+;   rd_decb_sub  s6 nbits (<= 15)   s1 = ec_decode_bin
+;   rd_upd_sub   s6 fl, s7 fh, s8 ft (ft - fl < 2^16)   ec_dec_update
+;   rd_bits_sub  s6 n (0..15)       s1 = ec_dec_bits
+;   rd_tell_sub                     s1 = ec_tell (uses only s1..s4, A3)
+;   rd_tellf_sub                    s1 = ec_tell_frac
+;   rd_uint_sub  s6, s7 = ft - 1 (hi/lo15, ft >= 2)    s1, s2 = ec_dec_uint (hi/lo15)
+;   rd_lap_sub   s6 fs, s7 decay    s1 = ec_laplace_decode
+; rd_uint and rd_lap run as chains through the other leaves' bodies: they jump in with X:RS_K
+; set, and the bodies' shared ends (rd_dq, rd_fin, the raw-bit read) go on to the chain's
+; next stage instead of returning while it is nonzero. A plain leaf always finds RS_K = 0.
+;
+; Inside: s1, s2 = rng (h, l); s3, s5 = val (h, l); s11 = 15, s13 = -15 (x mod 2^15 = x -
+; ((x >> 15) << 15)).
+
+
+; Points A18..A23 at the state and e15 at Y scalars (lda An, #i). Once per run, before any
+; leaf.
+.macro rd_pin() {
+        lde e15, #YV
+        lda A18, #RS_RH
+        lda A19, #RS_RL
+        lda A20, #RS_VH
+        lda A21, #RS_VL
+        lda A22, #RS_RET
+        lda A23, #RS_K
+}
+
+; s = X:[addr] and X:[addr] = s, through A3 (lda: two syllables each, for words without a pin).
+.macro xget(s, addr) {
+        lda A3, #addr
+        dld s, A3, s0, e15
+}
+
+.macro xput(addr, s) {
+        lda A3, #addr
+        stx A3, s
+}
+
+; s = the pinned word at A (one syllable: dld's Y side reads Y:[e15] into s0).
+.macro rget(s, A) {
+        dld s, A, s0, e15
+}
+
+; Calls and returns whose two delay slots the caller fills (mem.sm call/ret without the nops):
+; the next two bundles run before the callee, or before the return lands.
+.macro callx(L) {
+        x00.ctl #(L - dsp_entry), #4
+}
+
+.macro retx() {
+        x00.ctl #0, #5
+}
+
+; dst = the packet's byte at index `idx` (a register): word idx >> 1, the high byte when idx
+; is even. dst, idx, T1, T2 distinct. Uses e7.
+.macro rd_byte(dst, idx, T1, T2) {
+        alu T1, s14, idx, #ASR  ; idx >> 1
+        ldi T2, #PKT - 1        ; ealu adds 1
+        alu T2, T2, T1, #OP_ADD
+        ealu e7, T2, #1, #5
+        ldy dst, e7             ; the pair, sign-extended
+        alu T1, T1, T1, #OP_ADD
+        alu T1, idx, T1, #OP_SUB ; idx & 1
+        ldi T2, #-3
+        alu T1, T2, T1, #ASR    ; 8 (idx & 1)
+        ldi T2, #8
+        alu T1, T2, T1, #OP_SUB ; 8 - 8 (idx & 1)
+        alu dst, T1, dst, #ASR
+        ldi T2, #255
+        x18.and dst, dst, T2
+}
+
+; s1, s2, s3, s5 = rng, val; s11 = 15, s13 = -15.
+.macro rd_load() {
+        rget(s1, A18)
+        rget(s2, A19)
+        rget(s3, A20)
+        rget(s5, A21)
+        ldi s11, #15
+        ldi s13, #-15
+}
+
+; (ah, al) -= (bh, bl), al back to 0..0x7FFF. Uses T; s11 = 15, s13 = -15.
+.macro w_sub(ah, al, bh, bl, T) {
+        alu al, al, bl, #OP_SUB
+        alu ah, ah, bh, #OP_SUB
+        alu T, s11, al, #ASR    ; the borrow, -1 or 0
+        alu ah, ah, T, #OP_ADD
+        alu T, s13, T, #ASR
+        alu al, al, T, #OP_SUB
+}
+
+; T = (ah - bh) + floor((al - bl) / 2^15): negative exactly when a < b. Uses U.
+.macro w_cmp(T, ah, al, bh, bl, U) {
+        alu T, al, bl, #OP_SUB
+        alu T, s11, T, #ASR
+        alu U, ah, bh, #OP_SUB
+        alu T, T, U, #OP_ADD
+}
+
+; (dh, dl) = (h, l) >> k, k a register 0..15 (h, l nonnegative). Uses T, U.
+.macro w_shr(dh, dl, h, l, k, T, U) {
+        alu dh, k, h, #ASR      ; h >> k
+        alu T, s0, k, #OP_SUB
+        alu U, T, dh, #ASR      ; (h >> k) << k
+        alu U, h, U, #OP_SUB    ; h mod 2^k
+        alu T, T, s11, #OP_ADD  ; 15 - k
+        alu T, s0, T, #OP_SUB
+        alu U, T, U, #ASR       ; << (15 - k)
+        alu dl, k, l, #ASR
+        alu dl, dl, U, #OP_ADD
+}
+
+; (ph, pl) = (eh, el) m, m < 2^16, the product below 2^32: el m by x18.mpy (lo P mod 2^24,
+; hi P >> 24) split at bit 15; eh m exact. eh, el, m kept. Uses T, U.
+.macro w_mul(ph, pl, eh, el, m, T, U) {
+        x18.mpy pl, ph, el, m
+        ldi T, #-9
+        alu ph, T, ph, #ASR     ; (P >> 24) << 9
+        alu T, s11, pl, #ASR
+        alu U, s13, T, #ASR
+        alu pl, pl, U, #OP_SUB  ; P mod 2^15
+        ldi U, #0x1FF
+        x18.and T, T, U         ; bits 15..23 of P
+        alu ph, ph, T, #OP_ADD
+        x18.mpy T, U, eh, m
+        alu ph, ph, T, #OP_ADD
+}
+
+; One restoring division step: R = 2 R + W's top bit, W <<= 1; then R -= d with q's bit set
+; when R >= d. s9 = 23. Uses T, M.
+.macro dstep(q, R, W, d, T, M) {
+        alu T, s9, W, #ASR      ; -1 when the top bit is set
+        alu R, R, R, #OP_ADD
+        alu R, R, T, #OP_SUB
+        alu W, W, W, #OP_ADD
+        alu T, R, d, #OP_SUB
+        alu M, s9, T, #ASR      ; -1 when R < d
+        alu q, q, q, #OP_ADD
+        alu q, q, s14, #OP_ADD
+        alu q, q, M, #OP_ADD
+        x18.and M, M, d
+        alu R, T, M, #OP_ADD
+}
+
+; s4 steps of dstep(q, s10, W, d) (s4 >= 1). Uses s8, s12; s9 = 23.
+.macro dsteps(q, W, d) {
+lp:     dstep(q, s10, W, d, s8, s12)
+        alu s4, s4, s14, #OP_SUB
+        ptst p3, s0, #LE4, #PTST
+        jmp #IF_NOT, #3, lp
+        nop()
+        nop()
+}
+
+; The shared ends' return: s1 is the value; a chain (RS_K nonzero) goes on at rd_cont with s4
+; = RS_K instead.
+.macro rd_ret() {
+        rget(s4, A23)
+        ptst p3, s0, #EQ4, #PTST
+        jmp #IF_NOT, #3, rd_cont
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        jmp #ALWAYS, #0, rds_ret ; opus_rds.sm's return
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+}

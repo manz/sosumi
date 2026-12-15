@@ -1,0 +1,291 @@
+; Twin: ref/opus/celt/decoder.zig `decode` and `tfDecode` (from the coarse energy to the
+; allocation's inputs), rate.zig `initCaps`; RFC 6716 4.3.1 (tf_change, tf_select), 4.3.3
+; (spread, the band boosts, the allocation trim, the anti-collapse reserve). Needs
+; lib/opus_rd.sm (and its leaves), lib/opus_celt.sm (cl_pin's e registers, cb_at, cb_next).
+;
+; Mono. In: CL_TOT, CL_START, CL_END, CL_LM, CL_TRANS and the range decoder after the coarse
+; energy. Out: Y:CB_TF (tf_res), CB_CAP, CB_OFFS per band, CL_SPREAD, CL_TRIM, CL_ACRSV and
+; X:XC_BITS (the bits the allocation shares out, in 1/8 bits, less the reserve). The leaves
+; keep only s14 and s15: the band index lives in s15, the loops' other state in Y scalars
+; behind pinned e registers.
+
+; s2 = the band's width in MDCT bins, (eBands[i + 1] - eBands[i]) << LM. Uses s4, s13, e6.
+.macro cb_width() {
+        cb_at(YT_EB)
+        ldy s2, e6
+        x18.eagu e6, e6, #AGU_INC
+        ldy s4, e6
+        alu s2, s4, s2, #OP_SUB
+        ldy s4, e3
+        alu s4, s0, s4, #OP_SUB
+        alu s2, s4, s2, #ASR
+}
+
+; tf_decode (libopus celt_decoder.c): one tf_change bit a band while the budget lasts, then
+; tf_select when it would change anything, then tf_res through tf_select_table. tf_changed is
+; kept as a count of the bands whose curr is 1.
+.macro celt_tf() {
+        lde e12, #CS_BUD
+        lde e13, #CS_LOGP
+        lde e14, #CS_CUR
+        xget(s8, RS_STOR)
+        ldi s9, #-3
+        callx(rd_tell_sub)      ; uses s1..s4
+        alu s8, s9, s8, #ASR    ; (delay slot) storage x 8
+        ldy s5, e5              ; (delay slot) transient
+        ldi s6, #4
+        alu s6, s6, s5, #OP_SUB
+        alu s6, s6, s5, #OP_SUB ; logp = 4 - 2 transient
+        stk e13, s6
+        alu s4, s1, s6, #OP_ADD
+        alu s4, s4, s14, #OP_ADD
+        alu s4, s8, s4, #OP_SUB ; budget - (tell + logp + 1)
+        ldi s7, #23
+        alu s4, s7, s4, #ASR
+        alu s4, s4, s14, #OP_ADD ; it fits
+        ldy s10, e3
+        alu s7, s10, s14, #OP_SUB
+        relu(s7)
+        alu s10, s10, s7, #OP_SUB ; lm > 0
+        alu s5, s4, s10, #OP_ADD
+        alu s5, s5, s14, #OP_SUB
+        relu(s5)                ; tf_select_rsv
+        alu s3, s8, s5, #OP_SUB
+        stk e12, s3
+
+        lde e7, #CS_RSV
+        x17.styi e7, #5, #0, e7 ; CS_RSV, then CS_CHG = 0
+        ldi s3, #0
+        stk e7, s3
+        stk e14, s3     ; curr = 0
+        ldy s15, e9
+tfl:    callx(rd_tell_sub)
+        ldy s6, e13             ; (delay slot)
+        ldy s7, e12             ; (delay slot)
+        alu s4, s1, s6, #OP_ADD
+        alu s4, s7, s4, #OP_SUB
+        ptst p3, s0, #LT4, #PTST
+        jmp #3, #3, tfs
+        ldy s5, e14             ; (delay slot) curr
+        nop()                   ; (delay slot)
+        call(rd_logp_sub)
+        ldy s3, e14
+        alu s5, s3, s1, #OP_ADD
+        alu s4, s14, s5, #ASR
+        alu s5, s5, s4, #OP_SUB
+        alu s5, s5, s4, #OP_SUB ; curr ^= bit
+        stk e14, s5
+        yld(s3, CS_CHG)
+        alu s3, s3, s5, #OP_ADD
+        stk e6, s3
+tfs:    cb_at(CB_TF)
+        stk e6, s5
+        ldy s5, e5
+        ldi s3, #5
+        alu s3, s3, s5, #OP_SUB
+        stk e13, s3     ; logp = 5 - transient
+        cb_next(tfl)
+        ; the row: tf_select_table[lm] + 4 transient, then + tf_changed (0 or 1)
+        ldy s1, e3
+        ldy s2, e5
+        yld(s5, CS_CHG)
+        alu s6, s5, s14, #OP_SUB
+        relu(s6)
+        alu s5, s5, s6, #OP_SUB
+        ldi s4, #-3
+        alu s1, s4, s1, #ASR
+        alu s2, s2, s2, #OP_ADD
+        alu s2, s2, s2, #OP_ADD
+        alu s1, s1, s2, #OP_ADD
+        ldi s4, #YT_TFSEL - 1
+        alu s3, s1, s4, #OP_ADD
+        ys(CS_ROW)
+        yld(s4, CS_RSV)
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, tfm
+        alu s3, s3, s5, #OP_ADD ; (delay slot)
+        ealu e6, s3, #1, #5          ; (delay slot)
+        ldi s7, #2
+        alu s7, s3, s7, #OP_ADD
+        ealu e7, s7, #1, #5
+        ldy s6, e6
+        ldy s7, e7
+        alu s4, s6, s7, #OP_SUB
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, tfm
+        ldi s6, #1              ; (delay slot)
+        nop()                   ; (delay slot)
+        call(rd_logp_sub)
+        yld(s3, CS_ROW)
+        alu s1, s1, s1, #OP_ADD
+        alu s3, s3, s1, #OP_ADD
+        stk e6, s3      ; + 2 tf_select
+tfm:    yld(s7, CS_ROW)
+        ldy s15, e9
+tfr:    cb_at(CB_TF)
+        ldy s5, e6
+        alu s5, s7, s5, #OP_ADD
+        ealu e7, s5, #1, #5
+        ldy s5, e7
+        stk e6, s5
+        cb_next(tfr)
+}
+
+; spread (4.3.3): icdf over 32 when tell + 4 <= total, else SPREAD_NORMAL.
+.macro celt_spread() {
+        callx(rd_tell_sub)      ; uses s1..s4
+        ldy s6, e2              ; (delay slot) total
+        ldi s7, #4              ; (delay slot)
+        alu s4, s1, s7, #OP_ADD
+        alu s4, s6, s4, #OP_SUB
+        ptst p3, s0, #LT4, #PTST
+        jmp #3, #3, put
+        ldi s1, #2              ; (delay slot)
+        ldi s6, #YT_SPREAD - 1  ; (delay slot)
+        callx(rd_icdf_sub)
+        ldi s7, #5              ; (delay slot)
+        nop()                   ; (delay slot)
+put:    alu s3, s1, s0, #OP_ADD
+        ys(CL_SPREAD)
+}
+
+; init_caps, mono: cap = (cache_caps[21 (2 lm)][i] + 64) width >> 2.
+.macro celt_caps() {
+        ldy s1, e3
+        ldi s4, #42
+        x18.mpy s9, s5, s1, s4  ; 42 lm
+        ldy s15, e9
+cap:    cb_width()
+        cb_at(YT_CAPS)
+        alu s1, s9, s13, #OP_ADD
+        ealu e6, s1, #1, #5
+        ldy s5, e6
+        ldi s4, #64
+        alu s5, s5, s4, #OP_ADD
+        x18.mpy s5, s4, s5, s2
+        ldi s4, #2
+        alu s5, s4, s5, #ASR
+        cb_at(CB_CAP)
+        stk e6, s5
+        cb_next(cap)
+}
+
+; The band boosts (dynalloc): per band, while a boost bit fits and the band is under its cap,
+; one bit (logp dynalloc_logp first, then 1); each set bit adds quanta = min(8 width, max(48,
+; width)) and takes it from total_bits (X:XC_TOTB at A4, 1/8 bits). Then the trim, the
+; reserve.
+.macro celt_boost() {
+        lde e12, #CS_QUANTA
+        lde e13, #CS_LL
+        lde e14, #CS_BOOST
+        ldy s3, e2
+        ldi s4, #-3
+        alu s3, s4, s3, #ASR
+        stx A4, s3
+        ldi s3, #6
+        ys(CS_DLOGP)
+        ldy s15, e9
+bst:    cb_width()
+        ldi s4, #-3
+        alu s5, s4, s2, #ASR    ; 8 width
+        ldi s4, #48
+        smax(s2, s4)
+        smn(s2, s5)
+        stk e12, s2
+        yld(s3, CS_DLOGP)
+        stk e13, s3
+        ldi s3, #0
+        stk e14, s3     ; boost = 0
+
+bit:    call(rd_tellf_sub)
+        ldy s6, e13
+        rget(s2, A4)
+        ldi s4, #-3
+        alu s4, s4, s6, #ASR
+        alu s4, s1, s4, #OP_ADD
+        alu s4, s4, s2, #OP_SUB ; tellf + (logp << 3) - total: < 0 to go on
+        ptst p3, s0, #LT4, #PTST
+        jmp #IF_NOT, #3, bdone
+        ldi s13, #CB_CAP - 1    ; (delay slot)
+        alu s13, s15, s13, #OP_ADD ; (delay slot)
+        ealu e6, s13, #1, #5
+        ldy s5, e6
+        ldy s4, e14
+        alu s4, s4, s5, #OP_SUB
+        ptst p3, s0, #LT4, #PTST
+        jmp #IF_NOT, #3, bdone
+        nop()
+        nop()
+        call(rd_logp_sub)       ; s6 = the loop's logp
+        alu s4, s1, s0, #OP_ADD
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, bdone
+        ldy s5, e12             ; (delay slot) quanta
+        ldy s3, e14             ; (delay slot) boost
+        alu s3, s3, s5, #OP_ADD
+        stk e14, s3
+        rget(s2, A4)
+        alu s2, s2, s5, #OP_SUB
+        stx A4, s2
+        jmp #ALWAYS, #0, bit
+        ldi s3, #1              ; (delay slot)
+        stk e13, s3     ; (delay slot)
+bdone:  ldy s5, e14
+        cb_at(CB_OFFS)
+        stk e6, s5
+        alu s4, s5, s0, #OP_ADD
+        ptst p3, s0, #LE4, #PTST
+        jmp #3, #3, bnext
+        yld(s3, CS_DLOGP)       ; (delay slots)
+        alu s3, s3, s14, #OP_SUB
+        ldi s4, #2
+        smax(s3, s4)
+        stk e6, s3
+bnext:  cb_next(bst)
+        ; the trim: icdf over 128 when tellf + 48 <= total_bits, else 5
+        call(rd_tellf_sub)
+        rget(s2, A4)
+        ldi s4, #48
+        alu s4, s1, s4, #OP_ADD
+        alu s4, s2, s4, #OP_SUB
+        ptst p3, s0, #LT4, #PTST
+        jmp #3, #3, trim
+        ldi s1, #5              ; (delay slot)
+        ldi s6, #YT_TRIM - 1    ; (delay slot)
+        callx(rd_icdf_sub)
+        ldi s7, #7              ; (delay slot)
+        nop()                   ; (delay slot)
+trim:   alu s3, s1, s0, #OP_ADD
+        ys(CL_TRIM)
+        ; bits = 8 total - tellf - 1; the reserve, 8: transient, lm >= 2, bits >= (lm + 2) << 3
+        call(rd_tellf_sub)
+        ldy s2, e2
+        ldi s7, #-3
+        alu s2, s7, s2, #ASR
+        alu s2, s2, s1, #OP_SUB
+        alu s2, s2, s14, #OP_SUB
+        ldy s5, e3
+        ldi s4, #2
+        alu s6, s5, s4, #OP_ADD
+        alu s6, s7, s6, #ASR
+        alu s8, s2, s6, #OP_SUB
+        ptst p3, s0, #LT8, #PTST
+        jmp #3, #3, rsv
+        ldi s3, #0              ; (delay slot)
+        alu s4, s5, s4, #OP_SUB ; (delay slot) lm - 2
+        ptst p3, s0, #LT4, #PTST
+        jmp #3, #3, rsv
+        ldy s4, e5              ; (delay slot)
+        nop()                   ; (delay slot)
+        alu s3, s7, s4, #ASR    ; 8 transient
+rsv:    ys(CL_ACRSV)
+        alu s2, s2, s3, #OP_SUB
+        xput(XC_BITS, s2)
+}
+
+.macro celt_side() {
+        celt_tf()
+        celt_spread()
+        celt_caps()
+        celt_boost()
+}

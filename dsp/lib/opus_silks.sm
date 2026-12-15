@@ -1,0 +1,122 @@
+; Twin: ref/opus/silk/wide.zig (mulFloor, mulRound, smulww, smmul, div32). SILK's leaves on
+; sm1, after the program's last halt beside lib/opus_rds.sm: called from SILK's main code
+; (lib/opus_silk.sm) with callx, never from another leaf. Needs lib/opus_rd.sm (callx, retx)
+; and lib/opus_silk.sm (LSR).
+;
+; A two-word value is libopus's 32-bit quantity split at bit 16, v = h 2^16 + l with
+; 0 <= l < 2^16 (h = v >> 16, l = v & 0xFFFF, as wide.zig's partial products take it).
+
+; s1, s2 = r = floor((floor(a b / 2^15) + s6 2^(p - 1)) / 2^p) as a two-word value (wrapped to
+; 32 bits), s12 = floor(r / 2^32) (0 or -1 when r fits 32 bits). a = (s1, s2), b = (s3, s4),
+; p = s5 (1..32), s6 = 1 to round, 0 to floor; b, p and s6 are kept. floor(a b / 2^15) is exact
+; in the accumulator: the four 16 x 16 partial products (wide.zig mulFloor), the low one floored
+; by x16.mul, the rest as x18.macf taps from it. Uses s1, s2, s7..s13.
+sk_mul_sub:
+        alu s9, s2, s2, #OP_ADD
+        ldi s7, #-7
+        alu s10, s7, s4, #ASR   ; bl << 7
+        x16.mul s12, s10, s9, #1 ; floor(al bl / 2^15)
+        ldi s7, #-8
+        alu s9, s7, s1, #ASR    ; ah << 8
+        alu s10, s7, s3, #ASR   ; bh << 8
+        ldi s11, #1
+        alu s7, s11, s5, #OP_SUB ; 1 - p
+        alu s8, s7, s6, #ASR    ; s6 << (p - 1): the rounding below 2^24
+        alu s12, s12, s8, #OP_ADD
+        ldi s11, #25
+        alu s7, s11, s5, #OP_SUB
+        alu s13, s7, s6, #ASR   ; s6 << (p - 25): from 2^24 on
+        ; fact 1208: X = s12 enters as a tap, 2 (X >> 1) 1, and its low bit after (the taps
+        ; are even, so the low word is even and takes it without a carry)
+        alu s7, s14, s12, #LSR  ; X >> 1
+        alu s8, s7, s7, #OP_ADD
+        alu s8, s12, s8, #OP_SUB ; X & 1
+        ldi s12, #0 ; zero: no s0 in a MAC accumulator slot (fact 1214)
+        x18.macf s13, #5, s9, s10, s13, s12, s12 ; 2 (ah 2^8)(bh 2^8)
+        x18.macf s13, #5, s1, s4, s13, s12, s12 ; 2 ah bl
+        x18.macf s13, #5, s2, s3, s13, s12, s12 ; 2 al bh
+        x18.macf s13, #5, s7, s14, s13, s12, s12 ; 2 (X >> 1)
+        alu s12, s12, s8, #OP_ADD
+        ; bits p .. of (s13, s12): lsr(q, lo) + hi >> (q - 24), the 16 bits at q
+        ldi s8, #-8
+        ldi s9, #8
+        alu s2, s5, s12, #LSR
+        ldi s11, #-24
+        alu s7, s5, s11, #OP_ADD
+        alu s10, s7, s13, #ASR
+        alu s2, s2, s10, #OP_ADD
+        alu s2, s8, s2, #ASR
+        alu s2, s9, s2, #LSR    ; l
+        ldi s11, #16
+        alu s10, s5, s11, #OP_ADD
+        alu s1, s10, s12, #LSR
+        alu s7, s7, s11, #OP_ADD
+        alu s10, s7, s13, #ASR
+        alu s1, s1, s10, #OP_ADD
+        alu s1, s8, s1, #ASR
+        alu s1, s9, s1, #ASR    ; h
+        alu s7, s7, s11, #OP_ADD
+        jmp #ALWAYS, #0, skd_r
+        alu s12, s7, s13, #ASR  ; (delay slot) r >> 32
+        nop()                   ; (delay slot)
+
+; s1 = trunc(a / d) (wide.zig div32, silk_DIV32_16), a = (s2, s3) a two-word value, d = s4
+; (0 < |d| < 2^22), |a / d| < 2^23: R = |a| >> 23, then 23 restoring steps. Uses s1..s13.
+sk_div_sub:
+        alu s13, s2, s0, #OP_ADD ; the sign: a's
+        ptst p3, s0, #LT4, #PTST ; d < 0
+        jmp #IF_NOT, #3, skd_dp
+        alu s12, s2, s0, #OP_ADD ; (delay slot)
+        ldi s11, #23            ; (delay slot)
+        alu s4, s0, s4, #OP_SUB
+        alu s13, s0, s13, #OP_SUB
+        alu s13, s13, s14, #OP_SUB ; flips the sign: -h - 1 < 0 iff h >= 0
+skd_dp: ptst p3, s0, #LT12, #PTST ; a < 0: |a| = -h - (l != 0), (2^16 - l) mod 2^16
+        jmp #IF_NOT, #3, skd_ap
+        ldi s9, #-8             ; (delay slot)
+        ldi s10, #8             ; (delay slot)
+        alu s3, s0, s3, #OP_SUB
+        alu s5, s9, s3, #ASR
+        alu s5, s10, s5, #LSR   ; (-l) mod 2^16
+        alu s6, s11, s3, #ASR   ; -1 when l != 0
+        alu s2, s0, s2, #OP_SUB
+        alu s2, s2, s6, #OP_ADD
+        alu s3, s5, s0, #OP_ADD
+skd_ap: alu s2, s9, s2, #ASR    ; |a| >> 8 = h << 8 + l >> 8
+        alu s5, s10, s3, #ASR
+        alu s2, s2, s5, #OP_ADD
+        ldi s6, #15
+        alu s5, s6, s2, #ASR    ; R = |a| >> 23 < d, as q < 2^23
+        ldi s6, #-9
+        alu s2, s6, s2, #ASR    ; W: |a|'s bits 22 .. 0 from bit 23 down
+        ldi s6, #-16
+        alu s3, s6, s3, #ASR
+        ldi s6, #15
+        alu s3, s6, s3, #LSR    ; l & 0xFF at bits 8 .. 1
+        alu s2, s2, s3, #OP_ADD
+        ldi s1, #0              ; q
+        ldi s12, #23
+skd_s:  alu s6, s11, s2, #ASR   ; -1 when W's top bit is set
+        alu s2, s2, s2, #OP_ADD
+        alu s5, s5, s5, #OP_ADD
+        alu s5, s5, s6, #OP_SUB
+        alu s6, s5, s4, #OP_SUB
+        alu s8, s11, s6, #ASR   ; -1 when R < d
+        alu s1, s1, s1, #OP_ADD
+        alu s1, s1, s14, #OP_ADD
+        alu s1, s1, s8, #OP_ADD
+        alu s12, s12, s14, #OP_SUB
+        ptst p3, s0, #LE12, #PTST
+        jmp #IF_NOT, #3, skd_s
+        x18.and s8, s8, s4      ; (delay slot)
+        alu s5, s6, s8, #OP_ADD ; (delay slot)
+
+        alu s12, s13, s0, #OP_ADD
+        ptst p3, s0, #LT12, #PTST
+        jmp #IF_NOT, #3, skd_r
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        alu s1, s0, s1, #OP_SUB
+skd_r:  retx()
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)

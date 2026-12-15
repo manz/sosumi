@@ -1,0 +1,164 @@
+; Twin: ref/opus/decoder.zig, ref/opus/packet.zig (RFC 6716 3, 4); specs/opus.md "sm1 program".
+; The Opus program's packet: the in-band length, the bytes into Y:PKT, the TOC and framing,
+; then one output slot. Needs lib/bitcore.sm, lib/stream.sm, lib/mem.sm, lib/ring.sm,
+; lib/opus_map.sm.
+;
+; Per packet: the host stores its length in bytes at Y:0xFD86 (HOST_LEN) before the arm, and
+; the stream carries the packet. Every byte is read, even past PKT_MAX (the stream runs on into
+; the next packet). A packet the program does not decode yet, or cannot, is silence of its
+; length; its OPK_ST says why.
+
+.const ST_OK    = 0
+.const ST_LONG  = 1             ; longer than PKT_MAX
+.const ST_BAD   = 2             ; an invalid packet (RFC 6716 3.4): 20 ms of silence
+.const ST_SKIP  = 3             ; valid, not decoded by this build: silence
+.const ST_DEC   = 4             ; decoded into the slot
+
+; Y scalars
+.const OPK_TOC   = 0x000B
+.const OPK_FS    = 0x000C        ; samples per frame at 48 kHz
+.const OPK_NF    = 0x000D        ; frames in the packet
+.const OPK_N     = 0x000E        ; samples out (48 kHz)
+
+; s1 = the packet's first byte (byte 0 of Y:PKT). Uses e6.
+.macro pk_toc(dst) {
+        lde e6, #PKT
+        ldy dst, e6
+        ldi s4, #8
+        alu dst, s4, dst, #ASR
+        ldi s4, #255
+        x18.and dst, dst, s4
+}
+
+; The host's length, then the bytes, two a word, into Y:PKT; past PKT_MAX they are read and
+; dropped. s1 = the length after. Uses s2..s6, e6, e7, A1, A15.
+.macro pk_read() {
+        yld(s1, HOST_LEN)
+        alu s3, s1, s0, #OP_ADD
+        ys(OPK_LEN)
+        ldi s3, #ST_OK
+        ys(OPK_ST)
+        ldi s5, #PKT_MAX
+        alu s4, s5, s1, #OP_SUB ; PKT_MAX - len
+        ptst p3, s0, #LT4, #PTST
+        jmp #IF_NOT, #3, fits
+        alu s5, s14, s1, #ASR   ; (delay slot) pairs
+        lde e7, #PKT            ; (delay slot)
+        ; too long: drop every byte
+        alu s5, s1, s0, #OP_ADD
+        ldi s3, #ST_LONG
+        ys(OPK_ST)
+drop:   alu s4, s5, s0, #OP_ADD
+        ptst p3, s0, #LE4, #PTST
+        jmp #3, #3, done
+        nop()
+        nop()
+        sbyte(s2)
+        jmp #ALWAYS, #0, drop
+        alu s5, s5, s14, #OP_SUB ; (delay slot)
+        nop()                   ; (delay slot)
+fits:   ldi s6, #-8
+pair:   alu s4, s5, s0, #OP_ADD
+        ptst p3, s0, #LE4, #PTST
+        jmp #3, #3, odd
+        nop()
+        nop()
+        sbyte(s2)
+        sbyte(s3)
+        alu s2, s6, s2, #ASR
+        alu s3, s2, s3, #OP_ADD
+        x17.styi e7, #3, #0, e7
+        jmp #ALWAYS, #0, pair
+        alu s5, s5, s14, #OP_SUB ; (delay slot)
+        nop()                   ; (delay slot)
+odd:    alu s4, s14, s1, #ASR
+        alu s4, s4, s4, #OP_ADD
+        alu s4, s1, s4, #OP_SUB ; len & 1
+        ptst p3, s0, #LE4, #PTST
+        jmp #3, #3, done
+        nop()
+        nop()
+        sbyte(s3)
+        alu s3, s6, s3, #ASR
+        x17.styi e7, #3, #0, e7
+done:
+}
+
+; From the TOC's config (RFC 6716 3.1, Table 2) through Y:YT_CFG (lib/opus_op.sm): OPK_FS
+; (SILK 10, 20, 40, 60 ms; hybrid 10, 20; CELT 2.5 .. 20), OP_MODE, CL_END (CELT's end band by
+; the bandwidth) and SK_RATE (SILK's internal rate: 8, 12, 16 kHz; 16 in hybrid). s1 = the
+; TOC. Uses s2..s6, e6.
+.macro pk_fs() {
+        ldi s2, #3
+        alu s2, s2, s1, #ASR    ; config
+        ldi s3, #YT_CFG - 1
+        alu s3, s3, s2, #OP_ADD
+        ealu e6, s3, #1, #5
+        ldy s2, e6              ; fs / 120 | mode << 5 | end << 7 | rate / 4 << 12
+        ldi s4, #31
+        x18.and s3, s2, s4
+        ldi s5, #120
+        x18.mpy s3, s6, s3, s5
+        ys(OPK_FS)
+        ldi s5, #5
+        alu s2, s5, s2, #ASR
+        ldi s4, #3
+        x18.and s3, s2, s4
+        ys(OP_MODE)
+        ldi s5, #2
+        alu s2, s5, s2, #ASR
+        ldi s4, #31
+        x18.and s3, s2, s4
+        ys(CL_END)
+        ldi s5, #5
+        alu s2, s5, s2, #ASR
+        ldi s5, #-2
+        alu s3, s5, s2, #ASR
+        ys(SK_RATE)
+}
+
+; OPK_NF = the frame count (RFC 6716 3.2): code 0 one, 1 and 2 two, 3 the count byte's low six
+; bits (0 when the packet has no count byte). s1 = the TOC. Uses s2..s4, e6.
+.macro pk_nf() {
+        ldi s3, #3
+        x18.and s2, s1, s3      ; code
+        alu s4, s2, s3, #OP_SUB
+        ptst p3, s0, #EQ4, #PTST ; code 3
+        jmp #3, #3, three
+        ldi s3, #1              ; (delay slot)
+        alu s4, s2, s0, #OP_ADD ; (delay slot)
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, put
+        nop()
+        nop()
+        jmp #ALWAYS, #0, put
+        ldi s3, #2              ; (delay slot)
+        nop()                   ; (delay slot)
+three:  ldi s3, #0
+        yld(s4, OPK_LEN)
+        alu s4, s4, s14, #OP_SUB
+        alu s4, s4, s14, #OP_SUB
+        ptst p3, s0, #LT4, #PTST ; no count byte
+        jmp #3, #3, put
+        nop()
+        nop()
+        yld(s3, PKT)
+        ldi s4, #0x3F
+        x18.and s3, s3, s4
+put:    ys(OPK_NF)
+}
+
+
+; Y:OUT .. OUT + n - 1 = 0, n = s7 words (at least 2). Uses s3, s7, e7.
+.macro out_zero() {
+        lde e7, #OUT
+        ldi s3, #0
+z:      x17.styi e7, #3, #0, e7
+        alu s7, s7, s14, #OP_SUB
+        alu s4, s7, s0, #OP_ADD
+        ptst p3, s0, #LE4, #PTST
+        jmp #IF_NOT, #3, z
+        nop()
+        nop()
+}
+

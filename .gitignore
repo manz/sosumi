@@ -14,3 +14,6 @@ testdata/aac/*
 testdata/alac/*
 !testdata/alac/*.pkts
 specs/questions.md
+!testdata/opus/
+testdata/opus/*
+!testdata/opus/*.pkts
