@@ -265,8 +265,10 @@ device are normalised at encode instead, with ffmpeg's `loudnorm=I=-16:TP=-1.5` 
 | Y | 0x2C90..0x2F0F | the packet |
 
 The mono map (`dsp/opus_player.zig` map_lines) runs Y to 0x2FFF (SRAM 0x18000..0x1DFFF,
-fact 1186's formula) and moves X 0x2000..0x247F to SRAM 0x1E000; SRAM from 0x1F200 (Y
-0x3900..0x3F7F, about 3.3 KB, about 830 syllables) stays spare for fact 1195's P window.
+fact 1186's formula) and moves X 0x2000..0x247F to SRAM 0x1E000. It works on silicon (fact
+1197, **MEASURED**: 2 of 2 runs, no aliasing, the ring intact; descriptor words e2 84007E00,
+e3 85809040, e10 C600BE00). Spare for fact 1195's P window: SRAM 0x1F200..0x1FEFF only, 3,328
+bytes, about 832 syllables; 0x1FF00..0x1FFFF is entry 12's window and the reboot cell.
 
 ### Range decoder
 
@@ -433,7 +435,7 @@ of its bundles (one MAC a tap, no IIR stage); the tables shrink from about 400 Y
 P fallback (fact 1195, x17 1e2c917, not pinned yet): descriptor entries 0 and 1 map P
 windows (`.map p address=LO-HI [base=B]`), so a pass may reach row 0x1FFF, the extra code
 sharing the 128 KB SRAM with X and Y at 4 bytes a syllable. If the decoder pass overflows
-16,128 syllables, the mono map's spare SRAM (about 8.4 KB, about 2,000 syllables) takes a P
+16,128 syllables, the mono map's spare SRAM (0x1F200..0x1FEFF, about 832 syllables, fact 1197) takes a P
 window instead of cutting a feature.
 
 ### Wanted map
