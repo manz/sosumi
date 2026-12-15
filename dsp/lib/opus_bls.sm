@@ -38,7 +38,7 @@ qh_j:   dld s1, A11, s0, e15
         jmp #IF_NOT, #3, qh_c
         alu s6, s6, s14, #OP_ADD ; (delay slot)
         nop()                   ; (delay slot)
-        retx()
+        jmp #ALWAYS, #0, qb_hi
         nop()                   ; (delay slot)
         nop()                   ; (delay slot)
 
@@ -111,7 +111,7 @@ qi_b:   pk(s1, A11, s0, s0, s0, 0, s0, s0, 0, 0)
         jmp #IF_NOT, #3, qi_b
         pks(1, A12, 0, s0, s0, 0) ; (delay slot)
         alu s12, s12, s14, #OP_SUB ; (delay slot)
-        retx()
+        jmp #ALWAYS, #0, qb_hi
         nop()                   ; (delay slot)
         nop()                   ; (delay slot)
 
@@ -149,7 +149,7 @@ qb_lcg_sub:
         alu s3, s3, s6, #OP_ADD
         x18.and s2, s3, s5      ; the new high half
         stx A6, s1
-        retx()
+        jmp #ALWAYS, #0, qb_hi
         stx A5, s2              ; (delay slot)
         nop()                   ; (delay slot)
 
@@ -228,7 +228,7 @@ qq_n:   alu s3, s14, s3, #ASR
         jmp #IF_NOT, #3, qq_l
         nop()                   ; (delay slot)
         nop()                   ; (delay slot)
-        retx()
+        jmp #ALWAYS, #0, qb_hi
         nop()                   ; (delay slot)
         nop()                   ; (delay slot)
 
@@ -251,7 +251,7 @@ qb_bcos_sub:
         x16.mul s5, s5, s4, #5
         ldi s1, #32767
         alu s1, s1, s3, #OP_SUB
-        retx()
+        jmp #ALWAYS, #0, qb_hi
         alu s1, s1, s5, #OP_ADD ; (delay slot)
         alu s1, s1, s14, #OP_ADD ; (delay slot)
 
@@ -282,7 +282,7 @@ qb_l2t_sub:
         x16.mul s5, s5, s4, #5
         alu s5, s5, s9, #OP_ADD
         x16.mul s5, s5, s4, #5
-        retx()
+        jmp #ALWAYS, #0, qb_hi
         alu s1, s10, s5, #OP_SUB ; (delay slot)
         nop()                   ; (delay slot)
 
@@ -333,7 +333,7 @@ qe_k:   alu s12, s14, s6, #ASR  ; k
         ldi s5, #23
         alu s5, s4, s5, #OP_SUB ; s - 23
         alu s2, s5, s2, #ASR    ; eh << (23 - s)
-        retx()
+        jmp #ALWAYS, #0, qb_hi
         alu s1, s1, s2, #OP_ADD ; (delay slot)
         nop()                   ; (delay slot)
 
@@ -354,7 +354,7 @@ qs_l:   dld s1, A11, s0, e15
         jmp #IF_NOT, #3, qs_l
         pks(1, A11, 0, s0, s0, 0) ; (delay slot)
         alu s12, s12, s14, #OP_SUB ; (delay slot)
-        retx()
+        jmp #ALWAYS, #0, qb_hi
         nop()                   ; (delay slot)
         nop()                   ; (delay slot)
 
@@ -375,7 +375,7 @@ qb_cache_sub:
         ldy s2, e6              ; c[0]
         alu s2, s1, s2, #OP_ADD
         ealu e6, s2, #1, #5
-        retx()
+        jmp #ALWAYS, #0, qb_hi
         ldy s2, e6              ; (delay slot)
         nop()                   ; (delay slot)
 
@@ -399,7 +399,7 @@ qb_cache_sub:
 
 qa_e2f_sub:
         e2f()
-        retx()
+        jmp #ALWAYS, #0, qb_hi
         nop()                   ; (delay slot)
         nop()                   ; (delay slot)
 
@@ -421,7 +421,7 @@ qa_exp2_sub:
         ldi s4, #2
         alu s5, s5, s4, #OP_SUB
         alu s1, s5, s1, #ASR
-qx0:    retx()
+qx0:    jmp #ALWAYS, #0, qb_hi
         nop()                   ; (delay slot)
         nop()                   ; (delay slot)
 
@@ -445,7 +445,7 @@ qd_z:   alu s10, s10, s14, #OP_SUB
         jmp #IF_NOT, #3, qd_z
         pks(3, A11, 0, s0, s0, 0) ; (delay slot)
         nop()                   ; (delay slot)
-        retx()
+        jmp #ALWAYS, #0, qb_hi
         nop()                   ; (delay slot)
         nop()                   ; (delay slot)
 qd_nz:  alu s4, s11, s0, #OP_ADD
@@ -466,7 +466,7 @@ qd_l:   dld s1, A11, s0, e15
         jmp #IF_NOT, #3, qd_l
         pks(1, A11, 0, s0, s0, 0) ; (delay slot)
         alu s12, s12, s14, #OP_SUB ; (delay slot)
-        retx()
+        jmp #ALWAYS, #0, qb_hi
         nop()                   ; (delay slot)
         nop()                   ; (delay slot)
 qd_m:   ldi s1, #24
@@ -483,6 +483,6 @@ qd_ml:  dld s1, A11, s0, e15
         jmp #IF_NOT, #3, qd_ml
         pks(3, A11, 0, s0, s0, 0) ; (delay slot)
         alu s12, s12, s14, #OP_SUB ; (delay slot)
-        retx()
+        jmp #ALWAYS, #0, qb_hi
         nop()                   ; (delay slot)
         nop()                   ; (delay slot)

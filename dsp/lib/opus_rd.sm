@@ -187,7 +187,7 @@ lp:     dstep(q, s10, W, d, s8, s12)
         jmp #IF_NOT, #3, rd_cont
         nop()                   ; (delay slot)
         nop()                   ; (delay slot)
-        retx()
+        jmp #ALWAYS, #0, rds_ret ; opus_rds.sm's return
         nop()                   ; (delay slot)
         nop()                   ; (delay slot)
 }

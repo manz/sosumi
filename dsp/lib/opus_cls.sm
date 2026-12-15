@@ -57,7 +57,7 @@ al_trim_sub:
         ldy s3, e6              ; (delay slot)
         alu s3, s4, s3, #OP_ADD ; (delay slot)
         ldi s3, #0
-alr_n:  retx()
+alr_n:  jmp #ALWAYS, #0, cud_x
         relu(s3)                ; (delay slot)
         nop()                   ; (delay slot)
 
@@ -83,7 +83,7 @@ pu_sub:
         ealu e6, s4, #1, #5
         x19.a3 s0, R7, e6, #25, #2, #0
         x12.aset #7, R7         ; A14 = s4 + 2
-        retx()
+        jmp #ALWAYS, #0, cud_x
         pk(s1, A14, s0, s0, s0, 0, s0, s0, 0, 0) ; (delay slot) hi
         dld s2, A14, s0, e15    ; (delay slot) lo
 pu_s:   alu s4, s3, s14, #OP_SUB ; row - 1
@@ -97,12 +97,12 @@ pu_s:   alu s4, s3, s14, #OP_SUB ; row - 1
         nop()                   ; (delay slot)
         nop()                   ; (delay slot)
         ldi s2, #1
-pu_r:   retx()
+pu_r:   jmp #ALWAYS, #0, cud_x
         nop()                   ; (delay slot)
         nop()                   ; (delay slot)
 pu_0:   alu s2, s5, s14, #OP_SUB ; U(0, 0) = 1, U(0, b) = 0
         ldi s4, #23
-        retx()
+        jmp #ALWAYS, #0, cud_x
         alu s2, s4, s2, #ASR    ; (delay slot) -1 when b = 0
         alu s2, s0, s2, #OP_SUB ; (delay slot)
 
@@ -136,7 +136,7 @@ rsq_sub:
         ldi s2, #16384
         alu s4, s4, s2, #OP_SUB
         x16.mul s4, s3, s4, #1
-        retx()
+        jmp #ALWAYS, #0, cud_x
         x16.mul s4, s5, s4, #1  ; (delay slot)
         alu s1, s1, s4, #OP_ADD ; (delay slot)
 
@@ -161,7 +161,7 @@ cos_sub:
         alu s1, s1, s5, #OP_ADD
         ldi s2, #32766
         smn(s1, s2)
-        retx()
+        jmp #ALWAYS, #0, cud_x
         alu s1, s1, s14, #OP_ADD ; (delay slot)
         nop()                   ; (delay slot)
 
@@ -202,6 +202,6 @@ rt:     dld s1, A11, s0, e15
         jmp #IF_NOT, #3, rt
         nop()                   ; (delay slot)
         nop()                   ; (delay slot)
-        retx()
+        jmp #ALWAYS, #0, cud_x
         nop()                   ; (delay slot)
         nop()                   ; (delay slot)

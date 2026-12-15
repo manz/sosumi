@@ -12,7 +12,7 @@ ozl:    alu s7, s7, s14, #OP_SUB
         jmp #IF_NOT, #3, ozl
         x17.styi e7, #3, #0, e7 ; (delay slot)
         nop()                   ; (delay slot)
-        retx()
+ops_ret:retx()
         nop()                   ; (delay slot)
         nop()                   ; (delay slot)
 
@@ -30,7 +30,7 @@ ocl:    ldy s3, e6
         jmp #IF_NOT, #3, ocl
         x17.styi e7, #3, #0, e7 ; (delay slot)
         nop()                   ; (delay slot)
-        retx()
+        jmp #ALWAYS, #0, ops_ret
         nop()                   ; (delay slot)
         nop()                   ; (delay slot)
 
@@ -62,7 +62,7 @@ ofl:    ldy s1, e6              ; in1
         jmp #IF_NOT, #3, ofl
         x17.styi e7, #3, #0, e7 ; (delay slot)
         nop()                   ; (delay slot)
-        retx()
+        jmp #ALWAYS, #0, ops_ret
         nop()                   ; (delay slot)
         nop()                   ; (delay slot)
 

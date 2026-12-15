@@ -347,7 +347,7 @@ rd_tell_sub:
         xget(s1, RS_NBT)
         ldi s4, #38
         alu s3, s4, s3, #OP_SUB
-        retx()
+        jmp #ALWAYS, #0, rds_ret
         alu s1, s1, s3, #OP_SUB ; (delay slot)
         nop()                   ; (delay slot)
 
@@ -385,7 +385,7 @@ rd_tellf_sub:
         alu s3, s4, s3, #ASR
         alu s3, s3, s7, #OP_ADD
         xget(s1, RS_NBT)
-        retx()
+        jmp #ALWAYS, #0, rds_ret
         alu s1, s4, s1, #ASR    ; (delay slot)
         alu s1, s1, s3, #OP_SUB ; (delay slot)
 
@@ -609,6 +609,6 @@ rk_c:   lda A3, #RD_FT1H
         alu s2, s5, s0, #OP_ADD
 rk_e:   ldi s4, #0
         stx A23, s4
-        retx()
+rds_ret:retx()
         nop()                   ; (delay slot)
         nop()                   ; (delay slot)
