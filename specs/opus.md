@@ -486,6 +486,73 @@ Silicon caution: MULT16_16_Q15 is `x16.mul a, b << 8, #1` (a b >> 23, the floor 
 its rounding of a negative product on the device is unmeasured (**OPEN**), and rcp, cosPi2
 and the gain lean on it.
 
+### SILK
+
+`dsp/lib/opus_silk.sm` (macros) and `dsp/lib/opus_silks.sm` (leaves, after the last halt):
+RFC 6716 4.2, mono, NB, MB and WB, then libopus's resampler to 48 kHz (4.2.9). Tables
+staged by `dsp/silk_stage.zig`, which `opus_player.stage` calls. `dsp/test/silk_sm1.zig`
+runs it on six streams (silk_wb, silk_wb10, silk_wb60, modes's SILK and hybrid frames,
+silk_nb, silk_mb; 381 calls) against the oracle: indices, pulses, the parameters, xq, the
+LPC and LTP state, out_buf, the resampler's state and all 48 kHz samples equal
+(**MEASURED** in x17).
+
+Entry, `silk_decode()`: one 10 or 20 ms SILK frame.
+
+- In: the range decoder initialised on the frame and pinned (rd_pin, s14 = 1), positioned at
+  the SILK layer; Y:SK_RATE the internal rate in kHz (8, 12, 16 from the TOC's bandwidth; 16
+  in hybrid); Y:SK_PMS the packet's frame duration in ms (10, 20, 40, 60); Y:SK_FIRST 1 on a
+  packet's first call (it reads the VAD and LBRR header and the LBRR frames then); Y:SK_OUTA
+  the Y address where it stores 480 (10 ms) or 960 (20 ms) 48 kHz samples.
+- Calls: a 40 or 60 ms SILK packet is 2 or 3 calls, SK_FIRST 1 only on the first.
+- Out: the samples stored at SK_OUTA (stores, not adds: in hybrid CELT adds its own after
+  it); SK_NFD counts the packet's frames. The range decoder is left just past SILK's last
+  symbol: in hybrid CELT continues on the same decoder at start band 17 (RFC 6716 4.3,
+  4.5.1's redundancy flag read after SILK).
+- Reset: `silk_reset()` once at init and wherever libopus resets SILK (a CELT-only packet
+  followed by SILK or hybrid, a decoder reset). A rate change inside SILK is handled by
+  sk_newrate (out_buf, LPC state, the resampler zeroed) as libopus does.
+- Clobbers: every s, e6, e7, e11..e13, A3, A5..A15; keeps e2, e3, e5, e9, e10, A4 (cl_pin),
+  A18..A30 and e15 (rd_pin).
+
+Memory (mode 3 map):
+
+| | range | words |
+|---|---|---|
+| Y scalars, pulses, SILK's tables (4,041), the frame xq | 0x1000..0x2376 | 4,983 |
+| Y out_buf, s_mid, delay_buf, s_fir, NLSF, LTP and gain state | 0x0970..0x0BEC | 637 |
+| Y LPC state (two-word), s_iir (two-word) | 0x0F80..0x0FAB | 44 |
+| X per-frame scratch, over CELT's scratch (free between frames) | 0x0878..0x1153 | 2,300 |
+
+Size and time (**MEASURED** in x17; syllables are the macros over a program that already
+holds the leaves, worst bundles a call over the six streams):
+
+| | syllables | worst bundles |
+|---|---|---|
+| header, indices, pulses | | 72,671 |
+| + gains, NLSF, LPC, pitch, LTP | 3,175 | 191,981 |
+| + excitation, LTP and LPC synthesis | 4,682 | 435,471 |
+| + resampler, the entry | 5,262 | 757,982 |
+
+The run time is over budget: SILK alone takes about 1.4 times the 540K bundles the whole
+decoder has a 20 ms frame. Levers, none written yet: unroll the synthesis's tap loops and
+the FIR's eight taps, smulww inline instead of a leaf call in the LPC and LTP loops, the
+resampler's per-output address set-up (amov through Y scalars) kept in A registers, x02
+packed load/store bundles.
+
+Not modelled: libopus's saturating adds and shifts that a valid stream never reaches
+(addSat32, lshiftSat32, the LPC synthesis's wrap); a hostile stream may diverge there.
+
+Size lever, not written: a 3x polyphase upsampler in place of libopus's resampler. RFC 6716
+4.2.9 leaves the resampler non-normative, so any filter of adequate quality conforms, and
+acceptance would be by `opus_compare` against the reference vectors, not bit-exactness.
+libopus's path is up2 HQ (two chains of three all-pass sections) then a 12-phase, 8-tap
+fractional FIR stepped by a Q16 index, batched through delay_buf; its macro is about 575
+syllables (5,262 less 4,682) plus 102 table words. A fixed-ratio polyphase FIR (L = 48 /
+fs_kHz phases: 3 for WB and hybrid, 4 for MB, 6 for NB; about 24 taps a phase over a
+continuous history) drops the all-pass chains, the fractional index and the batching:
+**ESTIMATED** 150 to 200 syllables, saving about 375 to 425, with 72 to 144 coefficient words
+in X. With the taps unrolled as x03.tap chains it would also cost about 30 to 40 bundles an
+output, about 40K a 20 ms frame against the current path's roughly 320K.
 
 ## Open questions
 
