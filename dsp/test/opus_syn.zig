@@ -1,6 +1,6 @@
 //! dsp/lib/opus_mdct.sm, opus_syn.sm against the oracle's CELT synthesis (ref/opus/celt/mdct.zig
 //! `backward`, decoder.zig `synthesis` and `deemphasis`, postfilter.zig `comb`; RFC 6716 4.3.7,
-//! 4.3.7.1) on the podcast clip's mono CELT frames: each stage from the twin's snapshot before
+//! 4.3.7.1) on modes.pkts's mono CELT frames: each stage from the twin's snapshot before
 //! it (opus_twin.zig `frame`), its result compared word for word with the snapshot after it,
 //! then the whole frame from the state before it.
 const std = @import("std");

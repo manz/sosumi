@@ -1,5 +1,5 @@
-//! dsp/lib/opus_side.sm against the twin (dsp/test/opus_twin.zig): per frame of the podcast
-//! clip, the range decoder after the coarse energy and the frame's flags staged from the
+//! dsp/lib/opus_side.sm against the twin (dsp/test/opus_twin.zig): per frame of modes.pkts,
+//! the range decoder after the coarse energy and the frame's flags staged from the
 //! twin's snapshot, then tf_res, spread, the caps, the boosts, the trim, the reserve and the
 //! range decoder after them compared (RFC 6716 4.3.1, 4.3.3).
 const std = @import("std");

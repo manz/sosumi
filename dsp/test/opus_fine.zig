@@ -1,5 +1,5 @@
-//! dsp/lib/opus_fine.sm against the twin (dsp/test/opus_twin.zig): per frame of the podcast
-//! clip, the fine energies from the range decoder after the allocation, then (from the twin's
+//! dsp/lib/opus_fine.sm against the twin (dsp/test/opus_twin.zig): per frame of modes.pkts,
+//! the fine energies from the range decoder after the allocation, then (from the twin's
 //! state after the shapes) the anti-collapse bit and the final energies (RFC 6716 4.3.2.2,
 //! 4.3.2.3; ref/opus/celt/energy.zig).
 const std = @import("std");

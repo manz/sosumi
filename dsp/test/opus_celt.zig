@@ -1,5 +1,5 @@
 //! dsp/lib/opus_celt.sm's frame opening against the oracle (ref/opus/celt/decoder.zig to
-//! the coarse energy, energy.zig unquantCoarse): the CELT-only frames of the podcast clip,
+//! the coarse energy, energy.zig unquantCoarse): the CELT-only frames of modes.pkts,
 //! each from the oracle's energies before it (RFC 6716 4.3, 4.3.2.1).
 const std = @import("std");
 const opus = @import("opus");

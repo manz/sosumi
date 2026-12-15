@@ -1,7 +1,7 @@
 //! The oracle's mono CELT frame (ref/opus/celt/decoder.zig `decode`; RFC 6716 4.3) restated
 //! stage by stage, with a snapshot after each, for the sm1 stage tests: a stage's test stages
 //! the snapshot before it into sm1 memory (opus_map.sm's layout, `stageRange`, `stageCelt`)
-//! and compares sm1's result with the snapshot after it. `frames` gives the podcast clip's
+//! and compares sm1's result with the snapshot after it. `frames` gives modes.pkts's
 //! mono CELT-only 20 ms frames, each with the oracle's CELT state just before it; the test
 //! below checks the restatement against the oracle's own `decode`, word for word.
 const std = @import("std");
@@ -295,7 +295,7 @@ pub fn frame(self: *Celt, dec: *range.Decoder, len: usize, n: usize, s: *Snap) v
 /// oracle's CELT state just before the frame (start, end set as the Opus layer sets them).
 pub const Frame = struct { pkt: []const u8, before: Celt, n: usize = 960, lm: u2 = 3 };
 
-/// The mono CELT-only one-frame packets of `pkts` (modes: 99 of 20 ms), each with the state
+/// The mono CELT-only one-frame packets of `pkts` (modes.pkts: 91 of 20 ms), each with the state
 /// before it and its size, from a run of the whole oracle decoder (caller frees).
 pub fn frames(gpa: std.mem.Allocator, pkts: []const []const u8) ![]Frame {
     var list: std.ArrayList(Frame) = .empty;
@@ -331,7 +331,7 @@ pub fn frames(gpa: std.mem.Allocator, pkts: []const []const u8) ![]Frame {
     return list.toOwnedSlice(gpa);
 }
 
-/// The fixtures' CELT frames: modes (20 ms) and a clip per smaller frame size (LM 0, NB then
+/// The fixtures' CELT frames: modes.pkts (20 ms) and a clip per smaller frame size (LM 0, NB then
 /// FB; LM 1; LM 2), each fixture decoded from its own start (caller frees).
 pub fn allFrames(gpa: std.mem.Allocator) ![]Frame {
     var list: std.ArrayList(Frame) = .empty;

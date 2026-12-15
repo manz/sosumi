@@ -1,5 +1,5 @@
-//! dsp/lib/opus_alloc.sm against the twin (dsp/test/opus_twin.zig): per frame of the
-//! podcast clip, the range decoder after the trim and the side information staged from the
+//! dsp/lib/opus_alloc.sm against the twin (dsp/test/opus_twin.zig): per frame of
+//! modes.pkts, the range decoder after the trim and the side information staged from the
 //! twin's snapshot, then the bits, fine_quant, fine_priority per band, the balance, the coded
 //! bands and the range decoder after the skip bits compared (RFC 6716 4.3.3; ref/opus/celt/
 //! rate.zig).

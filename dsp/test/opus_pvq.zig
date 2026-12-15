@@ -1,5 +1,5 @@
 //! dsp/lib/opus_pvq.sm's pvq_cwrs against the oracle's cwrs.decode (ref/opus/celt/cwrs.zig;
-//! RFC 6716 4.3.4.2): codewords of many (n, k) read from range decoders on the podcast clip's
+//! RFC 6716 4.3.4.2): codewords of many (n, k) read from range decoders on modes.pkts's
 //! packets, each case starting where the one before left the decoder; the pulses and rng,
 //! val and the cursors after compared.
 const std = @import("std");

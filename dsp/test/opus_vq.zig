@@ -1,6 +1,6 @@
 //! dsp/lib/opus_vq.sm's pvq_unquant against the oracle's vq.unquant (ref/opus/celt/vq.zig;
 //! RFC 6716 4.3.4.2, 4.3.4.3), then pvq_rot (exp_rotation) at every spread: band shapes of
-//! many (n, k, B, gain, spread) from range decoders on the podcast clip's packets, chained; the shape, the
+//! many (n, k, B, gain, spread) from range decoders on modes.pkts's packets, chained; the shape, the
 //! collapse mask and the range decoder after compared.
 const std = @import("std");
 const h = @import("../harness.zig");

@@ -146,7 +146,11 @@ synthesis (16 taps x 2 partial products per sample at 16 kHz) and the resampler.
 ## Validation
 
 `tools/opusdec/gen.sh` builds `testdata/opus/` and prints the table; the RFC 8251 vectors are
-checked with `opusdec --demo` and `opuscompare`.
+checked with `opusdec --demo` and `opuscompare`. `tools/opusdec/fixtures.sh` builds the sm1
+tests' packet fixtures, `testdata/opus/*.pkts`, from synthetic signals (lavfi sources, ffmpeg's
+libopus): `modes` (hybrid FB, CELT FB, hybrid FB, with the encoder's redundant frames at both
+switches), `celt_lm0` to `celt_lm2`, and `silk_nb`, `silk_mb`, `silk_wb` (with LBRR frames),
+`silk_wb10`, `silk_wb60`, `silk_dc`.
 
 1. RFC 8251 vectors 01-12, decoded to stereo and to mono: every packet's final range matches
    the encoder's (**MEASURED**), and each decode passes `opus_compare` against `testvectorNN.dec`
@@ -173,7 +177,7 @@ checked with `opusdec --demo` and `opuscompare`.
 
 Status: the packet path, the range decoder and the whole mono CELT frame through the inverse
 MDCT and de-emphasis run on sm1 (opus_packet on a mono CELT-only packet of one 20 ms frame,
-code 0, OPK_ST 4), bit-exact with the oracle stage by stage on the clip's 99 CELT frames
+code 0, OPK_ST 4), bit-exact with the oracle stage by stage on modes.pkts's 91 CELT frames
 (**MEASURED** in x17): the opening, side information, allocation, fine energies,
 quant_all_bands (`dsp/lib/opus_bands.sm`, leaves in `opus_bls.sm`: the band loop, folding,
 quant_partition's splits as a stack in Y:YQS, compute_theta, the PVQ leaves, noise and
@@ -511,15 +515,16 @@ redundancy after it), and the transition from silence (the frame's first 2.5 ms 
 second fading in; a 2.5 ms frame fades in whole). The TOC's frame size, mode, end band and
 SILK rate come from one staged table, Y:YT_CFG, by config.
 
-Clips (`dspplay --check`, x17 759ea72, 16,331 syllables, **MEASURED**):
+Clips (`dspplay --check`, x17 5cf0e62, 16,203 syllables, **MEASURED**):
 
 | clip | packets | differ | worst bundles | mean |
 |---|---|---|---|---|
-| hybrid (podcast, hybrid and CELT with switches) | 1,501 | 0 | 714,857 | 510,141 |
-| modes (switches, redundancy) | 160 | 0 | 705,462 | 427,934 |
-| CELT clip | 1,501 | 0 | 459,919 | 352,489 |
-| silk_nb, silk_mb, silk_wb, silk_wb10 | 60 to 80 | 0 | 425,530 | |
-| celt_lm0, lm1, lm2 | 480, 240, 120 | 0 | 240,949 | |
+| hybrid (podcast, hybrid and CELT with switches) | 1,501 | 0 | 736,114 | 525,563 |
+| modes (switches, redundancy) | 160 | 0 | 734,989 | 443,199 |
+| CELT clip (podcast) | 1,501 | 0 | 471,371 | 362,167 |
+| silk_nb, silk_mb, silk_wb, silk_wb10 | 60 to 80 | 0 | 494,216 | |
+| silk_dc | 101 | 0 | 548,005 | 492,339 |
+| celt_lm0, lm1, lm2 | 480, 240, 120 | 0 | 212,204 | |
 | silk_wb60 (60 ms: over a slot, silence) | 20 | 20 | | |
 
 The worst hybrid packet is under fact 1199's ceiling (1.07M bundles a 20 ms frame) and over
@@ -553,16 +558,16 @@ Until it is chosen, builds and tests run in mode 3, mono, a frame a slot.
 
 The oracle already computes at sm1's widths, so the twin is the oracle itself plus the
 layout of its state in sm1 memory. `ref/opus/range.zig` reports every top-level operation to
-a diagnostics tracer (like `count.zig`); `dsp/test/opus_rd.zig` decodes 160 packets of the
-podcast clip (`testdata/opus/modes.pkts`: hybrid, CELT and the redundant frames of the
-switches between them) with the oracle, replays every operation in order on sm1 and checks
-each result and rng, val after it: 42,864 operations, all equal. `dsp/test/opus_celt.zig`
-runs the CELT opening on the clip's 99 CELT-only frames from the oracle's energies before
+a diagnostics tracer (like `count.zig`); `dsp/test/opus_rd.zig` decodes the 160 packets of
+`testdata/opus/modes.pkts` (hybrid, CELT and the redundant frames of the switches between
+them) with the oracle, replays every operation in order on sm1 and checks each result and
+rng, val after it: all equal. `dsp/test/opus_celt.zig`
+runs the CELT opening on its 91 CELT-only frames from the oracle's energies before
 each, against the oracle's own steps restated, and checks the flags, the 21 energies and rng.
 `dsp/test/opus_twin.zig` restates the oracle's mono CELT frame (celt/decoder.zig `decode`)
 with a snapshot after each stage, checked word for word against `decode` on those frames;
 the stage tests stage the snapshot before a stage into sm1 memory and compare the one after.
-`opus_side.zig`, `opus_alloc.zig` and `opus_fine.zig` are those stage tests (all 99 frames
+`opus_side.zig`, `opus_alloc.zig` and `opus_fine.zig` are those stage tests (all 91 frames
 equal: tf_res, spread, caps, boosts, trim, reserve; bits, fine_quant, fine_priority, balance,
 coded bands; the fine and final energies, the anti-collapse bit; rng, val and the cursors
 after each). A test in `opus_celt.zig` runs the whole program (packet, framing, range
@@ -580,8 +585,8 @@ and the gain lean on it.
 `dsp/lib/opus_silk.sm` (macros) and `dsp/lib/opus_silks.sm` (leaves, after the last halt):
 RFC 6716 4.2, mono, NB, MB and WB, then libopus's resampler to 48 kHz (4.2.9). Tables
 staged by `dsp/silk_stage.zig`, which `opus_player.stage` calls. `dsp/test/silk_sm1.zig`
-runs it on six streams (silk_wb, silk_wb10, silk_wb60, modes's SILK and hybrid frames,
-silk_nb, silk_mb; 381 calls) against the oracle: indices, pulses, the parameters, xq, the
+runs it on seven streams (silk_wb, silk_wb10, silk_wb60, modes.pkts's hybrid frames,
+silk_nb, silk_mb, silk_dc; 490 calls) against the oracle: indices, pulses, the parameters, xq, the
 LPC and LTP state, out_buf, the resampler's state and all 48 kHz samples equal
 (**MEASURED** in x17).
 

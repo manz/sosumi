@@ -1,6 +1,6 @@
 //! dsp/lib/opus_bands.sm's celt_bands (quant_all_bands, mono decoder side) against the twin
 //! (dsp/test/opus_twin.zig; ref/opus/celt/bands.zig quantAll, RFC 6716 4.3.4): per frame of
-//! the podcast clip, from the range decoder after the fine energies, the shapes, the collapse
+//! modes.pkts, from the range decoder after the fine energies, the shapes, the collapse
 //! masks, the folding seed and the range decoder after.
 const std = @import("std");
 const h = @import("../harness.zig");
