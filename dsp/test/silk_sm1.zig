@@ -1,6 +1,8 @@
 //! dsp/lib/opus_silk.sm against the twin (dsp/test/silk_twin.zig): every mono SILK call of the
 //! SILK and hybrid fixtures, staged from the oracle's state before it, stage by stage (RFC 6716
-//! 4.2.7: the header and LBRR frames, the indices, the pulses, the parameters).
+//! 4.2.7: the header and LBRR frames, the indices, the pulses, the parameters). silk_dc.pkts
+//! is 2 s of 6 kHz high-passed noise through ffmpeg's libopus (voip, 16 kbit/s, wideband):
+//! its LPC filters' DC response sum falls below -32768, past a 16-bit word.
 const std = @import("std");
 const h = @import("../harness.zig");
 const map = @import("../map.zig");
@@ -215,7 +217,7 @@ test "silk_entropy decodes the header, LBRR frames, indices and pulses as the tw
     ));
     defer gpa.free(prog);
     var worst: u64 = 0;
-    inline for (.{ "modes.pkts", "silk_wb.pkts", "silk_wb10.pkts", "silk_wb60.pkts", "silk_nb.pkts", "silk_mb.pkts" }) |f| {
+    inline for (.{ "modes.pkts", "silk_wb.pkts", "silk_wb10.pkts", "silk_wb60.pkts", "silk_nb.pkts", "silk_mb.pkts", "silk_dc.pkts" }) |f| {
         const n = try runFile(gpa, prog, @embedFile(f), &worst, .entropy);
         std.debug.print("silk_entropy {s}: {d} calls\n", .{ f, n });
     }
@@ -232,7 +234,7 @@ test "silk_params decodes gains, LPC filters, pitch lags and LTP filters as the 
     ));
     defer gpa.free(prog);
     var worst: u64 = 0;
-    inline for (.{ "silk_wb.pkts", "silk_wb10.pkts", "silk_wb60.pkts", "modes.pkts", "silk_nb.pkts", "silk_mb.pkts" }) |f| {
+    inline for (.{ "silk_wb.pkts", "silk_wb10.pkts", "silk_wb60.pkts", "modes.pkts", "silk_nb.pkts", "silk_mb.pkts", "silk_dc.pkts" }) |f| {
         const n = try runFile(gpa, prog, @embedFile(f), &worst, .params);
         std.debug.print("silk_params {s}: {d} calls\n", .{ f, n });
     }
@@ -253,7 +255,7 @@ test "silk_core synthesizes the frame and keeps its state as the twin" {
     ));
     defer gpa.free(prog);
     var worst: u64 = 0;
-    inline for (.{ "silk_wb.pkts", "silk_wb10.pkts", "silk_wb60.pkts", "modes.pkts", "silk_nb.pkts", "silk_mb.pkts" }) |f| {
+    inline for (.{ "silk_wb.pkts", "silk_wb10.pkts", "silk_wb60.pkts", "modes.pkts", "silk_nb.pkts", "silk_mb.pkts", "silk_dc.pkts" }) |f| {
         const n = try runFile(gpa, prog, @embedFile(f), &worst, .core);
         std.debug.print("silk_core {s}: {d} calls\n", .{ f, n });
     }
@@ -271,7 +273,7 @@ test "silk_decode makes the twin's 48 kHz output and resampler state" {
     ));
     defer gpa.free(prog);
     var worst: u64 = 0;
-    inline for (.{ "silk_wb.pkts", "silk_wb10.pkts", "silk_wb60.pkts", "modes.pkts", "silk_nb.pkts", "silk_mb.pkts" }) |f| {
+    inline for (.{ "silk_wb.pkts", "silk_wb10.pkts", "silk_wb60.pkts", "modes.pkts", "silk_nb.pkts", "silk_mb.pkts", "silk_dc.pkts" }) |f| {
         const n = try runFile(gpa, prog, @embedFile(f), &worst, .out);
         std.debug.print("silk_decode {s}: {d} calls\n", .{ f, n });
     }
