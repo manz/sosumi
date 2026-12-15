@@ -169,8 +169,8 @@ cos_sub:
 ; from x1 = X:[s11], x2 = X:[s11 + s12], x2 <- PSHR(c x2 + s x1, 15), x1 <- PSHR(c x1 - s x2,
 ; 15), both pointers stepping +1 (s3 = 1) or -1 (s3 = -1). s8 = c, s9 = s (Q15). Each sum is
 ; two x18.macf taps, exact in 48 bits (handbook "Running MAC", 665, 668), of the shape times
-; the constant shifted up by 8, from a low word of 2^23: hi is the rounded shift. Uses s1..s13,
-; A11, A12, e6, R7, A14.
+; the constant shifted up by 8, from a low word of 2^23: hi is the rounded shift. One loop for
+; both directions, the pointers stepping by R6 = +-1. Uses s1..s13, A11, A12, e6, R6.
 rot_sub:
         ldi s2, #-8
         alu s8, s2, s8, #ASR    ; c << 8
@@ -184,38 +184,22 @@ rot_sub:
         amy(A12, s2)
         alu s4, s3, s0, #OP_ADD
         ptst p3, s0, #LT4, #PTST
-        jmp #3, #3, rtb
+        jmp #3, #3, rt
+        rimm R6, #-1            ; (delay slot) backward
         nop()                   ; (delay slot)
-        nop()                   ; (delay slot)
-rtf:    dld s1, A11, s0, e15
+        rimm R6, #1             ; forward
+rt:     dld s1, A11, s0, e15
         dld s2, A12, s0, e15
         x18.macf s3, #5, s2, s8, s0, s5, s13
         x18.macf s3, #5, s1, s9, s3, s13, s13
-        pks(3, A12, 0, s0, s0, 0)
+        pksf(3, A12, 0, s0, s0, 0, 2, R6)
         x18.macf s4, #5, s1, s8, s0, s5, s13
         x18.macf s4, #5, s2, s10, s4, s13, s13
-        pks(4, A11, 0, s0, s0, 0)
+        pksf(4, A11, 0, s0, s0, 0, 2, R6)
         alu s6, s6, s14, #OP_SUB
         alu s4, s6, s0, #OP_ADD
         ptst p3, s0, #LE4, #PTST
-        jmp #IF_NOT, #3, rtf
-        nop()                   ; (delay slot)
-        nop()                   ; (delay slot)
-        retx()
-        nop()                   ; (delay slot)
-        nop()                   ; (delay slot)
-rtb:    dld s1, A11, s0, e15
-        dld s2, A12, s0, e15
-        x18.macf s3, #5, s2, s8, s0, s5, s13
-        x18.macf s3, #5, s1, s9, s3, s13, s13
-        pksf(3, A12, 0, s0, s0, 0, 1, R0)
-        x18.macf s4, #5, s1, s8, s0, s5, s13
-        x18.macf s4, #5, s2, s10, s4, s13, s13
-        pksf(4, A11, 0, s0, s0, 0, 1, R0)
-        alu s6, s6, s14, #OP_SUB
-        alu s4, s6, s0, #OP_ADD
-        ptst p3, s0, #LE4, #PTST
-        jmp #IF_NOT, #3, rtb
+        jmp #IF_NOT, #3, rt
         nop()                   ; (delay slot)
         nop()                   ; (delay slot)
         retx()
