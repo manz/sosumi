@@ -171,15 +171,37 @@ checked with `opusdec --demo` and `opuscompare`.
 
 ## sm1 program
 
-Status: the packet path, the range decoder and CELT up to the fine energies (flags,
-post-filter parameters, coarse energy, tf, spread, boosts, trim, the allocation, the fine
-energies; the final energies as a stage) run on sm1, bit-exact with the oracle (**MEASURED**
-in x17). One band's shape (the PVQ codeword, its normalisation and gain, the collapse mask,
-the spreading rotation) runs as a stage, bit-exact, but not yet inside opus_packet;
-quant_all_bands' recursion, anti-collapse, the synthesis and all of SILK do not yet. opus_packet runs those stages
-on a mono CELT-only packet of one frame (code 0), then outputs silence of its length (OPK_ST
-4); every other packet is silence of its length (OPK_ST 3). `zig build sm1` builds
-`zig-out/sm1/opus.x17i` (`dsp/opus_player.zig`, `tools/sm1image opus`).
+Status: the packet path, the range decoder and the whole mono CELT frame through the inverse
+MDCT and de-emphasis run on sm1 (opus_packet on a mono CELT-only packet of one 20 ms frame,
+code 0, OPK_ST 4), bit-exact with the oracle stage by stage on the clip's 99 CELT frames
+(**MEASURED** in x17): the opening, side information, allocation, fine energies,
+quant_all_bands (`dsp/lib/opus_bands.sm`, leaves in `opus_bls.sm`: the band loop, folding,
+quant_partition's splits as a stack in Y:YQS, compute_theta, the PVQ leaves, noise and
+renormalisation), the final energies, anti-collapse, denormalise (block floating point, the
+exponent at X:XD_E), the state after the frame (energies, oldLogE history, the next frame's
+folding seed from rng), the decode_mem shift, the IMDCT (`opus_mdct.sm`, `opus_syn.sm`) and
+de-emphasis into the slot. Not yet: the post-filter (frames with a pitch differ from the
+oracle), SILK and hybrid, stereo, frames other than 20 ms. Every other packet is silence of
+its length (OPK_ST 3). `zig build sm1` builds `zig-out/sm1/opus.x17i`.
+
+Playing a CELT-only clip (24 kb/s, lowdelay: CELT only; `-vbr off` keeps every packet one
+length, which `x17 play` needs, below):
+
+    ffmpeg -i in.mp3 -t 30 -ac 1 -c:a libopus -b:a 24k -vbr off -application lowdelay \
+        -frame_duration 20 -f mp4 clip.m4a
+    zig build && zig build sm1
+    zig-out/bin/opusdec clip.m4a clip.ref.s16 --dump=clip.pkts
+    x17 play -p clip.pkts -o clip.s16 -r 48000 -y 0xFD86=60 zig-out/sm1/opus.x17i
+    ffplay -nodisp -autoexit -f s16le -ar 48000 -ch_layout stereo clip.s16
+    zig-out/bin/dspplay clip.pkts | ffplay -nodisp -autoexit -f s16le -ar 48000 -ch_layout stereo -
+    zig-out/bin/dspplay clip.pkts --check
+
+`dspplay` stores each packet's own length at Y:0xFD86 before its arm (any VBR clip);
+`x17 play` writes Y words once per track, so it plays only a constant-length clip, its
+length given with `-y` (**OPEN**, x17: a per-packet length store). On the 30 s podcast clip
+(1,501 packets): 642 of 1,501 frames bit-exact before the post-filter, worst 568,059 bundles
+a packet, mean 414,728; real time allows 534,759 (37.4 ns a bundle): the worst packet is
+over, the mean at 1.29x real time (**MEASURED**, dspplay).
 
 ### Host contract
 
@@ -195,20 +217,16 @@ on a mono CELT-only packet of one frame (code 0), then outputs silence of its le
 - P is 16,384 syllables, a hardware ceiling (fact 771; fact 1184: P's usable top is q
   0x3FFF). The init pass is data plus a stub at row 0 and the program sits at row 0x40, so
   the decoder pass's budget, about 16,128 syllables, is hard.
-- The packet's length is not in the parameter block the program can read (+0x9A8, fact 806);
-  it may be a host convention at Y:0xFD86 (**INFERRED**). The two-byte prefix stays.
+- The packet's length in bytes is the host's store at Y:0xFD86 before each arm (the mono
+  map's entry 12, Y:0xFD80..0xFDFF; **DIRECT**, coordinator). The packet arrives bare.
 - Fact 1185: a descriptor table the host writes itself takes effect, so a custom X/Y map up
   to the SRAM is possible (X 0x2000 cells plus entry 3, Y to 0x3F7F, plus 0xFD80..0xFDFF).
   Data memory is then no longer the constraint; tables that replace code are preferred.
   Builds and tests stay in mode 3 until a map is chosen ("Wanted map").
-- Input: the host's parameter block carries no length the program can read (Q37; fact 788's
-  word is OPEN), so each packet travels behind its own length: two big-endian bytes, then the
-  packet. `opusdec --dump=out.pkts` writes that, in `x17 play -p`'s framing. The program reads
-  every byte of it with x16.getb (never past the count, fact 784) and stores the packet two
-  bytes a word, big-endian, at Y:0x2400 (PKT, at most 1280 bytes; a longer packet is read and
-  dropped, and is silence). RFC 6716 Appendix B's self-delimiting framing (each frame's
-  length coded inside the packet) is the standard alternative a host could use instead of the
-  two-byte prefix; this build does not read it.
+- Input: `opusdec --dump=out.pkts` writes bare packets in `x17 play -p`'s framing. The
+  program reads every byte with x16.getb (never past the count, fact 784) and stores the
+  packet two bytes a word, big-endian, at Y:0x2380 (PKT, at most 1280 bytes, to Y's top; a
+  longer packet is read and dropped, and is silence).
 - Configure words: `x17 play --mode 3 -y 0xFD80=0x1F -y 0xFD82=16 -y 0xFD83=40 -y 0xFD84=14
   -y 0xFD85=10` is the harness's; the program reads none of them. The stream's sample rate and
   channel count come from the packets' TOC bytes.
@@ -379,6 +397,28 @@ feature:
 
 Run time: one band's pvq_unquant with the rotation takes at most 27,056 bundles (n = 176,
 the largest), the codeword alone 15,426 (pu_sub's address path per U fetch).
+
+The rest of the CELT frame (x17 asm, `dsp/test/opus_bands.zig`, `opus_celt.zig`, `opus_syn.zig`):
+
+| | syllables | worst bundles a frame |
+|---|---|---|
+| celt_bands (quant_all_bands, with the PVQ macros and opus_bls.sm's leaves) | 4,014 | 287,935 |
+| celt_final, celt_ac, celt_dnm, celt_post | about 900 | 41,054 (ac) + 11,464 (dnm) |
+| syn_imdct, syn_clamp | 1,383 | 124,236 |
+| decoder pass, CELT through de-emphasis | 10,300 + the de-emphasis | 568,059 (dspplay, podcast clip) |
+
+Speed is now the tighter bound: the worst packet is 6% over real time before the
+post-filter. Levers: quant_all_bands' Y-scalar traffic (fget/fput and yld/ys around every
+step of quant_band and the split stack), the PVQ codeword's U fetches, and the de-emphasis
+(opus_syn.sm's syn_deemph is a third of celt_deemph's bundles, mono into the slot).
+
+A smaller resampler (**not implemented**): RFC 6716 4.2.9 leaves the SILK resampler
+non-normative, so a custom 3x polyphase 16 to 48 kHz FIR (one 8-tap phase set, no
+fractional delay table, WB only) could replace libopus's silk_resampler for hybrid and SILK
+WB, accepted by opus_compare on the RFC 8251 vectors instead of bit-exactness. Estimated
+saving against the libopus resampler port (its 2x IIR up, the FIR interpolator, the
+coefficient tables and the rate dispatch): about 350 of about 600 syllables, and about 40%
+of its bundles (one MAC a tap, no IIR stage); the tables shrink from about 400 Y words to 24.
 
 ### Wanted map
 

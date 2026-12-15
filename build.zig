@@ -53,7 +53,7 @@ pub fn build(b: *std.Build) void {
     for ([_][]const u8{ "clicks.vbr.mp3", "mono.cbr.mp3", "clicks.m2.mp3", "clicks.m25_8k.mp3", "heavy.cbr.mp3" }) |file| {
         dsp_t.root_module.addAnonymousImport(file, .{ .root_source_file = b.path(b.fmt("testdata/{s}", .{file})) });
     }
-    // Opus packets opusdec dumped (each behind its two-byte length), for the Opus program's tests
+    // Opus packets opusdec dumped (each behind its u32 length), for the Opus program's tests
     for ([_][]const u8{"modes.pkts"}) |file| {
         dsp_t.root_module.addAnonymousImport(file, .{ .root_source_file = b.path(b.fmt("testdata/opus/{s}", .{file})) });
     }
