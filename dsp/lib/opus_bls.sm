@@ -3,7 +3,7 @@
 ; (isqrt32, bitexactCos, bitexactLog2tan); libopus celt/bands.c, rate.h, vq.c, mathops.c;
 ; RFC 6716 4.3.4. quant_all_bands' leaves, placed after the program's last halt beside
 ; lib/opus_rds.sm and lib/opus_cls.sm, called from CELT's main code only. Needs lib/opus_rd.sm
-; (callx, retx), lib/mem.sm (amov, rset_k, the x02 packs).
+; (callx, retx), lib/mem.sm (rset_k, the x02 packs), lib/opus_map.sm (amy, smn).
 
 ; haar1: s6 = X address, s7 = N0 (even), s8 = stride. Each pair (a, b) stride apart, 2 stride
 ; between pairs, becomes (PSHR(c a + c b, 15), PSHR(c a - c b, 15)), c = 23170: one x16.mul of
@@ -16,9 +16,9 @@ qb_haar_sub:
         ldi s9, #23170
         ldi s5, #-8
         alu s9, s5, s9, #ASR    ; c << 8
-qh_c:   amov(A11, s6)
+qh_c:   amy(A11, s6)
         alu s2, s6, s8, #OP_ADD
-        amov(A12, s2)
+        amy(A12, s2)
         alu s5, s10, s0, #OP_ADD
         alu s12, s5, s14, #OP_SUB ; s5 - 1 more
 qh_j:   dld s1, A11, s0, e15
@@ -81,14 +81,12 @@ qi_p:   x18.mpy s2, s0, s2, s5  ; d n0
         ldi s1, #XIY            ; (delay slot)
         alu s1, s1, s11, #OP_ADD ; (delay slot) interleave: T + i
         ldi s1, #XIY
-        alu s1, s1, s2, #OP_ADD ; deinterleave: write T + d n0
-        alu s3, s3, s11, #OP_ADD ; read x + i
         jmp #ALWAYS, #0, qi_go
-        nop()                   ; (delay slot)
-        nop()                   ; (delay slot)
+        alu s1, s1, s2, #OP_ADD ; (delay slot) deinterleave: write T + d n0
+        alu s3, s3, s11, #OP_ADD ; (delay slot) read x + i
 qi_in:  alu s3, s3, s2, #OP_ADD ; interleave: read x + d n0
-qi_go:  amov(A11, s3)
-        amov(A12, s1)
+qi_go:  amy(A11, s3)
+        amy(A12, s1)
         alu s12, s5, s14, #OP_SUB ; n0 - 1 more
 qi_j:   pkf(s1, A11, s0, s0, s0, 0, s0, s0, 0, 0, 2, R8)
         ptst p3, s0, #LE12, #PTST
@@ -104,9 +102,9 @@ qi_j:   pkf(s1, A11, s0, s0, s0, 0, s0, s0, 0, 0, 2, R8)
         ; back: x[0 .. n0 stride) = T
         x18.mpy s12, s0, s5, s8
         ldi s1, #XIY
-        amov(A11, s1)
+        lda A11, #XIY
         yld(s3, QB_SAVE)
-        amov(A12, s3)
+        amy(A12, s3)
         alu s12, s12, s14, #OP_SUB ; n0 stride - 1 more
 qi_b:   pk(s1, A11, s0, s0, s0, 0, s0, s0, 0, 0)
         ptst p3, s0, #LE12, #PTST
@@ -293,7 +291,7 @@ qb_l2t_sub:
 ; e < 2^31 (|x| < 2^15, n <= 176). Uses s1..s13, A11, e6, R7, A14.
 qb_ener_sub:
         alu s5, s7, s0, #OP_ADD
-        amov(A11, s6)
+        amy(A11, s6)
         ldi s2, #0
         ldi s3, #0
         alu s12, s5, s14, #OP_SUB ; s5 - 1 more
@@ -343,7 +341,7 @@ qe_k:   alu s12, s14, s6, #ASR  ; k
 ; x16.mul of g << 8 by x << (14 - k). Uses s1..s13, A11, e6, R7, A14.
 qb_scale_sub:
         alu s10, s7, s0, #OP_ADD
-        amov(A11, s6)
+        amy(A11, s6)
         ldi s2, #-8
         alu s8, s2, s8, #ASR
         ldi s2, #14
@@ -433,7 +431,7 @@ qx0:    retx()
 ; {2^(rel - 24) : 0}, its high word >> (rel - 23). Uses s1..s13, A11, e6, R7, A14.
 qd_band_sub:
         alu s10, s7, s0, #OP_ADD
-        amov(A11, s6)
+        amy(A11, s6)
         ldi s1, #31
         alu s4, s9, s1, #OP_SUB
         ptst p3, s0, #LT4, #PTST
@@ -455,7 +453,7 @@ qd_nz:  alu s4, s11, s0, #OP_ADD
         jmp #3, #3, qd_m
         ldi s1, #8              ; (delay slot)
         alu s2, s11, s0, #OP_ADD ; (delay slot)
-        smin(s2, s1)            ; gs
+        smn(s2, s1)            ; gs
         alu s11, s11, s2, #OP_SUB ; xs
         alu s2, s0, s2, #OP_SUB
         alu s8, s2, s8, #ASR    ; g << gs

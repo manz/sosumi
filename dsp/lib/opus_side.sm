@@ -190,7 +190,7 @@ bst:    cb_width()
         alu s5, s4, s2, #ASR    ; 8 width
         ldi s4, #48
         smax(s2, s4)
-        smin(s2, s5)
+        smn(s2, s5)
         stk e12, s2
         yld(s3, CS_DLOGP)
         stk e13, s3

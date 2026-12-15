@@ -124,7 +124,7 @@ pv2:    ; n = 2: i < V(2, k) = 4k fits the low half
         alu s4, s12, s12, #OP_ADD
         alu s4, s9, s4, #OP_SUB
         alu s4, s4, s14, #OP_ADD ; i - (2 kk - 1), kept only when kk > 0: min(i, that)
-        smin(s9, s4)
+        smn(s9, s4)
         alu s3, s10, s12, #OP_SUB
         pv_neg(s15)
         pks(3, A9, 0, s0, s0, 0)
@@ -132,7 +132,7 @@ pv2:    ; n = 2: i < V(2, k) = 4k fits the low half
         relu(s4)
         alu s15, s4, s0, #OP_ADD
         ldi s4, #1
-        smin(s15, s4)           ; i != 0
+        smn(s15, s4)           ; i != 0
         alu s3, s12, s0, #OP_ADD
         pv_neg(s15)
         pks(3, A9, 0, s0, s0, 0)

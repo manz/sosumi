@@ -9,7 +9,7 @@ rd_init_sub:
         ptst p3, s0, #LE8, #PTST ; an empty frame
         jmp #3, #3, rdi_e
         ldi s10, #0             ; (delay slot) offs
-        x16.aset #1, #RS_FB     ; (delay slot) A3
+        lda A3, #RS_FB     ; (delay slot) A3
         rget(s8, A3)
         rd_byte(s12, s8, s6, s7)
         ldi s10, #1
@@ -253,7 +253,7 @@ rdf_t:  ldi s6, #-8
         ptst p3, s0, #LT8, #PTST
         jmp #IF_NOT, #3, rdf_n
         ldi s12, #0             ; (delay slot)
-        x16.aset #1, #RS_FB     ; (delay slot)
+        lda A3, #RS_FB     ; (delay slot)
         rget(s8, A3)
         alu s8, s8, s4, #OP_ADD
         alu s4, s4, s14, #OP_ADD
@@ -296,7 +296,7 @@ rd_bits_sub:
         ldi s10, #3
         alu s10, s10, s9, #ASR  ; j = p >> 3
         rget(s5, A24)           ; storage
-        x16.aset #1, #RS_FB
+        lda A3, #RS_FB
         rget(s3, A3)
         alu s3, s3, s5, #OP_ADD
         alu s3, s3, s14, #OP_SUB ; FB + storage - 1
@@ -382,7 +382,7 @@ rd_tellf_sub:
 ; clamped to ft - 1 (ec's error). Chained: stage 1 after rd_dq, 2 after rd_fin, 3 and 4 after
 ; the raw reads.
 rd_uint_sub:
-        x16.aset #1, #RD_FT1H
+        lda A3, #RD_FT1H
         stx A3, s6
         lde e6, #RU_FT1L
         stk e6, s7
@@ -584,7 +584,7 @@ rk_4:   ldy s2, e6              ; s
         lde e6, #RU_UL
         ldy s2, e6              ; tl, below 2^15
         ; t > ft - 1: ft - 1
-rk_c:   x16.aset #1, #RD_FT1H
+rk_c:   lda A3, #RD_FT1H
         rget(s3, A3)
         lde e6, #RU_FT1L
         ldy s5, e6

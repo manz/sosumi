@@ -15,6 +15,7 @@
 .const XF      = SX + 0x10      ; the comb's cross-fade weight f = window^2 >> 31, << 8, 120 words
 .const TRIG960 = SX + 0x88      ; cos(2 pi (i + 1/8) / 960), i < 480, Q23 (LM 2's long block)
 .const TRIG480 = SX + 0x268     ; the same for 480, i < 240 (LM 1's), to 0x2457
+.const SX_SAT  = SX + 0x358     ; SIG_SAT's S, 2^23 + S, 2 S (sig_s)
 
 ; ---- Y ----
 .const YS      = 0x1000
@@ -171,25 +172,29 @@ de:     pk(s1, A9, s0, s0, s0, 0, s0, s0, 0, 0) ; x
         pks(5, A10, 0, s0, s0, 0)
 }
 
+; s12 = S = 4687500 (SIG_SAT in Q6), s13 = 2^23 + S, s15 = 2 S, from X:SX_SAT: SIG_SAT as two
+; unsigned mins on v + 2^23 (handbook "24-bit logic": alu.m 0x2B, m 1). Uses A3.
 .macro sig_s() {
-        ldi s12, #18310
-        ldi s4, #-8
-        alu s12, s4, s12, #ASR
-        ldi s5, #140
-        alu s12, s12, s5, #OP_ADD
-        ldi s4, #-23
-        alu s13, s4, s14, #ASR
-        alu s13, s13, s12, #OP_ADD
-        alu s15, s12, s12, #OP_ADD
+        lda A3, #SX_SAT
+        dld s12, A3, s0, e15
+        lda A3, #SX_SAT + 1
+        dld s13, A3, s0, e15
+        lda A3, #SX_SAT + 2
+        dld s15, A3, s0, e15
 }
 
-; The comb's tap gains of set J (0: from, 1: to): X:SX_G + 3J + k = round(g comb_gains[tapset][k]
-; / 2^15) (mulP15), each an x18.macf of g << 8 from a low word of 2^23 (s11).
-.macro comb_g(J) {
-        yld(s1, SV_C + 3 * J + 1)
+; The comb's tap gains of both sets (J = 0: from, 1: to): X:SX_G + 3J + k = round(g
+; comb_gains[tapset][k] / 2^15) (mulP15), each an x18.macf of g << 8 from a low word of 2^23
+; (s11). s15 walks Y:SV_C + 3J.
+.macro comb_g() {
+        lda A13, #SX_G
+        ldi s15, #SV_C
+cg:     ealu e8, s15, #1, #5
+        ldy s1, e8
+        x18.eagu e8, e8, #AGU_INC
+        ldy s2, e8
         ldi s4, #-8
         alu s1, s4, s1, #ASR
-        yld(s2, SV_C + 3 * J + 2)
         alu s3, s2, s2, #OP_ADD
         alu s3, s3, s2, #OP_ADD
         ldi s4, #YS_CG - 1
@@ -203,10 +208,15 @@ de:     pk(s1, A9, s0, s0, s0, 0, s0, s0, 0, 0) ; x
         x18.macf s9, #5, s1, s5, s0, s11, s13
         x18.macf s10, #5, s1, s6, s0, s11, s13
         x18.macf s12, #5, s1, s8, s0, s11, s13
-        lda A13, #SX_G + 3 * J
         pks(9, A13, 0, s0, s0, 0)
         pks(10, A13, 0, s0, s0, 0)
         pks(12, A13, 0, s0, s0, 0)
+        ldi s4, #SV_C
+        alu s4, s15, s4, #OP_SUB
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, cg
+        ldi s3, #3              ; (delay slot)
+        alu s15, s15, s3, #OP_ADD ; (delay slot)
 }
 
 ; The cross-fade's tap coefficients, a row of 6 in FB for each sample i < ov (s6): mulQ15(32767 -
@@ -385,8 +395,7 @@ dn:
         alu s3, s1, s0, #OP_ADD
         ys(SV_C + 3)
         c23()
-        comb_g(0)
-        comb_g(1)
+        comb_g()
         yld(s1, SV_C)
         yld(s2, SV_C + 3)
         alu s4, s1, s2, #OP_SUB
@@ -431,7 +440,7 @@ cskip:
         syn_clamp()
         syn_post()
         syn_deemph()
-        x03.agu A4, A0, #XC_TOTB, #0, A0
+        lda A4, #XC_TOTB
 }
 
 ; The post-filter: this frame's parameters into PF_P2, comb call 0 (the frame's first 120

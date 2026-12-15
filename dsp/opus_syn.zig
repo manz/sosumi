@@ -106,6 +106,10 @@ pub fn stage(st: *h.emu.State, gpa: std.mem.Allocator) !void {
     // radix-3 and radix-5 constants (mdct.zig bfly3, bfly5)
     const ks = [_]Word{ q23(0.30901699437), q23(-0.80901699437), q23(-0.95105651630), q23(-0.58778525229), -q23(-0.58778525229), -q23(-0.95105651630), q23(-0.86602540378) };
     for (ks, 0..) |v, k| try putx(st, gpa, "SX_K", k, v);
+    // SIG_SAT's S = 300000000 in Q6, 2^23 + S, 2 S (sig_s)
+    // 2^23 + S and 2 S as their 24-bit patterns (Word is i24; the unsigned mins read them so)
+    const sat: i32 = 4687500;
+    for ([_]i32{ sat, (1 << 23) + sat, 2 * sat }, 0..) |v, k| try putx(st, gpa, "SX_SAT", k, @as(Word, @truncate(v)));
     for (0..3) |a| for (0..3) |b| try put(st, gpa, "YS_CG", 3 * a + b, t.comb_gains[a][b]);
 
     // per FFT (shift 0..3: 480 >> shift points): the first point of each group of five as an X

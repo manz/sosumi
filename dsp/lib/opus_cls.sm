@@ -160,7 +160,7 @@ cos_sub:
         alu s1, s1, s3, #OP_SUB
         alu s1, s1, s5, #OP_ADD
         ldi s2, #32766
-        smin(s1, s2)
+        smn(s1, s2)
         retx()
         alu s1, s1, s14, #OP_ADD ; (delay slot)
         nop()                   ; (delay slot)
@@ -179,9 +179,9 @@ rot_sub:
         ldi s5, #1
         ldi s4, #-23
         alu s5, s4, s5, #ASR    ; 2^23: the rounding
-        amov(A11, s11)
+        amy(A11, s11)
         alu s2, s11, s12, #OP_ADD
-        amov(A12, s2)
+        amy(A12, s2)
         alu s4, s3, s0, #OP_ADD
         ptst p3, s0, #LT4, #PTST
         jmp #3, #3, rtb

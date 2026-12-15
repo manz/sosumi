@@ -267,7 +267,7 @@ twd:
         ldi s4, #6
         alu s10, s4, s10, #OP_SUB
         ldi s4, #24
-        smin(s10, s4)
+        smn(s10, s4)
         ldi s4, #-24
         smax(s10, s4)
         c23()
@@ -473,22 +473,16 @@ blk:    yld(s13, SV_BP)
         yacp(A9, SV_A0)
         yacp(A10, SV_A0)
         rimm R3, #DM + 2048
-        ldi s6, #18310
-        ldi s5, #-8
-        alu s6, s5, s6, #ASR
-        ldi s5, #140
-        alu s6, s6, s5, #OP_ADD ; S
+        sig_s()
         ldi s3, #-23
         alu s3, s3, s14, #ASR   ; 2^23
-        alu s4, s3, s6, #OP_ADD ; 2^23 + S
-        alu s5, s6, s6, #OP_ADD ; 2 S
 cl:     pk(s1, A9, s0, s0, s0, 0, s0, s0, 0, 0)
         alu s1, s1, s3, #OP_ADD
-        alu.m s1, s1, s4, #0x2B, #1, #0
-        alu s1, s4, s1, #OP_SUB
-        alu.m s1, s1, s5, #0x2B, #1, #0
+        alu.m s1, s1, s13, #0x2B, #1, #0
+        alu s1, s13, s1, #OP_SUB
+        alu.m s1, s1, s15, #0x2B, #1, #0
         pcond p3, R3, A9, #30
         jmp #3, #3, cl
-        alu s1, s6, s1, #OP_SUB ; (delay slot)
+        alu s1, s12, s1, #OP_SUB ; (delay slot)
         pks(1, A10, 0, s0, s0, 0) ; (delay slot)
 }

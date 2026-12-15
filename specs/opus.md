@@ -287,9 +287,9 @@ The state's thirteen hot words are pinned: `rd_pin`, once per run, points A18..A
 each load is one `dld` (X:[A], its Y side a dummy read of Y:[e15] into s0) and each store one
 `stx`, where an address bundle and a four-syllable read took seven. This relies on dld's and
 stx's five-bit A field reaching A18..A30, which the emulator models and the encoding allows;
-x18.eagu's parked side write (A16, A17) is below them. Two silicon cautions stand: the `xget`
-helper still reads through A3 in the bundle after its x16.aset (the handbook's 2-instruction
-x16ld distance, §122, may apply), and none of this has run on the device yet.
+x18.eagu's parked side write (A16, A17) is below them. The pins, `xget` and `xput` set A by
+`lda` (one syllable; x16.aset took three, x03.agu six), which the emulator models and the
+encoding allows; none of this has run on the device yet.
 
 ### CELT frame opening
 
