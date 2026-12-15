@@ -215,6 +215,7 @@
 .const YQS     = 0x1690         ; quant_partition's stack (opus_bands.sm): QF words a split, 5 deep
 .const QF      = 18
 .const YQS_END = 0x16EA
+.const YT_RCP  = 0x1700         ; floor(2^23 / d) + 1 as >> 12, & 0xFFF at + 2 d, d < 257 (opus_rds.sm)
 
 .const PKT     = 0x2380         ; the packet, two bytes a word, big-endian, to Y's top
 .const PKT_MAX = 1280           ; bytes

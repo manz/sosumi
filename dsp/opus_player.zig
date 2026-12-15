@@ -132,6 +132,11 @@ pub fn stage(st: *h.emu.State, gpa: std.mem.Allocator) !void {
     try putBytes(st, gpa, map.at("YT_BDL"), &bit_deinterleave);
     for (0..177) |n| try h.putY(st, gpa, map.at("YT_SQN") + @as(u32, @intCast(n)), @intCast(opus.mathops.sqrt(@as(opus.fx.Acc, @intCast(n)) << 22)));
     for (ct.e_means[0..21], 0..) |v, k| try h.putY(st, gpa, map.at("YT_EMEANS") + @as(u32, @intCast(k)), v);
+    for (2..257) |d| {
+        const r: i32 = @intCast((1 << 23) / d + 1);
+        try h.putY(st, gpa, map.at("YT_RCP") + @as(u32, @intCast(2 * d)), r >> 12);
+        try h.putY(st, gpa, map.at("YT_RCP") + @as(u32, @intCast(2 * d + 1)), r & 0xFFF);
+    }
     std.debug.assert(map.at("YT_EMEANS") + 21 == map.at("YT4_END"));
     // the synthesis: the IMDCT's tables and descriptors (opus_syn.zig)
     try syn.stage(st, gpa);

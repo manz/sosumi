@@ -213,6 +213,11 @@ fn replay(gpa: std.mem.Allocator, prog: []const u32, in: *const Instance) !usize
     }
     try h.putX(&st, gpa, map.at("RS_FB"), 0);
     for (@import("../opus_player.zig").tell_corr, 0..) |v, k| try h.putY(&st, gpa, map.at("YT_CORR") + @as(u32, @intCast(k)), v - 32768);
+    for (2..257) |d| {
+        const r: i32 = @intCast((1 << 23) / d + 1);
+        try h.putY(&st, gpa, map.at("YT_RCP") + @as(u32, @intCast(2 * d)), r >> 12);
+        try h.putY(&st, gpa, map.at("YT_RCP") + @as(u32, @intCast(2 * d + 1)), r & 0xFFF);
+    }
     // icdf tables, one byte a word, up to their 0
     var tables: std.StringHashMapUnmanaged(u32) = .empty;
     defer tables.deinit(gpa);
