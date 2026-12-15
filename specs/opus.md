@@ -199,9 +199,9 @@ length, which `x17 play` needs, below):
 `dspplay` stores each packet's own length at Y:0xFD86 before its arm (any VBR clip);
 `x17 play` writes Y words once per track, so it plays only a constant-length clip, its
 length given with `-y` (**OPEN**, x17: a per-packet length store). On the 30 s podcast clip
-(1,501 packets): 642 of 1,501 frames bit-exact before the post-filter, worst 543,287 bundles
-a packet, mean 389,223; real time allows 534,759 (37.4 ns a bundle): the worst packet is
-over, the mean at 1.37x real time (**MEASURED**, dspplay). The slot is mono (a unit a
+(1,501 packets): every frame bit-exact with the post-filter, worst 453,792 bundles a packet,
+mean 339,119; real time allows 534,759 (37.4 ns a bundle): 1.58x real time (**MEASURED**,
+dspplay, 77a0ab7). The slot is mono (a unit a
 sample, Host contract's decision); dspplay writes it on both sides for ffplay, `x17 play`
 writes it as it is. Only 20 ms CELT frames decode; other frame sizes are silence.
 
@@ -258,8 +258,15 @@ device are normalised at encode instead, with ffmpeg's `loudnorm=I=-16:TP=-1.5` 
 | Y | 0x0000..0x0007 | the ring's header and entry |
 | Y | 0x0008..0x007F | scalars |
 | Y | 0x0080..0x07FF | the output slot |
-| Y | 0x0800..0x227F | tables, one byte or word a word; energies; SILK output history; the resampler |
-| Y | 0x2400..0x267F | the packet |
+| Y | 0x0800..0x0BED | CELT's tables (YT); SILK's state from 0x0970 (SY2: out_buf, the resampler, NLSFs) |
+| Y | 0x0C00..0x0FEB | CELT's per-frame blocks (CB, YT2, PVQ rows, QB); SILK's LPC state at 0x0FC0 (SY3) |
+| Y | 0x1000..0x1902 | the synthesis's descriptors (YS), quant_all_bands' tables, ec_decode's reciprocals |
+| Y | 0x1910..0x2C87 | SILK: scalars and pulses (SY), its 4,041 words of tables (ST), the internal-rate frame |
+| Y | 0x2C90..0x2F0F | the packet |
+
+The mono map (`dsp/opus_player.zig` map_lines) runs Y to 0x2FFF (SRAM 0x18000..0x1DFFF,
+fact 1186's formula) and moves X 0x2000..0x247F to SRAM 0x1E000; SRAM from 0x1F200 (Y
+0x3900..0x3F7F, about 3.3 KB, about 830 syllables) stays spare for fact 1195's P window.
 
 ### Range decoder
 
@@ -407,12 +414,13 @@ The rest of the CELT frame (x17 asm, `dsp/test/opus_bands.zig`, `opus_celt.zig`,
 | celt_bands (quant_all_bands, with the PVQ macros and opus_bls.sm's leaves) | 4,014 | 287,935 |
 | celt_final, celt_ac, celt_dnm, celt_post | about 900 | 41,054 (ac) + 11,464 (dnm) |
 | syn_imdct, syn_clamp | 1,383 | 124,236 |
-| decoder pass, CELT through de-emphasis | 10,335 | 543,287 (dspplay, podcast clip) |
+| decoder pass, CELT through de-emphasis | 11,169 | 453,792 (dspplay, podcast clip) |
 
-Speed is now the tighter bound: the worst packet is 6% over real time before the
-post-filter. Levers: quant_all_bands' Y-scalar traffic (fget/fput and yld/ys around every
-step of quant_band and the split stack), the PVQ codeword's U fetches and cl_udiv_sub's
-restoring steps (7% of a packet's bundles), the IMDCT's headroom scans.
+Speed: 543,287 to 453,792 bundles worst (podcast clip) by cl_udiv_sub from the quotient's
+top bit (x01.norm), ec_decode's rng / ft by a reciprocal table (ft <= 256), SIG_SAT as two
+unsigned mins, the steady comb filter on its new taps alone, two-word OR scans, s12-counted
+copy loops. Left: rd_dq's val / ext (restoring, about 300 bundles an ec_decode), pu_sub's
+row arithmetic (PVQ, 60K on the worst packet), the FFT's twiddle pass, lcg_rand.
 
 A smaller resampler (**not implemented**): RFC 6716 4.2.9 leaves the SILK resampler
 non-normative, so a custom 3x polyphase 16 to 48 kHz FIR (one 8-tap phase set, no
