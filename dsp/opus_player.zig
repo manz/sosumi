@@ -160,10 +160,36 @@ pub fn stage(st: *h.emu.State, gpa: std.mem.Allocator) !void {
     // the synthesis: the IMDCT's tables and descriptors (opus_syn.zig)
     try syn.stage(st, gpa);
     try @import("silk_stage.zig").stage(st, gpa);
-    // the Opus layer (opus_op.sm): no frame before, CELT's end band by bandwidth
+    // the Opus layer (opus_op.sm): no frame before; the TOC's configs (RFC 6716 3.1)
     try h.putY(st, gpa, map.at("OP_PM"), 3);
     try h.putY(st, gpa, map.at("OP_PRED"), 0);
-    for ([5]i32{ 13, 17, 17, 19, 21 }, 0..) |v, k| try h.putY(st, gpa, map.at("OP_ENDT") + @as(u32, @intCast(k)), v);
+    for (0..32) |c| try h.putY(st, gpa, map.at("YT_CFG") + @as(u32, @intCast(c)), tocConfig(c));
+}
+
+/// YT_CFG's word for a TOC config (RFC 6716 3.1): fs / 120 | mode << 5 | CELT's end band << 7
+/// | SILK's internal rate / 4 << 12. Bandwidth: SILK by config / 4 (NB, MB, WB), hybrid SWB,
+/// FB, CELT NB, WB, SWB, FB; end bands 13, 17, 17, 19, 21 (NB .. FB); rate 8, 12, 16 kHz.
+fn tocConfig(c: usize) i32 {
+    const ends = [5]i32{ 13, 17, 17, 19, 21 };
+    var fs: i32 = undefined;
+    var mode: i32 = undefined;
+    var bw: usize = undefined;
+    if (c < 12) {
+        mode = 0;
+        bw = c / 4;
+        fs = ([4]i32{ 480, 960, 1920, 2880 })[c % 4];
+    } else if (c < 16) {
+        mode = 1;
+        bw = 3 + (c / 2) % 2;
+        fs = @as(i32, 480) << @intCast(c % 2);
+    } else {
+        mode = 2;
+        const b = (c - 16) / 4;
+        bw = b + @min(b, 1);
+        fs = @as(i32, 120) << @intCast(c % 4);
+    }
+    const rate: i32 = 8 + 4 * @as(i32, @intCast(@min(bw, 2)));
+    return @divExact(fs, 120) | mode << 5 | ends[bw] << 7 | @divExact(rate, 4) << 12;
 }
 
 const exp2_table8 = [8]i32{ 16384, 17866, 19483, 21247, 23170, 25267, 27554, 30048 };

@@ -11,61 +11,26 @@
 .const OP_RED  = 0x0063         ; this frame: redundancy, celt_to_silk, redundancy_bytes
 .const OP_C2S  = 0x0064
 .const OP_RB   = 0x0065
-.const OP_BW   = 0x0066         ; the bandwidth: 0 NB, 1 MB, 2 WB, 3 SWB, 4 FB
 .const OP_FB   = 0x0067         ; the frame's first byte in the packet, its bytes (len), its
 .const OP_FLEN = 0x0068         ; output's Y address
 .const OP_FOUT = 0x0069
 .const OP_TR   = 0x006A         ; transition
 .const OP_DEC  = 0x006B         ; SILK's samples so far in the frame
-.const OP_ENDT = 0x0070         ; CELT's end band by OP_BW (5 words, staged)
-.const OP_RBUF = 0x2F10         ; the redundant 5 ms frame (240 words, to Y's top)
+.const YT_CFG  = CB + 0x160     ; by the TOC's config (32, staged): fs / 120, mode << 5, CELT's
+.assert YT_CFG + 32 <= YT2      ; end band << 7, SILK's rate / 4 << 12
+.const OP_RBUF = SK_PUL         ; the redundant 5 ms frame (240 words), over SILK's pulses: it
+                                ; is decoded after SILK's calls and used before the next frame's
 
-; OP_MODE and OP_BW from the TOC (RFC 6716 3.1). s1 = the TOC. Uses s2..s6, e6.
-.macro op_mode() {
-        ldi s2, #3
-        alu s2, s2, s1, #ASR    ; config
-        ldi s4, #16
-        alu s4, s2, s4, #OP_SUB
-        ptst p3, s0, #LT4, #PTST
-        jmp #3, #3, omsh
-        ldi s3, #2              ; (delay slot) CELT: b = (config - 16) >> 2, bw = b + min(b, 1)
-        ldi s5, #2              ; (delay slot)
-        alu s5, s5, s4, #ASR
-        alu s6, s5, s14, #OP_SUB
-        relu(s6)
-        alu s6, s5, s6, #OP_SUB
-        jmp #ALWAYS, #0, omput
-        alu s5, s5, s6, #OP_ADD ; (delay slot)
-        nop()                   ; (delay slot)
-omsh:   ldi s5, #2
-        alu s5, s5, s2, #ASR    ; SILK: bw = config >> 2
-        ldi s4, #12
-        alu s4, s2, s4, #OP_SUB
-        ptst p3, s0, #LT4, #PTST
-        jmp #3, #3, omput
-        ldi s3, #0              ; (delay slot)
-        nop()                   ; (delay slot)
-        alu s5, s14, s2, #ASR   ; hybrid: bw = 3 + ((config >> 1) & 1)
-        x18.and s5, s5, s14
-        ldi s3, #3
-        alu s5, s5, s3, #OP_ADD
-        ldi s3, #1
-omput:  ys(OP_MODE)
-        alu s3, s5, s0, #OP_ADD
-        ys(OP_BW)
-}
 
 ; OPUS_RESET_STATE for CELT (ref/opus/celt/decoder.zig `reset`): decode_mem, the de-emphasis
 ; memory, the post-filter's parameters, the energies (0, and -28 in Q10 for both histories),
 ; the folding seed. Uses s1, s3, s7, s12, s13, e6, e7, A3, A9, A14, R7.
 .macro celt_reset() {
         ldi s3, #0
-        ldi s1, #DM
-        amov(A9, s1)
+        lda A9, #DM
         ldi s12, #DM_LEN
         xfill()
-        ldi s1, #EB_OLD
-        amov(A9, s1)
+        lda A9, #EB_OLD
         ldi s12, #42
         xfill()
         ldi s3, #-28
@@ -148,9 +113,7 @@ orh:    alu s1, s1, s2, #OP_ADD
         alu s4, s7, s1, #OP_SUB
         ptst p3, s0, #LT4, #PTST
         jmp #3, #3, ordone
-        nop()                   ; (delay slot)
-        nop()                   ; (delay slot)
-        yld(s4, OP_MODE)
+        yld(s4, OP_MODE)        ; (delay slots)
         ptst p3, s0, #EQ4, #PTST
         jmp #3, #3, orr         ; SILK: redundancy
         ldi s1, #1              ; (delay slot)
@@ -235,9 +198,7 @@ ordone:
         yld(s4, OP_TR)          ; (delay slots)
         ptst p3, s0, #EQ4, #PTST
         jmp #3, #3, of_done
-        nop()                   ; (delay slot)
-        nop()                   ; (delay slot)
-        yld(s1, OP_FOUT)
+        yld(s1, OP_FOUT)        ; (delay slots)
         callx(op_zero_sub)
         alu s6, s1, s0, #OP_ADD ; (delay slot)
         ldi s7, #120            ; (delay slot)
