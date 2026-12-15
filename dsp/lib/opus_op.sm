@@ -18,6 +18,9 @@
 .const OP_DEC  = 0x006B         ; SILK's samples so far in the frame
 .const YT_CFG  = CB + 0x160     ; by the TOC's config (32, staged): fs / 120, mode << 5, CELT's
 .assert YT_CFG + 32 <= YT2      ; end band << 7, SILK's rate / 4 << 12
+.const OP_CJ   = 0x0066         ; the CELT frame under way (opus_main.sm)
+.const OP_FF   = ST_RSC + 84    ; 0xFFFF (staged): the silent frame's two bytes
+.assert OP_FF < 0x3000
 .const OP_RBUF = SK_PUL         ; the redundant 5 ms frame (240 words), over SILK's pulses: it
                                 ; is decoded after SILK's calls and used before the next frame's
 
@@ -185,28 +188,8 @@ orbad:  ldi s3, #0
         ys(CL_LEN)
         ys(OP_RB)
         ys(OP_RED)
+        ys(OP_C2S)
 ordone:
 }
 
 
-; The fades (decoder.zig decodeFrame's end): the transition's from silence over the frame's
-; second 2.5 ms, its first 2.5 ms silent.
-.macro op_fades() {
-        yld(s4, OP_RED)
-        ptst p3, s0, #EQ4, #PTST
-        jmp #IF_NOT, #3, of_done ; redundancy: no transition
-        yld(s4, OP_TR)          ; (delay slots)
-        ptst p3, s0, #EQ4, #PTST
-        jmp #3, #3, of_done
-        yld(s1, OP_FOUT)        ; (delay slots)
-        callx(op_zero_sub)
-        alu s6, s1, s0, #OP_ADD ; (delay slot)
-        ldi s7, #120            ; (delay slot)
-        yld(s1, OP_FOUT)
-        ldi s2, #120
-        alu s7, s1, s2, #OP_ADD
-        callx(op_fade_sub)
-        alu s6, s1, s0, #OP_ADD ; (delay slot) from the silence just written
-        alu s8, s7, s0, #OP_ADD ; (delay slot)
-of_done:
-}

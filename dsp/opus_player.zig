@@ -164,6 +164,7 @@ pub fn stage(st: *h.emu.State, gpa: std.mem.Allocator) !void {
     try h.putY(st, gpa, map.at("OP_PM"), 3);
     try h.putY(st, gpa, map.at("OP_PRED"), 0);
     for (0..32) |c| try h.putY(st, gpa, map.at("YT_CFG") + @as(u32, @intCast(c)), tocConfig(c));
+    try h.putY(st, gpa, map.at("OP_FF"), -1); // the silent frame's bytes 0xFF, 0xFF
 }
 
 /// YT_CFG's word for a TOC config (RFC 6716 3.1): fs / 120 | mode << 5 | CELT's end band << 7

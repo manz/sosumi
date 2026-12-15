@@ -65,3 +65,11 @@ ofl:    ldy s1, e6              ; in1
         retx()
         nop()                   ; (delay slot)
         nop()                   ; (delay slot)
+
+; The range decoder on s3 bytes from the packet's byte s4 (CL_LEN, the storage, RS_FB), then
+; rd_init_sub, which returns to the caller.
+op_rdi_sub:
+        ys(CL_LEN)
+        stx A24, s3
+        jmp #ALWAYS, #0, rd_init_sub
+        xput(RS_FB, s4)         ; (delay slots)

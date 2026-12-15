@@ -64,11 +64,8 @@ om_valid:  ldi s3, #ST_SKIP
 ; packet, OPK_FS samples into Y:OP_FOUT. OP_MODE, CL_END, SK_RATE set (pk_fs).
         op_trans()
         yld(s3, OP_FLEN)
-        ys(CL_LEN)
-        stx A24, s3             ; storage
-        yld(s3, OP_FB)
-        xput(RS_FB, s3)
-        call(rd_init_sub)
+        callx(op_rdi_sub)
+        yld(s4, OP_FB)          ; (delay slots)
         ldi s3, #0
         ys(OP_RED)
         ys(OP_C2S)
@@ -86,11 +83,9 @@ om_valid:  ldi s3, #ST_SKIP
         alu s4, s4, s3, #OP_SUB
         ptst p3, s0, #LT4, #PTST
         jmp #3, #3, om_oskr        ; prev SILK or hybrid: no reset
-        nop()                   ; (delay slot)
-        nop()                   ; (delay slot)
+        yld(s1, OPK_FS)         ; (delay slots)
         silk_reset()
 om_oskr:
-        yld(s1, OPK_FS)
         ldi s2, #1366
         x18.mpy s3, s4, s1, s2
         ldi s2, #16
@@ -107,15 +102,10 @@ om_osl:    yld(s1, OP_FOUT)
         silk_decode()
         ldi s3, #0
         ys(SK_FIRST)
-        yld(s1, SK_PMS)
-        ldi s2, #10
-        alu s4, s1, s2, #OP_SUB
-        ptst p3, s0, #EQ4, #PTST
-        jmp #IF_NOT, #3, om_osln
-        ldi s3, #960            ; (delay slot)
-        nop()                   ; (delay slot)
-        ldi s3, #480
-om_osln:   yld(s1, OP_DEC)
+        yld(s3, OPK_FS)         ; a call's samples: min(fs, 960)
+        ldi s1, #960
+        smn(s3, s1)
+        yld(s1, OP_DEC)
         alu s3, s1, s3, #OP_ADD
         ys(OP_DEC)
         yld(s4, OPK_FS)
@@ -126,26 +116,45 @@ om_osln:   yld(s1, OP_DEC)
         nop()                   ; (delay slot)
         op_redflag()
 om_ofcelt:
-        ; CELT's part (decoder.zig decodeFrame, after the flags): the end band by the
-        ; bandwidth; with SILK, CELT from band 17 adding onto SILK's samples; CELT after another
-        ; mode (and no redundancy before) from a reset
-        yld(s4, OP_MODE)
+        ; CELT's frames (decoder.zig decodeFrame, after the flags), all through the one
+        ; celt_frame below, by OP_CJ: 1 the redundant frame before (celt_to_silk), 2 the frame's
+        ; own (hybrid, CELT) or, in SILK after hybrid, the silent 2.5 ms, 3 the redundant frame
+        ; after (redundancy, not celt_to_silk), 4 done
+        yld(s1, OP_C2S)
+        ldi s3, #2
+        alu s3, s3, s1, #OP_SUB ; 1 with celt_to_silk, else 2
+om_cjn: ys(OP_CJ)
+        alu s4, s3, s14, #OP_SUB
         ptst p3, s0, #EQ4, #PTST
-        jmp #3, #3, om_ocdone   ; SILK only
+        jmp #3, #3, om_jr1
+        ldi s5, #3              ; (delay slot)
+        alu s4, s3, s5, #OP_SUB ; (delay slot)
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, om_jr3
+        yld(s1, OP_RED)         ; (delay slots) om_jr3's
+        ptst p3, s0, #LT4, #PTST
+        jmp #IF_NOT, #3, om_ocdone ; 4
+        yld(s4, OP_MODE)        ; (delay slots)
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, om_jsil     ; SILK
         ldi s3, #0              ; (delay slot)
         ldi s5, #2              ; (delay slot)
+        ; the frame's own: the end band by the bandwidth; with SILK, from band 17 adding onto
+        ; SILK's samples; after another mode (and no redundancy before) from a reset
         alu s4, s4, s5, #OP_SUB
         ptst p3, s0, #EQ4, #PTST
         jmp #3, #3, om_ocst
-        nop()                   ; (delay slot)
+        lde e6, #CL_START       ; (delay slot)
         nop()                   ; (delay slot)
         ldi s3, #17
-om_ocst: ys(CL_START)
+om_ocst: stk e6, s3
         ldi s5, #23
         alu s3, s5, s4, #ASR    ; SV_ACC: -1 with SILK (mode - 2 < 0), else 0
         ys(SV_ACC)
         yld(s3, OP_FOUT)
         ys(SV_OUT)
+        yld(s3, OP_FLEN)
+        ys(CL_LEN)
         yld(s1, OP_PM)
         ldi s2, #3
         alu s4, s1, s2, #OP_SUB
@@ -160,9 +169,14 @@ om_ocst: ys(CL_START)
         yld(s4, OP_PRED)
         ptst p3, s0, #EQ4, #PTST
         jmp #IF_NOT, #3, om_ocgo
+        ldi s8, #1              ; (delay slot) the frame's own
+        nop()                   ; (delay slot)
+om_crs: celt_reset()            ; (s8 = 0: before the redundant frame after)
+        alu s4, s8, s0, #OP_ADD
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, om_jr
         nop()                   ; (delay slot)
         nop()                   ; (delay slot)
-        celt_reset()
 om_ocgo: yld(s1, OPK_FS)         ; LM = log2(fs / 120): v = fs >> 7 (0, 1, 3, 7),
         ldi s2, #7              ; LM = (v + 1) >> 1 - (v >> 2)
         alu s1, s2, s1, #ASR
@@ -171,12 +185,150 @@ om_ocgo: yld(s1, OPK_FS)         ; LM = log2(fs / 120): v = fs >> 7 (0, 1, 3, 7)
         ldi s2, #2
         alu s1, s2, s1, #ASR
         alu s3, s3, s1, #OP_SUB
+        jmp #ALWAYS, #0, om_go
+        ys(CL_LM)               ; (delay slots)
+om_jsil:
+        ; SILK after hybrid, unless redundant frames before and before that: 2.5 ms of CELT
+        ; from band 0 on the bytes {0xFF, 0xFF}, added onto SILK's
+        yld(s1, OP_PM)
+        alu s4, s1, s14, #OP_SUB
+        ptst p3, s0, #EQ4, #PTST
+        jmp #IF_NOT, #3, om_j2n
+        yld(s1, OP_C2S)         ; (delay slots)
+        yld(s2, OP_PRED)
+        alu s4, s1, s2, #OP_ADD
+        ldi s5, #2
+        alu s4, s4, s5, #OP_SUB
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, om_j2n
+        lde e6, #CL_START       ; (delay slot)
+        nop()                   ; (delay slot)
+        stk e6, s3              ; s3 = 0
         ys(CL_LM)
-        ; the CELT frame (RFC 6716 4.3; ref/opus/celt/decoder.zig `decode`) on the range
-        ; decoder SILK left (hybrid) or set up above (CELT)
+        yld(s3, OP_FOUT)
+        ys(SV_OUT)
+        ldi s3, #-1
+        ys(SV_ACC)
+        jmp #ALWAYS, #0, om_rdc
+        ldi s3, #2              ; (delay slot)
+        ldi s4, #(OP_FF - PKT) * 2 ; (delay slot)
+om_j2n: jmp #ALWAYS, #0, om_cjn
+        ldi s3, #3              ; (delay slot)
+        nop()                   ; (delay slot)
+om_jr3: yld(s2, OP_C2S)         ; s1 = OP_RED
+        alu s4, s1, s2, #OP_SUB
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, om_ocdone
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        jmp #ALWAYS, #0, om_crs
+        ldi s8, #0              ; (delay slot)
+        nop()                   ; (delay slot)
+om_jr1: lda A2, #RS             ; the main frame's decoder aside, to X:RS_SAVE
+        lda A3, #RS_SAVE
+        ldi s12, #12
+om_jrs: pk(s1, A2, s0, s0, s0, 0, s0, s0, 0, 0)
+        alu s12, s12, s14, #OP_SUB
+        ptst p3, s0, #LE12, #PTST
+        jmp #IF_NOT, #3, om_jrs
+        pks(1, A3, 0, s0, s0, 0) ; (delay slot)
+        nop()                   ; (delay slot)
+om_jr:  ; a redundant frame: 5 ms from band 0 on OP_RB bytes after the frame's, into OP_RBUF
+        ldi s3, #0
+        ys(CL_START)
+        ys(SV_ACC)
+        ldi s3, #1
+        ys(CL_LM)
+        ldi s3, #OP_RBUF
+        ys(SV_OUT)
+        yld(s1, OP_FB)
+        yld(s2, OP_FLEN)
+        alu s4, s1, s2, #OP_ADD
+        yld(s3, OP_RB)
+om_rdc: callx(op_rdi_sub)
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+om_go:
+        ; the CELT frame (RFC 6716 4.3; ref/opus/celt/decoder.zig `decode`)
         celt_frame()
+        yld(s3, OP_CJ)
+        alu s4, s3, s14, #OP_SUB
+        ptst p3, s0, #EQ4, #PTST
+        jmp #IF_NOT, #3, om_gn
+        ldi s5, #3              ; (delay slot)
+        lda A2, #RS_SAVE        ; (delay slot) the main frame's decoder back
+        lda A3, #RS
+        ldi s12, #12
+om_gor: pk(s1, A2, s0, s0, s0, 0, s0, s0, 0, 0)
+        alu s12, s12, s14, #OP_SUB
+        ptst p3, s0, #LE12, #PTST
+        jmp #IF_NOT, #3, om_gor
+        pks(1, A3, 0, s0, s0, 0) ; (delay slot)
+        nop()                   ; (delay slot)
+om_gn:  alu s4, s3, s5, #OP_SUB
+        ptst p3, s0, #EQ4, #PTST
+        jmp #IF_NOT, #3, om_cjn
+        alu s3, s3, s14, #OP_ADD ; (delay slot) the next
+        lde e6, #OP_FOUT        ; (delay slot)
+        ; after the redundant frame after: the frame's last 2.5 ms fade into its second 2.5 ms
+        ldy s1, e6
+        yld(s2, OPK_FS)
+        alu s8, s1, s2, #OP_ADD
+        ldi s7, #120
+        alu s8, s8, s7, #OP_SUB
+        jmp #ALWAYS, #0, om_fade
+        alu s6, s8, s0, #OP_ADD ; (delay slot)
+        ldi s7, #OP_RBUF + 120  ; (delay slot)
 om_ocdone:
-        op_fades()
+        ; the fades (decoder.zig decodeFrame's end). celt_to_silk's, when the frame before was
+        ; not SILK or had redundancy after it: the redundant frame's first 2.5 ms, its second
+        ; fading into the frame's. The transition's from silence (no redundancy): the frame's
+        ; first 2.5 ms silent, the second fading in; a 2.5 ms frame fades in whole.
+        yld(s1, OP_C2S)
+        yld(s2, OP_PM)
+        yld(s3, OP_PRED)
+        alu s4, s1, s0, #OP_ADD
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, om_ftr
+        alu s2, s2, s3, #OP_ADD ; (delay slot) 0: SILK before, no redundancy after it
+        alu s4, s2, s0, #OP_ADD ; (delay slot)
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, om_ftr
+        yld(s6, OP_FOUT)        ; (delay slots)
+        callx(op_copy_sub)
+        ldi s7, #OP_RBUF        ; (delay slot)
+        ldi s8, #120            ; (delay slot)
+        ldi s8, #120
+        alu s8, s6, s8, #OP_ADD
+        jmp #ALWAYS, #0, om_fade
+        ldi s6, #OP_RBUF + 120  ; (delay slot)
+        alu s7, s8, s0, #OP_ADD ; (delay slot)
+om_ftr: yld(s4, OP_RED)
+        ptst p3, s0, #EQ4, #PTST
+        jmp #IF_NOT, #3, om_fdone ; redundancy: no transition
+        yld(s4, OP_TR)          ; (delay slots)
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, om_fdone
+        yld(s1, OP_FOUT)        ; (delay slots)
+        ldi s2, #120
+        alu s8, s1, s2, #OP_ADD ; the fade's
+        alu s6, s1, s0, #OP_ADD ; the silence's
+        yld(s4, OPK_FS)
+        alu s4, s4, s2, #OP_SUB
+        ptst p3, s0, #EQ4, #PTST
+        jmp #IF_NOT, #3, om_fz
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        ldi s6, #OP_RBUF        ; 2.5 ms: the silence aside, the fade over the frame
+        alu s8, s1, s0, #OP_ADD
+om_fz:  callx(op_zero_sub)
+        ldi s7, #120            ; (delay slot)
+        nop()                   ; (delay slot)
+        alu s7, s8, s0, #OP_ADD
+om_fade: callx(op_fade_sub)
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+om_fdone:
         yld(s3, OP_MODE)
         ys(OP_PM)
         yld(s1, OP_C2S)
