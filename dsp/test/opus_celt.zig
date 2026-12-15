@@ -138,7 +138,7 @@ test "celt_front decodes the oracle's flags and coarse energies" {
     std.debug.print("celt_front: {d} frames, {d} intra, {d} post-filtered\n", .{ frames, intra, pf });
 }
 
-test "opus_packet runs a mono CELT frame to its MDCT coefficients" {
+test "opus_packet decodes a mono CELT frame to its PCM" {
     const twin = @import("opus_twin.zig");
     const side = @import("opus_side.zig");
     const gpa = testing.allocator;
@@ -166,6 +166,7 @@ test "opus_packet runs a mono CELT frame to its MDCT coefficients" {
         s.* = .{};
         twin.frame(c, &d, f.pkt.len - 1, 960, s);
         try twin.stageCelt(&st, gpa, &f.before);
+        try @import("../opus_syn.zig").stageState(&st, gpa, &f.before);
         try st.hostPutY(gpa, player.host_len, @intCast(f.pkt.len));
         try h.stagePacket(gpa, &st, f.pkt);
         const n = try h.emu.runFrom(gpa, &st, prog, 0, 1 << 24);
@@ -187,6 +188,7 @@ test "opus_packet runs a mono CELT frame to its MDCT coefficients" {
             try testing.expectEqual(w24(s.after.old_loge2[i]), st.readX(map.at("EB_LOGE2") + k).?);
         }
         try testing.expectEqual(s.after.rng, (st.readX(map.at("XQ_SH")).? << 16) | st.readX(map.at("XQ_SL")).?);
+        for (s.pcm, 0..) |v, j| try testing.expectEqual(@as(i32, v), h.sx16(st.getY(map.at("OUT") + @as(u32, @intCast(j)))));
     }
     std.debug.print("opus_packet celt: {d} frames, worst {d} bundles, {d} syllables\n", .{ fs.len, worst, prog.len });
 }
