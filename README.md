@@ -20,10 +20,11 @@ two LSB of ffmpeg and afconvert on the test fixtures.
 | AAC   | 0        | ~621K bundles per 1024-sample frame |
 | MP3   | 1        | ~642K bundles per 1152-sample frame |
 | ALAC  | 3        | ~2.28M bundles per 4096-sample packet |
-| Opus  | 3        | ~535K bundles per 960-sample frame  |
+| Opus  | 7        | ~535K bundles per 960-sample frame  |
 
 `dspplay --profile=N` prints a stream's worst case against these. Opus's worst hybrid packet is
-over its base-clock budget and under the 1.07M ceiling of a 20 ms frame (`specs/opus.md`).
+over its base-clock budget and under the 1.07M ceiling of a 20 ms frame (`specs/opus.md`). Opus runs in
+mode 3's memory map.
 
 ## Layout
 
