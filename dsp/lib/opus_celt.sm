@@ -63,8 +63,7 @@
 mx:     pk(s5, A8, s0, s0, s0, 0, s0, s0, 0, 0)
         dld s1, A7, s0, e15
         smax(s1, s5)
-        pks(1, A7, 0, s0, s0, 0)
-        alu s15, s15, s14, #OP_SUB
+        pks(1, A7, 15, s15, s14, 5) ; s15 -= 1
         alu s4, s15, s0, #OP_ADD
         ptst p3, s0, #LE4, #PTST
         jmp #IF_NOT, #3, mx

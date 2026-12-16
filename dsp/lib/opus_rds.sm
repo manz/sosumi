@@ -78,10 +78,10 @@ rdc_n:  ldy s4, e6              ; table[k]
         alu s2, s12, s0, #OP_ADD ; (delay slot)
         alu s6, s6, s14, #OP_ADD ; (delay slot)
 rdc_g:  w_sub(s3, s5, s7, s12, s8) ; val -= s
-        w_sub(s1, s2, s7, s12, s8) ; rng = t - s
+        w_sub_a(s1, s2, s7, s12, s8) ; rng = t - s
+        stx A22, s6
         jmp #ALWAYS, #0, rd_fin
-        stx A22, s6             ; (delay slot)
-        nop()                   ; (delay slot)
+        w_sub_b(s2, s8)         ; (delay slots)
 
 ; ec_decode(ft): ext = rng / ft, then rd_dq. For 2 <= ft <= 256 (ec_dec_uint's), two divisions
 ; by the reciprocal r = floor(2^23 / ft) + 1 (Y:YT_RCP + 2 ft: r >> 12, r & 0xFFF), each x16.mul (a b >> 23) of n < 2^23,
@@ -212,15 +212,13 @@ rd_upd_sub:
         lda A3, #RS_EL
         rget(s10, A3)
         w_mul(s6, s4, s9, s10, s8, s12, s2) ; s
-        w_sub(s3, s5, s6, s4, s12) ; val -= s
+        w_sub_a(s3, s5, s6, s4, s12) ; val -= s
         jmp #IF_NOT, #5, rdu_m
-        nop()                   ; (delay slot)
-        nop()                   ; (delay slot)
+        w_sub_b(s5, s12)        ; (delay slots)
         rget(s2, A19)           ; rng - s
-        w_sub(s1, s2, s6, s4, s12)
+        w_sub_a(s1, s2, s6, s4, s12)
         jmp #ALWAYS, #0, rd_fin
-        nop()                   ; (delay slot)
-        nop()                   ; (delay slot)
+        w_sub_b(s2, s12)        ; (delay slots)
 rdu_m:  w_mul(s1, s2, s9, s10, s7, s12, s4) ; ext (fh - fl)
         ; falls into rd_fin
 

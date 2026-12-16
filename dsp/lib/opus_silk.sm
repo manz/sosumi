@@ -171,9 +171,14 @@
         ldi s7, #8              ; (delay slot)
 }
 
-; Loop tail: s15 -= 1, back to L while it is positive. Uses s4.
+; Loop tail: s15 -= 1, back to L while it is positive. Uses s4. sk_next_t is the tail after a
+; decrement done elsewhere (an x02's third slot).
 .macro sk_next(L) {
         alu s15, s15, s14, #OP_SUB
+        sk_next_t(L)
+}
+
+.macro sk_next_t(L) {
         alu s4, s15, s0, #OP_ADD
         ptst p3, s0, #LE4, #PTST
         jmp #IF_NOT, #3, L
@@ -3005,8 +3010,8 @@ rsd_n:  ; X:XB[0 .. 8] = s_fir
         ldi s15, #8
 rsf_l:  ldy s3, e7
         x18.eagu e7, e7, #AGU_INC
-        pks(3, A5, 0, s0, s0, 0)
-        sk_next(rsf_l)
+        pks(3, A5, 15, s15, s14, 5) ; s15 -= 1
+        sk_next_t(rsf_l)
         ; ---- up2: chain c into X:XB[8 + 2 k + c] ----
         ldi s1, #0
         yput(SR_C, s1)

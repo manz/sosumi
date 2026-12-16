@@ -106,14 +106,23 @@
         ldi s13, #-15
 }
 
-; (ah, al) -= (bh, bl), al back to 0..0x7FFF. Uses T; s11 = 15, s13 = -15.
-.macro w_sub(ah, al, bh, bl, T) {
+; (ah, al) -= (bh, bl), al back to 0..0x7FFF. Uses T; s11 = 15, s13 = -15. w_sub_a then
+; w_sub_b is w_sub, split so that a jump's two delay slots can take w_sub_b.
+.macro w_sub_a(ah, al, bh, bl, T) {
         alu al, al, bl, #OP_SUB
         alu ah, ah, bh, #OP_SUB
         alu T, s11, al, #ASR    ; the borrow, -1 or 0
         alu ah, ah, T, #OP_ADD
+}
+
+.macro w_sub_b(al, T) {
         alu T, s13, T, #ASR
         alu al, al, T, #OP_SUB
+}
+
+.macro w_sub(ah, al, bh, bl, T) {
+        w_sub_a(ah, al, bh, bl, T)
+        w_sub_b(al, T)
 }
 
 ; T = (ah - bh) + floor((al - bl) / 2^15): negative exactly when a < b. Uses U.

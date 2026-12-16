@@ -85,8 +85,7 @@ nb:     alu s12, s12, s14, #OP_SUB
 xl:     pk(s1, A9, s0, s0, s0, 0, s0, s0, 0, 0)
         x18.mpy s2, s3, s1, s10
         alu s2, s12, s2, #ASRRS ; PSHR32(g iy, k + 1)
-        pks(2, A10, 0, s0, s0, 0)
-        alu s11, s11, s14, #OP_SUB
+        pks(2, A10, 11, s11, s14, 5) ; s11 -= 1
         alu s4, s11, s0, #OP_ADD
         ptst p3, s0, #LE4, #PTST
         jmp #IF_NOT, #3, xl

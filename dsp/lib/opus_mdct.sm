@@ -65,8 +65,7 @@ pg:     x03.acp A13, A0, e7, #1 ; the group's first point (s7 clobbered)
         x18.eagu e7, e7, #AGU_INC
         ldi s12, #5
 pr:     pkf(s1, A9, s0, s0, s0, 12, s12, s14, 5, 0, 2, R1) ; x1; s12 -= 1
-        pkf(s2, A10, s0, s0, s0, 0, s0, s0, 0, 0, 3, R1) ; x2
-        alu s1, s9, s1, #ASR
+        pkf(s2, A10, s0, s0, s0, 1, s9, s1, 0, 6, 3, R1) ; x2; s1 >>= s9 (code 6, 627)
         alu s2, s9, s2, #ASR
         pk(s3, A11, s0, s0, s0, 4, s0, s2, 5, 0) ; t1; s4 = -x2
         pk(s5, A12, s0, s0, s0, 0, s0, s0, 0, 0) ; t2
@@ -137,20 +136,22 @@ twi:    pk(s4, A5, s0, s0, s0, 12, s12, s14, 5, 0) ; re
 twd:
 }
 
-; radix 2 (mdct.zig bfly2 with its twiddles applied: F0 + F1, F0 - F1)
-.macro kb2() {
+; radix 2 (mdct.zig bfly2 with its twiddles applied: F0 + F1, F0 - F1), then on to K (its last
+; two stores in the jump's delay slots; so for kb4, kb3)
+.macro kb2(K) {
         pk(s1, A5, s0, s0, s0, 0, s0, s0, 0, 0)
         pkf(s2, A5, s0, s0, s0, 0, s0, s0, 0, 0, 2, R1)
         pk(s3, A5, s0, s0, s0, 0, s0, s0, 0, 0)
         pkf(s4, A5, s0, s0, s0, 5, s1, s3, 0, 0, 3, R2)
         pks(5, A6, 6, s2, s4, 0)
         pksf(6, A6, 5, s1, s3, 5, 2, R1)
-        pks(5, A6, 6, s2, s4, 5)
-        pksf(6, A6, 0, s0, s0, 0, 3, R2)
+        jmp #ALWAYS, #0, K
+        pks(5, A6, 6, s2, s4, 5) ; (delay slot)
+        pksf(6, A6, 0, s0, s0, 0, 3, R2) ; (delay slot)
 }
 
 ; radix 4 (bfly4)
-.macro kb4() {
+.macro kb4(K) {
         pk(s1, A5, s0, s0, s0, 0, s0, s0, 0, 0) ; F0
         pkf(s2, A5, s0, s0, s0, 0, s0, s0, 0, 0, 2, R1)
         pk(s3, A5, s0, s0, s0, 0, s0, s0, 0, 0) ; F1
@@ -171,12 +172,13 @@ twd:
         pksf(8, A6, 7, s1, s5, 5, 2, R1) ; X2r
         pks(7, A6, 8, s2, s6, 5) ; X2i
         pksf(8, A6, 7, s9, s4, 5, 2, R1) ; X3r = s5r - s4i
-        pks(7, A6, 8, s10, s3, 0) ; X3i = s5i + s4r
-        pksf(8, A6, 0, s0, s0, 0, 3, R2)
+        jmp #ALWAYS, #0, K
+        pks(7, A6, 8, s10, s3, 0) ; X3i = s5i + s4r (delay slot)
+        pksf(8, A6, 0, s0, s0, 0, 3, R2) ; (delay slot)
 }
 
 ; radix 3 (bfly3): s12 = epi3
-.macro kb3() {
+.macro kb3(K) {
         pk(s1, A5, s0, s0, s0, 0, s0, s0, 0, 0) ; F0
         pkf(s2, A5, s0, s0, s0, 0, s0, s0, 0, 0, 2, R1)
         pk(s3, A5, s0, s0, s0, 0, s0, s0, 0, 0) ; F1
@@ -196,8 +198,9 @@ twd:
         alu s5, s9, s4, #OP_SUB ; X1r = fm.r - s0.i
         pks(5, A6, 6, s10, s3, 0) ; X1i = fm.i + s0.r
         pksf(6, A6, 5, s9, s4, 0, 2, R1) ; X2r = fm.r + s0.i
-        pks(5, A6, 6, s10, s3, 5) ; X2i = fm.i - s0.r
-        pksf(6, A6, 0, s0, s0, 0, 3, R2)
+        jmp #ALWAYS, #0, K
+        pks(5, A6, 6, s10, s3, 5) ; X2i = fm.i - s0.r (delay slot)
+        pksf(6, A6, 0, s0, s0, 0, 3, R2) ; (delay slot)
 }
 
 ; dot into H: H = HI + round((a ca + b cb) / 2^23), the constants at X:[CA], X:[CB] (s12).
@@ -420,18 +423,9 @@ kt:     pcond p3, R10, A5, #30
         jmp #ALWAYS, #0, stg
         nop()                   ; (delay slot)
         nop()                   ; (delay slot)
-r4:     kb4()
-        jmp #ALWAYS, #0, kt
-        nop()                   ; (delay slot)
-        nop()                   ; (delay slot)
-r3:     kb3()
-        jmp #ALWAYS, #0, kt
-        nop()                   ; (delay slot)
-        nop()                   ; (delay slot)
-r2:     kb2()
-        jmp #ALWAYS, #0, kt
-        nop()                   ; (delay slot)
-        nop()                   ; (delay slot)
+r4:     kb4(kt)
+r3:     kb3(kt)
+r2:     kb2(kt)
 post:   mdct_post()
         mdct_tdac()
 }
