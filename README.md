@@ -1,5 +1,7 @@
 # sosumi
 
+Docs: https://chikuma.ringum.net/architecture/sm1/
+
 Audio decoders for the iPod Classic 6G's sm1 DSP, written in x17 assembly and loaded by
 the host firmware.
 
