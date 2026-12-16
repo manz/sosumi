@@ -9,8 +9,10 @@ written from its format's public reference and checked against what the device m
 
 ## Status
 
-AAC-LC, MP3 (MPEG-1/2/2.5 Layer III) and ALAC decode on sm1 and play on the device in real time.
-Each sm1 program is bit-exact against its Zig twin in `ref/dsp`, and the twins stay within one or
+AAC-LC, MP3 (MPEG-1/2/2.5 Layer III), ALAC and mono Opus (CELT, SILK and hybrid) decode on sm1
+and play on the device in real time; the Opus image is bit-exact on the device. Opus takes
+single-frame packets of up to 20 ms, the shape of podcast streams; multi-frame packets and
+stereo are open (`specs/opus.md`). Each sm1 program is bit-exact against its Zig twin in `ref/dsp`, and the twins stay within one or
 two LSB of ffmpeg and afconvert on the test fixtures.
 
 | codec | sm1 mode | real-time budget at 48 kHz          |
@@ -18,12 +20,14 @@ two LSB of ffmpeg and afconvert on the test fixtures.
 | AAC   | 0        | ~621K bundles per 1024-sample frame |
 | MP3   | 1        | ~642K bundles per 1152-sample frame |
 | ALAC  | 3        | ~2.28M bundles per 4096-sample packet |
+| Opus  | 3        | ~535K bundles per 960-sample frame  |
 
-`dspplay --profile=N` prints a stream's worst case against these.
+`dspplay --profile=N` prints a stream's worst case against these. Opus's worst hybrid packet is
+over its base-clock budget and under the 1.07M ceiling of a 20 ms frame (`specs/opus.md`).
 
 ## Layout
 
-    ref/         the reference models in Zig: ref/{aac,mp3,alac} at sm1's widths, and
+    ref/         the reference models in Zig: ref/{aac,mp3,alac,opus} at sm1's widths, and
                  ref/dsp the twins the sm1 programs match word for word
     dsp/         the sm1 programs: dsp/lib/*.sm (x17 assembly), the host-model players and
                  their tests, the image sources
@@ -33,25 +37,29 @@ two LSB of ffmpeg and afconvert on the test fixtures.
                  program in x17's emulator (--check, --profile=N); compare/ checks the models
                  against ffmpeg and afconvert PCM (tools/compare/gen.sh, then
                  zig-out/bin/compare in.aac|in.mp3 ref.s16); alacdec/ decodes an .m4a to raw
-                 PCM for a byte-exact cmp (tools/alacdec/gen.sh)
+                 PCM for a byte-exact cmp (tools/alacdec/gen.sh); opusdec/ decodes Opus
+                 packets with the reference model and builds the Opus fixtures
     specs/       one spec per codec: target scope, what the device is known to do, what is open
       aac.md
       mp3.md
       alac.md
+      opus.md
       ac3.md     not started
       dsp.md     the port to sm1
 
 ## Build
 
     zig build test    reference models, twins, and the sm1 programs in x17's emulator
-    zig build sm1     zig-out/sm1/{aac,mp3,alac}.x17i, each with a .json source map
+    zig build sm1     zig-out/sm1/{aac,mp3,alac,opus}.x17i, each with a .json source map
 
 Test fixtures live in `testdata/` (generated, not tracked; see `tools/compare/gen.sh` and
-`tools/alacdec/gen.sh`).
+`tools/alacdec/gen.sh`, `tools/opusdec/gen.sh` and `fixtures.sh`).
 
 Related repositories:
 
     x17       the sm1 assembler and emulator, with the silicon-gated ISA (pinned in build.zig.zon)
+    Chikuma   the iPod Classic firmware that loads these images: https://chikuma.ringum.net/
+              (sm1: https://chikuma.ringum.net/architecture/sm1/)
 
 Addresses in the specs are sm1 X/Y word addresses.
 
