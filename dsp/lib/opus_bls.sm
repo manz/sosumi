@@ -126,13 +126,18 @@ qb_lcg_sub:
         x18.mpy s8, s0, s2, s7  ; a_l h, mod 2^24
         ldi s10, #25            ; a's high half
         x18.mpy s10, s0, s1, s10
-        alui(s5, 0xFFFF, OP_ADD, s0, s0, s0) ; x0e's immediate is zero-extended
+        ldi s5, #-1
+        ldi s6, #8
+        alu s5, s6, s5, #LSR    ; 0xFFFF
         x18.and s11, s3, s5
-        alui(s6, 0xF35F, OP_ADD, s0, s0, s0) ; c's low half
-        alui(s6, 16, OP_ADD, s11, s11, s6)
+        ldi s6, #-3232
+        alu s6, s5, s6, #OP_ADD ; c's low half 0xF35F
+        alu s11, s11, s6, #OP_ADD
+        ldi s6, #16
         x18.and s1, s11, s5     ; the new low half
         alu s11, s6, s11, #ASR  ; its carry
-        alui(s6, 255, ASR, s3, s6, s3)
+        alu s3, s6, s3, #ASR
+        ldi s6, #255
         x18.and s3, s3, s6      ; bits 16..23 of a_l l
         ldi s6, #-8
         alu s4, s6, s4, #ASR

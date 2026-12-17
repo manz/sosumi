@@ -2674,21 +2674,26 @@ skc_nv: ; the LPC window: A12 = XPH + n
 skc_s:  ; seed = rand(seed): 907633515 + seed 196314165 mod 2^32, in 16-bit halves
         yget(s1, SC_SL)
         yget(s2, SC_SH)
-        ; the 16-bit masks are x18.and with s4 = 0xFFFF (fact 952), the constants x0e's
-        ; zero-extended immediates (alui)
+        ; the 16-bit masks are x18.and with s4 = 0xFFFF (fact 952); x0e (alui) only where
+        ; silicon has measured it: no operand its head register, immediates below 0x8000
+        ldi s4, #-1
+        ldi s3, #8
+        alu s4, s3, s4, #LSR    ; 0xFFFF
         ldi s3, #-8
-        alui(s4, 0xFFFF, OP_ADD, s0, s0, s0)
         x18.and s1, s1, s4
         x18.and s2, s2, s4
-        alui(s5, 33845, OP_ADD, s0, s0, s0) ; 196314165 & 0xFFFF
+        ldi s5, #-31691
+        x18.and s5, s5, s4      ; 196314165 & 0xFFFF
         x18.mpy s6, s7, s1, s5  ; sl ml
         x18.mpy s8, s9, s2, s5  ; sh ml
         ldi s10, #2995          ; 196314165 >> 16
         x18.mpy s10, s11, s1, s10 ; sl mh
-        alui(s10, 16, OP_ADD, s8, s8, s10)
+        alu s8, s8, s10, #OP_ADD
+        ldi s10, #16
         alu s11, s10, s6, #LSR
         alu s12, s3, s7, #ASR
-        alui(s12, 25451, OP_ADD, s11, s11, s12) ; (sl ml) >> 16; 907633515 & 0xFFFF
+        alu s11, s11, s12, #OP_ADD ; (sl ml) >> 16
+        ldi s12, #25451         ; 907633515 & 0xFFFF
         x18.and s6, s6, s4      ; (sl ml) & 0xFFFF
         alu s6, s6, s12, #OP_ADD
         alu s12, s10, s6, #ASR
