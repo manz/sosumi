@@ -56,7 +56,7 @@ sk_mul_sub:
         alu s1, s8, s1, #ASR
         alu s1, s9, s1, #ASR    ; h
         alu s7, s7, s11, #OP_ADD
-        jmp #ALWAYS, #0, skd_r
+        retx()
         alu s12, s7, s13, #ASR  ; (delay slot) r >> 32
         nop()                   ; (delay slot)
 

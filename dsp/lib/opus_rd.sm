@@ -82,7 +82,7 @@
 }
 
 .macro retx() {
-        x00.ctl #0, #5
+        jmp #5, #0, #0          ; ret: jmp mode 5, back past the call's slots (x17 facts 1248, 1258)
 }
 
 ; dst = the packet's byte at index `idx` (a register): word idx >> 1, the high byte when idx
@@ -204,7 +204,7 @@ lp:     dstep(q, s10, W, d, s8, s12)
         jmp #IF_NOT, #3, rd_cont
         nop()                   ; (delay slot)
         nop()                   ; (delay slot)
-        jmp #ALWAYS, #0, rds_ret ; opus_rds.sm's return
+        retx()
         nop()                   ; (delay slot)
         nop()                   ; (delay slot)
 }
