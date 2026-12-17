@@ -86,7 +86,7 @@ mx:     pk(s5, A8, s0, s0, s0, 0, s0, s0, 0, 0)
         jmp #IF_NOT, #3, pf
         nop()
         nop()
-        call(rd_logp_sub)
+        ocall(rd_logp_sub)
         alu s4, s1, s0, #OP_ADD
         ptst p3, s0, #EQ4, #PTST
         jmp #3, #3, pf
@@ -111,13 +111,13 @@ pf:     ldy s4, e9
         jmp #3, #3, tr
         ldi s6, #1              ; (delay slot)
         nop()                   ; (delay slot)
-        call(rd_logp_sub)
+        ocall(rd_logp_sub)
         alu s4, s1, s0, #OP_ADD
         ptst p3, s0, #EQ4, #PTST
         jmp #3, #3, tr
         ldi s6, #0              ; (delay slot)
         ldi s7, #5              ; (delay slot)
-        call(rd_uint_sub)       ; octave = uint(6)
+        ocall(rd_uint_sub)       ; octave = uint(6)
         alu s3, s2, s0, #OP_ADD
         ys(CL_PFP)             ; the octave, for now
         ldi s6, #4
@@ -142,7 +142,7 @@ pf:     ldy s4, e9
         jmp #3, #3, tr
         ldi s6, #YT_SMALL - 1   ; (delay slot)
         ldi s7, #2              ; (delay slot)
-        call(rd_icdf_sub)
+        ocall(rd_icdf_sub)
         alu s3, s1, s0, #OP_ADD
         ys(CL_PFT)
         ; transient: lm > 0 and tell + 3 <= total
@@ -155,13 +155,13 @@ tr:     ldy s4, e3
         jmp #3, #3, intra
         ldi s6, #3              ; (delay slot)
         nop()                   ; (delay slot)
-        call(rd_logp_sub)
+        ocall(rd_logp_sub)
         stk e5, s1
 intra:  cl_tell(3, LT4)
         jmp #3, #3, coarse
         ldi s6, #3              ; (delay slot)
         nop()                   ; (delay slot)
-        call(rd_logp_sub)
+        ocall(rd_logp_sub)
         alu s3, s1, s0, #OP_ADD
         ys(CL_INTRA)
 coarse: celt_coarse()
@@ -236,7 +236,7 @@ small:  ldi s4, #2
         jmp #3, #3, one
         ldi s6, #YT_SMALL - 1   ; (delay slot)
         ldi s7, #2              ; (delay slot)
-        call(rd_icdf_sub)
+        ocall(rd_icdf_sub)
         alu s2, s14, s1, #ASR   ; s >> 1
         alu s3, s2, s2, #OP_ADD
         alu s3, s1, s3, #OP_SUB ; s & 1
@@ -248,7 +248,7 @@ one:    alu s4, s2, s14, #OP_SUB
         jmp #3, #3, have
         ldi s1, #-1             ; (delay slot) no bits left
         ldi s6, #1              ; (delay slot)
-        call(rd_logp_sub)
+        ocall(rd_logp_sub)
         alu s1, s0, s1, #OP_SUB
 have:   ; s1 = qi: e = max(e, -9 << 10); tmp = alpha e + prev + (qi << 17), at least
         ; -28 << 17; e = (tmp + 64) >> 7; prev += (qi << 17) - beta (qi << 2)

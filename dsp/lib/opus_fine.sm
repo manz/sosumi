@@ -24,7 +24,7 @@ fl:     cb_at(CB_FQ)
         jmp #3, #3, fn
         nop()
         nop()
-        call(rd_bits_sub)       ; q2
+        ocall(rd_bits_sub)       ; q2
         cb_at(CB_FQ)
         ldy s6, e6
         ldi s4, #-10
@@ -49,7 +49,7 @@ fn:     x03.agu A7, A7, #1, #0, A0
         jmp #3, #3, fbl
         ldi s6, #1              ; (delay slot)
         nop()                   ; (delay slot)
-        call(rd_bits_sub)
+        ocall(rd_bits_sub)
         alu s3, s1, s0, #OP_ADD
         ys(CL_ACON)
 fbl:    ldi s3, #0

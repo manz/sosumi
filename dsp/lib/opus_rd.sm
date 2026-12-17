@@ -70,7 +70,15 @@
 ; Calls and returns whose two delay slots the caller fills (mem.sm call/ret without the nops):
 ; the next two bundles run before the callee, or before the return lands.
 .macro callx(L) {
-        x00.ctl #(L - dsp_entry), #4
+        jmp #4, #0, #(L - dsp_entry) ; call: jmp mode 4, its target relative to the arm's entry (x17 fact 1257)
+}
+
+; mem.sm's call (its two nops in the slots) through callx's one-syllable jump, for Opus only: the
+; other decoders keep x00.ctl.
+.macro ocall(L) {
+        callx(L)
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
 }
 
 .macro retx() {
