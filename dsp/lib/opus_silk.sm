@@ -2234,9 +2234,9 @@ skp_end:
 
 ; {s10:s11} = 2 sum c_m h_m and s9 += sum floor(c_m (l_m << 7) / 2^23) over N taps, m = 0.., h_m
 ; at X:[AH + m], l_m << 7 at X:[AH + DL + m], c_m at X:[C + m]: the sum of smulwb(v_m, c_m).
-; Software-pipelined: the next c and l load (and the count and the low sum step) in the back
-; edge's slots; the tap carries the back edge (x03.tapjrc, facts 682, 1216: its side writes
-; land on p0 and e0, which write nothing). Uses s1..s4, s7, s12, A5, A6, A7.
+; sk_taps sets the pointers and the first loads; the caller follows it with N sk_tap1 (unrolled:
+; four bundles a tap). Software-pipelined: each tap loads the next c and l. Uses s1..s4, s7,
+; s12, A5, A6, A7.
 .macro sk_taps(AH, DL, C, N) {
         x03.agu A5, AH, #0, #0, A0
         x03.agu A6, AH, #DL, #0, A0
@@ -2247,11 +2247,21 @@ skp_end:
         pk(s3, A7, s0, s0, s0, 12, s12, s14, 5, 0)
         ldi s10, #0
         ldi s11, #0
-tp:     x16.mul s4, s2, s3, #1  ; floor(c (l << 7) / 2^23)
-        ptst p3, s0, #LE12, #PTST
-        x03.tapjrc s1, #5, s3, s10, s11, p3, #0, tp, p0, e0 ; + 2 h c, the next h
-        pk(s3, A7, s0, s0, s0, 12, s12, s14, 5, 0) ; (delay slot) the next c, the count
-        pk(s2, A6, s0, s0, s0, 9, s9, s4, 0, 0) ; (delay slot) the next l << 7, the low sum
+}
+
+; One tap of sk_taps, unrolled: the next c and l load (the count and the low sum step) behind it.
+.macro sk_tap1() {
+        x16.mul s4, s2, s3, #1  ; floor(c (l << 7) / 2^23)
+        x03.tap s1, #5, s3, s10, s11 ; + 2 h c, the next h
+        pk(s3, A7, s0, s0, s0, 12, s12, s14, 5, 0) ; the next c, the count
+        pk(s2, A6, s0, s0, s0, 9, s9, s4, 0, 0) ; the next l << 7, the low sum
+}
+
+.macro sk_tap4() {
+        sk_tap1()
+        sk_tap1()
+        sk_tap1()
+        sk_tap1()
 }
 
 ; Each of the s15 values at X:[A13] (h) and X:[A13 + DL] (l << 7) times the two-word Y:[W]:
@@ -2751,6 +2761,8 @@ skc_ep: alu s13, s9, s0, #OP_ADD ; e = (s8, s13) to the sample's end
         ldi s9, #2              ; (delay slot)
         nop()                   ; (delay slot)
         sk_taps(A10, 640, XCB, 5)
+        sk_tap4()
+        sk_tap1()
         alu s4, s14, s11, #LSR  ; the taps' low word / 2 (even: 2 h c terms)
         ldi s12, #0 ; zero: no s0 in a MAC accumulator slot (fact 1214)
         x18.macf s10, #5, s9, s14, s10, s12, s12 ; + 2 s9 (fact 1208: no outside low input)
@@ -2773,6 +2785,10 @@ skc_uv: ; s = res + 16 (order / 2 + sum smulwb(slpc, a_q12)); slpc[16 + n] = s
         yget(s9, SK_ORD)
         alu s9, s14, s9, #ASR
         sk_taps(A12, 336, XCA, 16)
+        sk_tap4()
+        sk_tap4()
+        sk_tap4()
+        sk_tap4()
         alu s4, s14, s11, #LSR  ; the taps' low word / 2 (even: 2 h c terms)
         ldi s12, #0 ; zero: no s0 in a MAC accumulator slot (fact 1214)
         x18.macf s10, #5, s9, s14, s10, s12, s12 ; + 2 s9 (fact 1208: no outside low input)
