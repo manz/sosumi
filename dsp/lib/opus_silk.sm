@@ -919,6 +919,13 @@ skp_sn: alu s15, s15, s14, #OP_ADD
         ldi s6, #R              ; (delay slot)
 }
 
+; mul2(1, 0) through sk_mulww_sub; s5, s6 are not written.
+.macro mulww() {
+        callx(sk_mulww_sub)
+        alu s9, s2, s2, #OP_ADD ; (delay slot) al << 1
+        ldi s7, #-7             ; (delay slot)
+}
+
 ; D = min(D, X). Uses T.
 .macro smin3(D, X, T) {
         alu T, D, X, #OP_SUB
@@ -1950,7 +1957,7 @@ skt_q:  yput(SK_M2Q, s5)
         alu s4, s1, s0, #OP_ADD
         ldi s3, #0
         ld2k(s1, s2, SK_V12, s7)
-        mul2(1, 0)              ; smulwb(b_nrm, b_inv)
+        mulww()              ; smulwb(b_nrm, b_inv)
         neg2(s1, s2, s7)
         ldi s7, #8192
         alu s1, s1, s7, #OP_ADD
@@ -1958,7 +1965,7 @@ skt_q:  yput(SK_M2Q, s5)
         wrap16(s1, s7)          ; err_Q32 = (2^29 - that) << 3, wrapped
         yget(s4, SK_V0)
         ldi s3, #0
-        mul2(1, 0)
+        mulww()
         yget(s3, SK_V0)
         alu s1, s1, s3, #OP_ADD ; (b_inv << 16) + smulww(err, b_inv)
         st2k(SK_RM2, s1, s2, s7)
@@ -2107,7 +2114,7 @@ skb_l:  alu s5, s15, s15, #OP_ADD
         yget(s2, SK_CHIRP)
         ldi s7, #-32768
         alu s2, s2, s7, #OP_SUB
-        mul2(1, 0)              ; smulww(chirp, a32[k])
+        mulww()              ; smulww(chirp, a32[k])
         alu s5, s15, s15, #OP_ADD
         ldi s6, #SK_A32 - 1
         alu s6, s6, s5, #OP_ADD
@@ -2253,7 +2260,7 @@ ss:     dld s1, A13, s0, e15
         dld s2, A11, s0, e15
         ldi s5, #7
         alu s2, s5, s2, #ASR
-        mul2(1, 0)
+        mulww()
         stx A13, s1
         ldi s5, #-7
         alu s2, s5, s2, #ASR
@@ -2566,7 +2573,7 @@ skc_o:  yidx(s3, s2)
         ld2k(s1, s2, SC_IG, s5)
         ldi s3, #0
         yget(s4, SK_LSQ)
-        mul2(1, 0)
+        mulww()
         shl2k(s1, s2, 2, s5)
         st2k(SC_IG, s1, s2, s5)
 skc_w0: ; sltp_q15[n + i] = smulwb(inv_gain, sat16(rshift_round(LPC analysis of out_buf, 12))),
@@ -2784,7 +2791,7 @@ skc_uv: ; s = res + 16 (order / 2 + sum smulwb(slpc, a_q12)); slpc[16 + n] = s
         x03.agu A12, A12, #1, #0, A0
         ; xq = sat16(rshift_round(smulww(s, gain_q10), 8))
         ld2k(s3, s4, SC_GQ, s5)
-        mul2(1, 0)
+        mulww()
         ldi s3, #255
         smin3(s1, s3, s4)
         ldi s3, #-256
