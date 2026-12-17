@@ -189,9 +189,12 @@
 ; Copies s15 (>= 1) Y words from the address in s2 + 1 on to E on. Uses s2, s3, s4, e7.
 .macro sk_ycopy(E) {
 lp:     yidx(s3, s2)
-        x17.styi E, #3, #0, E
-        alu s2, s2, s14, #OP_ADD
-        sk_next(lp)
+        alu s15, s15, s14, #OP_SUB
+        alu s4, s15, s0, #OP_ADD
+        ptst p3, s0, #LE4, #PTST
+        jmp #IF_NOT, #3, lp
+        x17.styi E, #3, #0, E   ; (delay slot)
+        alu s2, s2, s14, #OP_ADD ; (delay slot)
 }
 
 ; silk_ResetDecoder for the channel (decoder.zig `reset`): the parameter state as

@@ -75,13 +75,14 @@
 nz:
 }
 
-; X:[A9 ..], s12 words = s3. Uses s12, p3.
+; X:[A9 ..], s12 (>= 1) words = s3: three bundles a word, the count in the store's third slot
+; and the next test in the second delay slot. Uses s12, p3.
 .macro xfill() {
-fz:     alu s12, s12, s14, #OP_SUB
+        alu s12, s12, s14, #OP_SUB
         ptst p3, s0, #LE12, #PTST
-        jmp #IF_NOT, #3, fz
-        pks(3, A9, 0, s0, s0, 0) ; (delay slot)
-        nop()                   ; (delay slot)
+fz:     jmp #IF_NOT, #3, fz
+        pks(3, A9, 12, s12, s14, 5) ; (delay slot) the count
+        ptst p3, s0, #LE12, #PTST ; (delay slot)
 }
 
 ; compute_theta (mono) for the split whose frame is at Y:QP_SP (s12): F_N2, F_B2, F_LM2 set,
