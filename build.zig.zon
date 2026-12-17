@@ -6,8 +6,8 @@
     .dependencies = .{
         // the sm1 assembler and emulator, x17 master: x18.min/max sign select (951), x02 multiply into s0 (953, 954), eagu/rag101 A side writes parked on A16/A17 (955-957), the stream read (facts 783, 784), no x19.ldn (793), asrc writes A1 (795), x16 operand checks (E0029), facts 800, 801, st.wr to x19.ld gap (804), rop pass-through sign extension (810), calls at the arm base (911, 928), per-mode Y maps (960), `.mode` (section kind 5), x02.aa `#k` wrap-once only with fn 6..11 (566-568, 963; x02.vc with fn 2 does not wrap, 962), the third slot and the multiply's old-value read (1165-1167), the store from s0 (1175, 1176), the sgn-1 low product of -1 x -1 (1183), `.map` descriptor tables and byte-level SRAM under them (1185-1193), P windows and passes to row 0x1FFF (1195), halts and yields (1196), bundle timing below q 0x4000 (1215), x18.mac rounding at 24-bit operands (1217), x19alu mode 0xE and x18 absolute values (1226-1231)
         .x17 = .{
-            .url = "git+https://github.com/manz/x17#e61eaaf8b6aba33890c8709571c2c6949fca949f",
-            .hash = "x17-0.0.0-vrV6NBJEHQDlj7-DWEp2HsuJ9kBGm8C6jwQhekKx50VY",
+            .url = "git+https://github.com/manz/x17#5ce4288390b2eb4c9dd128eba4cf31e5391bf4b4",
+            .hash = "x17-0.0.0-vrV6NGlLHQBa2v-rzoWI9fA4JMeggeRQZ0WCZyhe0WWx",
         },
     },
     .paths = .{
