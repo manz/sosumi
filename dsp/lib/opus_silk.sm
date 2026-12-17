@@ -171,9 +171,14 @@
         ldi s7, #8              ; (delay slot)
 }
 
-; Loop tail: s15 -= 1, back to L while it is positive. Uses s4.
+; Loop tail: s15 -= 1, back to L while it is positive. Uses s4. sk_next_t is the tail after a
+; decrement done elsewhere (an x02's third slot).
 .macro sk_next(L) {
         alu s15, s15, s14, #OP_SUB
+        sk_next_t(L)
+}
+
+.macro sk_next_t(L) {
         alu s4, s15, s0, #OP_ADD
         ptst p3, s0, #LE4, #PTST
         jmp #IF_NOT, #3, L
@@ -184,9 +189,12 @@
 ; Copies s15 (>= 1) Y words from the address in s2 + 1 on to E on. Uses s2, s3, s4, e7.
 .macro sk_ycopy(E) {
 lp:     yidx(s3, s2)
-        x17.styi E, #3, #0, E
-        alu s2, s2, s14, #OP_ADD
-        sk_next(lp)
+        alu s15, s15, s14, #OP_SUB
+        alu s4, s15, s0, #OP_ADD
+        ptst p3, s0, #LE4, #PTST
+        jmp #IF_NOT, #3, lp
+        x17.styi E, #3, #0, E   ; (delay slot)
+        alu s2, s2, s14, #OP_ADD ; (delay slot)
 }
 
 ; silk_ResetDecoder for the channel (decoder.zig `reset`): the parameter state as
@@ -912,6 +920,13 @@ skp_sn: alu s15, s15, s14, #OP_ADD
         callx(sk_mul_sub)
         ldi s5, #P              ; (delay slot)
         ldi s6, #R              ; (delay slot)
+}
+
+; mul2(1, 0) through sk_mulww_sub; s5, s6 are not written.
+.macro mulww() {
+        callx(sk_mulww_sub)
+        alu s9, s2, s2, #OP_ADD ; (delay slot) al << 1
+        ldi s7, #-7             ; (delay slot)
 }
 
 ; D = min(D, X). Uses T.
@@ -1945,7 +1960,7 @@ skt_q:  yput(SK_M2Q, s5)
         alu s4, s1, s0, #OP_ADD
         ldi s3, #0
         ld2k(s1, s2, SK_V12, s7)
-        mul2(1, 0)              ; smulwb(b_nrm, b_inv)
+        mulww()              ; smulwb(b_nrm, b_inv)
         neg2(s1, s2, s7)
         ldi s7, #8192
         alu s1, s1, s7, #OP_ADD
@@ -1953,7 +1968,7 @@ skt_q:  yput(SK_M2Q, s5)
         wrap16(s1, s7)          ; err_Q32 = (2^29 - that) << 3, wrapped
         yget(s4, SK_V0)
         ldi s3, #0
-        mul2(1, 0)
+        mulww()
         yget(s3, SK_V0)
         alu s1, s1, s3, #OP_ADD ; (b_inv << 16) + smulww(err, b_inv)
         st2k(SK_RM2, s1, s2, s7)
@@ -2102,7 +2117,7 @@ skb_l:  alu s5, s15, s15, #OP_ADD
         yget(s2, SK_CHIRP)
         ldi s7, #-32768
         alu s2, s2, s7, #OP_SUB
-        mul2(1, 0)              ; smulww(chirp, a32[k])
+        mulww()              ; smulww(chirp, a32[k])
         alu s5, s15, s15, #OP_ADD
         ldi s6, #SK_A32 - 1
         alu s6, s6, s5, #OP_ADD
@@ -2219,8 +2234,9 @@ skp_end:
 
 ; {s10:s11} = 2 sum c_m h_m and s9 += sum floor(c_m (l_m << 7) / 2^23) over N taps, m = 0.., h_m
 ; at X:[AH + m], l_m << 7 at X:[AH + DL + m], c_m at X:[C + m]: the sum of smulwb(v_m, c_m).
-; Software-pipelined: the next c and l load (and the count and the low sum step) in the back
-; edge's slots. Uses s1..s4, s7, s12, A5, A6, A7.
+; sk_taps sets the pointers and the first loads; the caller follows it with N sk_tap1 (unrolled:
+; four bundles a tap). Software-pipelined: each tap loads the next c and l. Uses s1..s4, s7,
+; s12, A5, A6, A7.
 .macro sk_taps(AH, DL, C, N) {
         x03.agu A5, AH, #0, #0, A0
         x03.agu A6, AH, #DL, #0, A0
@@ -2231,12 +2247,21 @@ skp_end:
         pk(s3, A7, s0, s0, s0, 12, s12, s14, 5, 0)
         ldi s10, #0
         ldi s11, #0
-tp:     x16.mul s4, s2, s3, #1  ; floor(c (l << 7) / 2^23)
+}
+
+; One tap of sk_taps, unrolled: the next c and l load (the count and the low sum step) behind it.
+.macro sk_tap1() {
+        x16.mul s4, s2, s3, #1  ; floor(c (l << 7) / 2^23)
         x03.tap s1, #5, s3, s10, s11 ; + 2 h c, the next h
-        ptst p3, s0, #LE12, #PTST
-        jmp #IF_NOT, #3, tp
-        pk(s3, A7, s0, s0, s0, 12, s12, s14, 5, 0) ; (delay slot) the next c, the count
-        pk(s2, A6, s0, s0, s0, 9, s9, s4, 0, 0) ; (delay slot) the next l << 7, the low sum
+        pk(s3, A7, s0, s0, s0, 12, s12, s14, 5, 0) ; the next c, the count
+        pk(s2, A6, s0, s0, s0, 9, s9, s4, 0, 0) ; the next l << 7, the low sum
+}
+
+.macro sk_tap4() {
+        sk_tap1()
+        sk_tap1()
+        sk_tap1()
+        sk_tap1()
 }
 
 ; Each of the s15 values at X:[A13] (h) and X:[A13 + DL] (l << 7) times the two-word Y:[W]:
@@ -2248,7 +2273,7 @@ ss:     dld s1, A13, s0, e15
         dld s2, A11, s0, e15
         ldi s5, #7
         alu s2, s5, s2, #ASR
-        mul2(1, 0)
+        mulww()
         stx A13, s1
         ldi s5, #-7
         alu s2, s5, s2, #ASR
@@ -2561,7 +2586,7 @@ skc_o:  yidx(s3, s2)
         ld2k(s1, s2, SC_IG, s5)
         ldi s3, #0
         yget(s4, SK_LSQ)
-        mul2(1, 0)
+        mulww()
         shl2k(s1, s2, 2, s5)
         st2k(SC_IG, s1, s2, s5)
 skc_w0: ; sltp_q15[n + i] = smulwb(inv_gain, sat16(rshift_round(LPC analysis of out_buf, 12))),
@@ -2659,15 +2684,16 @@ skc_nv: ; the LPC window: A12 = XPH + n
 skc_s:  ; seed = rand(seed): 907633515 + seed 196314165 mod 2^32, in 16-bit halves
         yget(s1, SC_SL)
         yget(s2, SC_SH)
+        ; the 16-bit masks are x18.and with s4 = 0xFFFF (fact 952); x0e (alui) only where
+        ; silicon has measured it: no operand its head register, immediates below 0x8000
+        ldi s4, #-1
+        ldi s3, #8
+        alu s4, s3, s4, #LSR    ; 0xFFFF
         ldi s3, #-8
-        ldi s4, #8
-        alu s1, s3, s1, #ASR
-        alu s1, s4, s1, #LSR
-        alu s2, s3, s2, #ASR
-        alu s2, s4, s2, #LSR
+        x18.and s1, s1, s4
+        x18.and s2, s2, s4
         ldi s5, #-31691
-        alu s5, s3, s5, #ASR
-        alu s5, s4, s5, #LSR    ; 196314165 & 0xFFFF
+        x18.and s5, s5, s4      ; 196314165 & 0xFFFF
         x18.mpy s6, s7, s1, s5  ; sl ml
         x18.mpy s8, s9, s2, s5  ; sh ml
         ldi s10, #2995          ; 196314165 >> 16
@@ -2677,23 +2703,19 @@ skc_s:  ; seed = rand(seed): 907633515 + seed 196314165 mod 2^32, in 16-bit halv
         alu s11, s10, s6, #LSR
         alu s12, s3, s7, #ASR
         alu s11, s11, s12, #OP_ADD ; (sl ml) >> 16
-        alu s6, s3, s6, #ASR
-        alu s6, s4, s6, #LSR    ; (sl ml) & 0xFFFF
         ldi s12, #25451         ; 907633515 & 0xFFFF
+        x18.and s6, s6, s4      ; (sl ml) & 0xFFFF
         alu s6, s6, s12, #OP_ADD
         alu s12, s10, s6, #ASR
         alu s11, s11, s12, #OP_ADD
-        alu s11, s11, s8, #OP_ADD
-        ldi s12, #13849         ; 907633515 >> 16
+        alui(s12, 13849, OP_ADD, s11, s11, s8) ; 907633515 >> 16
         alu s11, s11, s12, #OP_ADD
-        alu s6, s3, s6, #ASR
-        alu s6, s4, s6, #LSR    ; sl
-        alu s11, s3, s11, #ASR
-        alu s11, s4, s11, #LSR  ; sh
+        x18.and s6, s6, s4      ; sl
+        x18.and s11, s11, s4    ; sh
         ; e = (pulse << 14) - sgn(pulse) (80 << 4) + (offset_q10 << 4), negated when the seed is
         yget(s1, SC_N)
         ldi s2, #SK_PUL - 1
-        alu s2, s2, s1, #OP_ADD
+        alui(s4, 8, OP_ADD, s2, s2, s1)
         yidx(s1, s2)
         ldi s2, #2
         alu s8, s2, s1, #ASR
@@ -2739,6 +2761,8 @@ skc_ep: alu s13, s9, s0, #OP_ADD ; e = (s8, s13) to the sample's end
         ldi s9, #2              ; (delay slot)
         nop()                   ; (delay slot)
         sk_taps(A10, 640, XCB, 5)
+        sk_tap4()
+        sk_tap1()
         alu s4, s14, s11, #LSR  ; the taps' low word / 2 (even: 2 h c terms)
         ldi s12, #0 ; zero: no s0 in a MAC accumulator slot (fact 1214)
         x18.macf s10, #5, s9, s14, s10, s12, s12 ; + 2 s9 (fact 1208: no outside low input)
@@ -2761,6 +2785,10 @@ skc_uv: ; s = res + 16 (order / 2 + sum smulwb(slpc, a_q12)); slpc[16 + n] = s
         yget(s9, SK_ORD)
         alu s9, s14, s9, #ASR
         sk_taps(A12, 336, XCA, 16)
+        sk_tap4()
+        sk_tap4()
+        sk_tap4()
+        sk_tap4()
         alu s4, s14, s11, #LSR  ; the taps' low word / 2 (even: 2 h c terms)
         ldi s12, #0 ; zero: no s0 in a MAC accumulator slot (fact 1214)
         x18.macf s10, #5, s9, s14, s10, s12, s12 ; + 2 s9 (fact 1208: no outside low input)
@@ -2779,7 +2807,7 @@ skc_uv: ; s = res + 16 (order / 2 + sum smulwb(slpc, a_q12)); slpc[16 + n] = s
         x03.agu A12, A12, #1, #0, A0
         ; xq = sat16(rshift_round(smulww(s, gain_q10), 8))
         ld2k(s3, s4, SC_GQ, s5)
-        mul2(1, 0)
+        mulww()
         ldi s3, #255
         smin3(s1, s3, s4)
         ldi s3, #-256
@@ -3005,8 +3033,8 @@ rsd_n:  ; X:XB[0 .. 8] = s_fir
         ldi s15, #8
 rsf_l:  ldy s3, e7
         x18.eagu e7, e7, #AGU_INC
-        pks(3, A5, 0, s0, s0, 0)
-        sk_next(rsf_l)
+        pks(3, A5, 15, s15, s14, 5) ; s15 -= 1
+        sk_next_t(rsf_l)
         ; ---- up2: chain c into X:XB[8 + 2 k + c] ----
         ldi s1, #0
         yput(SR_C, s1)
@@ -3066,14 +3094,12 @@ rsc_l:  rs_sec(s8, s0, s1, s2, s9, s12, s9, s12)
         alu s12, s15, s12, #ASR
         pkn(s8, A5, s0, s0, s0, 9, s9, s12, 0, 4, 3)
         ldi s15, #-8
-        alu s9, s15, s9, #ASRRS
-        ldi s15, #8
+        alui(s15, 8, ASRRS, s9, s15, s9)
         alu s9, s15, s9, #ASR
-        pksf(9, A6, 0, s0, s0, 0, 2, R4)
         pcond p3, R6, A5, #30
         jmp #3, #3, rsc_l
         x16.aset #3, #XUC + 1   ; A7 (delay slot)
-        nop()                   ; (delay slot)
+        pksf(9, A6, 0, s0, s0, 0, 2, R4) ; (delay slot)
         ; the last pkn read one past the input: harmless. The states back
         yget(s9, SR_C)
         ldi s10, #6
@@ -3151,9 +3177,8 @@ rsx_g:  ldi s3, #0
         ldi s12, #8
 rsx_t:  ; data words 0 .. 7 of the window, each into the three sums (s12 counts)
         pk(s1, A5, s0, s0, s0, 12, s12, s14, 5, 0)
-        x03.tap s2, #7, s1, s3, s4
         ptst p3, s0, #LE12, #PTST
-        jmp #IF_NOT, #3, rsx_t
+        x03.tapjrc s2, #7, s1, s3, s4, p3, #0, rsx_t, p0, e0 ; (facts 682, 1216)
         x03.tap s2, #7, s1, s5, s6 ; (delay slot)
         x03.tap s2, #7, s1, s10, s11 ; (delay slot)
         pkf(s1, A5, s0, s0, s0, 0, s0, s0, 0, 0, 3, R5)

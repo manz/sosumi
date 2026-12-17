@@ -127,8 +127,7 @@ pv2:    ; n = 2: i < V(2, k) = 4k fits the low half
         smn(s9, s4)
         alu s3, s10, s12, #OP_SUB
         pv_neg(s15)
-        pks(3, A9, 0, s0, s0, 0)
-        alu s4, s9, s0, #OP_ADD
+        pks(3, A9, 4, s9, s0, 0) ; s4 = s9
         relu(s4)
         alu s15, s4, s0, #OP_ADD
         ldi s4, #1

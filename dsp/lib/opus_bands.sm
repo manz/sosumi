@@ -75,13 +75,14 @@
 nz:
 }
 
-; X:[A9 ..], s12 words = s3. Uses s12, p3.
+; X:[A9 ..], s12 (>= 1) words = s3: three bundles a word, the count in the store's third slot
+; and the next test in the second delay slot. Uses s12, p3.
 .macro xfill() {
-fz:     alu s12, s12, s14, #OP_SUB
+        alu s12, s12, s14, #OP_SUB
         ptst p3, s0, #LE12, #PTST
-        jmp #IF_NOT, #3, fz
-        pks(3, A9, 0, s0, s0, 0) ; (delay slot)
-        nop()                   ; (delay slot)
+fz:     jmp #IF_NOT, #3, fz
+        pks(3, A9, 12, s12, s14, 5) ; (delay slot) the count
+        ptst p3, s0, #LE12, #PTST ; (delay slot)
 }
 
 ; compute_theta (mono) for the split whose frame is at Y:QP_SP (s12): F_N2, F_B2, F_LM2 set,
@@ -826,8 +827,7 @@ cp:     yld(s1, QB_LB)
         yld(s1, QB_SCR)
         amy(A10, s1)
         yld(s12, QB_N)
-cpl:    pk(s1, A9, s0, s0, s0, 0, s0, s0, 0, 0)
-        alu s12, s12, s14, #OP_SUB
+cpl:    pk(s1, A9, s0, s0, s0, 12, s12, s14, 5, 0) ; s12 -= 1
         ptst p3, s0, #LE12, #PTST
         jmp #IF_NOT, #3, cpl
         pks(1, A10, 0, s0, s0, 0) ; (delay slot)
@@ -1185,8 +1185,7 @@ lo2:    ; special_hybrid_folding at start + 1: norm[n1 .. n2) = norm[2 n1 - n2 .
         alu s1, s1, s7, #OP_SUB
         amy(A9, s1)
         amy(A10, s2)            ; (A9 settles before hfl reads it)
-hfl:    pk(s1, A9, s0, s0, s0, 0, s0, s0, 0, 0)
-        alu s12, s12, s14, #OP_SUB
+hfl:    pk(s1, A9, s0, s0, s0, 12, s12, s14, 5, 0) ; s12 -= 1
         ptst p3, s0, #LE12, #PTST
         jmp #IF_NOT, #3, hfl
         pks(1, A10, 0, s0, s0, 0) ; (delay slot)
@@ -1686,8 +1685,7 @@ ps1:    ldi s1, #EB_OLD
         ldi s1, #EB_OLD + 21
         lda A10, #EB_OLD + 21
         ldi s12, #21
-pc:     pk(s1, A9, s0, s0, s0, 0, s0, s0, 0, 0)
-        alu s12, s12, s14, #OP_SUB
+pc:     pk(s1, A9, s0, s0, s0, 12, s12, s14, 5, 0) ; s12 -= 1
         ptst p3, s0, #LE12, #PTST
         jmp #IF_NOT, #3, pc
         pks(1, A10, 0, s0, s0, 0) ; (delay slot)
@@ -1706,8 +1704,7 @@ pc:     pk(s1, A9, s0, s0, s0, 0, s0, s0, 0, 0)
         nop()                   ; (delay slot)
 pl:     pk(s2, A9, s0, s0, s0, 0, s0, s0, 0, 0)
         dld s1, A10, s0, e15
-        pks(1, A11, 0, s0, s0, 0) ; oldLogE2 = oldLogE
-        alu s12, s12, s14, #OP_SUB
+        pks(1, A11, 12, s12, s14, 5) ; oldLogE2 = oldLogE; s12 -= 1
         ptst p3, s0, #LE12, #PTST
         jmp #IF_NOT, #3, pl
         pks(2, A10, 0, s0, s0, 0) ; (delay slot) oldLogE = E

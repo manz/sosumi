@@ -68,7 +68,7 @@ tfl:    callx(rd_tell_sub)
         jmp #3, #3, tfs
         ldy s5, e14             ; (delay slot) curr
         nop()                   ; (delay slot)
-        call(rd_logp_sub)
+        ocall(rd_logp_sub)
         ldy s3, e14
         alu s5, s3, s1, #OP_ADD
         alu s4, s14, s5, #ASR
@@ -115,7 +115,7 @@ tfs:    cb_at(CB_TF)
         jmp #3, #3, tfm
         ldi s6, #1              ; (delay slot)
         nop()                   ; (delay slot)
-        call(rd_logp_sub)
+        ocall(rd_logp_sub)
         yld(s3, CS_ROW)
         alu s1, s1, s1, #OP_ADD
         alu s3, s3, s1, #OP_ADD
@@ -197,7 +197,7 @@ bst:    cb_width()
         ldi s3, #0
         stk e14, s3     ; boost = 0
 
-bit:    call(rd_tellf_sub)
+bit:    ocall(rd_tellf_sub)
         ldy s6, e13
         rget(s2, A4)
         ldi s4, #-3
@@ -216,7 +216,7 @@ bit:    call(rd_tellf_sub)
         jmp #IF_NOT, #3, bdone
         nop()
         nop()
-        call(rd_logp_sub)       ; s6 = the loop's logp
+        ocall(rd_logp_sub)       ; s6 = the loop's logp
         alu s4, s1, s0, #OP_ADD
         ptst p3, s0, #EQ4, #PTST
         jmp #3, #3, bdone
@@ -243,7 +243,7 @@ bdone:  ldy s5, e14
         stk e6, s3
 bnext:  cb_next(bst)
         ; the trim: icdf over 128 when tellf + 48 <= total_bits, else 5
-        call(rd_tellf_sub)
+        ocall(rd_tellf_sub)
         rget(s2, A4)
         ldi s4, #48
         alu s4, s1, s4, #OP_ADD
@@ -258,7 +258,7 @@ bnext:  cb_next(bst)
 trim:   alu s3, s1, s0, #OP_ADD
         ys(CL_TRIM)
         ; bits = 8 total - tellf - 1; the reserve, 8: transient, lm >= 2, bits >= (lm + 2) << 3
-        call(rd_tellf_sub)
+        ocall(rd_tellf_sub)
         ldy s2, e2
         ldi s7, #-3
         alu s2, s7, s2, #ASR

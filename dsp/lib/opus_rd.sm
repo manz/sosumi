@@ -70,11 +70,19 @@
 ; Calls and returns whose two delay slots the caller fills (mem.sm call/ret without the nops):
 ; the next two bundles run before the callee, or before the return lands.
 .macro callx(L) {
-        x00.ctl #(L - dsp_entry), #4
+        jmp #4, #0, #(L - dsp_entry) ; call: jmp mode 4, its target relative to the arm's entry (x17 fact 1257)
+}
+
+; mem.sm's call (its two nops in the slots) through callx's one-syllable jump, for Opus only: the
+; other decoders keep x00.ctl.
+.macro ocall(L) {
+        callx(L)
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
 }
 
 .macro retx() {
-        x00.ctl #0, #5
+        jmp #5, #0, #0          ; ret: jmp mode 5, back past the call's slots (x17 facts 1248, 1258)
 }
 
 ; dst = the packet's byte at index `idx` (a register): word idx >> 1, the high byte when idx
@@ -106,14 +114,23 @@
         ldi s13, #-15
 }
 
-; (ah, al) -= (bh, bl), al back to 0..0x7FFF. Uses T; s11 = 15, s13 = -15.
-.macro w_sub(ah, al, bh, bl, T) {
+; (ah, al) -= (bh, bl), al back to 0..0x7FFF. Uses T; s11 = 15, s13 = -15. w_sub_a then
+; w_sub_b is w_sub, split so that a jump's two delay slots can take w_sub_b.
+.macro w_sub_a(ah, al, bh, bl, T) {
         alu al, al, bl, #OP_SUB
         alu ah, ah, bh, #OP_SUB
         alu T, s11, al, #ASR    ; the borrow, -1 or 0
         alu ah, ah, T, #OP_ADD
+}
+
+.macro w_sub_b(al, T) {
         alu T, s13, T, #ASR
         alu al, al, T, #OP_SUB
+}
+
+.macro w_sub(ah, al, bh, bl, T) {
+        w_sub_a(ah, al, bh, bl, T)
+        w_sub_b(al, T)
 }
 
 ; T = (ah - bh) + floor((al - bl) / 2^15): negative exactly when a < b. Uses U.
@@ -187,7 +204,7 @@ lp:     dstep(q, s10, W, d, s8, s12)
         jmp #IF_NOT, #3, rd_cont
         nop()                   ; (delay slot)
         nop()                   ; (delay slot)
-        jmp #ALWAYS, #0, rds_ret ; opus_rds.sm's return
+        retx()
         nop()                   ; (delay slot)
         nop()                   ; (delay slot)
 }

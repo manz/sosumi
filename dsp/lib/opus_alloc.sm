@@ -140,7 +140,7 @@ srch:   alu s7, s6, s8, #OP_ADD
         ldi s12, #0
         al_top()
 sj:     cb_w0()
-        call(al_row_sub)
+        ocall(al_row_sub)
         cb_at(CB_OFFS)
         ldy s4, e6
         alu s3, s3, s4, #OP_ADD
@@ -193,7 +193,7 @@ b12:    cb_w0()
         nop()                   ; (delay slot)
         nop()                   ; (delay slot)
 rowb:   alu s7, s8, s0, #OP_ADD
-        call(al_row_sub)
+        ocall(al_row_sub)
 b2:     alu s3, s3, s11, #OP_ADD
         alu s3, s3, s9, #OP_SUB
         relu(s3)
