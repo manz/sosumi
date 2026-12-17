@@ -2225,7 +2225,8 @@ skp_end:
 ; {s10:s11} = 2 sum c_m h_m and s9 += sum floor(c_m (l_m << 7) / 2^23) over N taps, m = 0.., h_m
 ; at X:[AH + m], l_m << 7 at X:[AH + DL + m], c_m at X:[C + m]: the sum of smulwb(v_m, c_m).
 ; Software-pipelined: the next c and l load (and the count and the low sum step) in the back
-; edge's slots. Uses s1..s4, s7, s12, A5, A6, A7.
+; edge's slots; the tap carries the back edge (x03.tapjrc, facts 682, 1216: its side writes
+; land on p0 and e0, which write nothing). Uses s1..s4, s7, s12, A5, A6, A7.
 .macro sk_taps(AH, DL, C, N) {
         x03.agu A5, AH, #0, #0, A0
         x03.agu A6, AH, #DL, #0, A0
@@ -2237,9 +2238,8 @@ skp_end:
         ldi s10, #0
         ldi s11, #0
 tp:     x16.mul s4, s2, s3, #1  ; floor(c (l << 7) / 2^23)
-        x03.tap s1, #5, s3, s10, s11 ; + 2 h c, the next h
         ptst p3, s0, #LE12, #PTST
-        jmp #IF_NOT, #3, tp
+        x03.tapjrc s1, #5, s3, s10, s11, p3, #0, tp, p0, e0 ; + 2 h c, the next h
         pk(s3, A7, s0, s0, s0, 12, s12, s14, 5, 0) ; (delay slot) the next c, the count
         pk(s2, A6, s0, s0, s0, 9, s9, s4, 0, 0) ; (delay slot) the next l << 7, the low sum
 }
@@ -3156,9 +3156,8 @@ rsx_g:  ldi s3, #0
         ldi s12, #8
 rsx_t:  ; data words 0 .. 7 of the window, each into the three sums (s12 counts)
         pk(s1, A5, s0, s0, s0, 12, s12, s14, 5, 0)
-        x03.tap s2, #7, s1, s3, s4
         ptst p3, s0, #LE12, #PTST
-        jmp #IF_NOT, #3, rsx_t
+        x03.tapjrc s2, #7, s1, s3, s4, p3, #0, rsx_t, p0, e0 ; (facts 682, 1216)
         x03.tap s2, #7, s1, s5, s6 ; (delay slot)
         x03.tap s2, #7, s1, s10, s11 ; (delay slot)
         pkf(s1, A5, s0, s0, s0, 0, s0, s0, 0, 0, 3, R5)
