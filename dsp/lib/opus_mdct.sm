@@ -73,11 +73,10 @@ pr:     pkf(s1, A9, s0, s0, s0, 12, s12, s14, 5, 0, 2, R1) ; x1; s12 -= 1
         x18.macf s6, #5, s1, s5, s6, s8, s8 ; yr
         x18.macf s8, #5, s1, s3, s13, s11, s7
         x18.macf s8, #5, s4, s5, s8, s7, s7 ; yi
-        pks(8, A13, 0, s0, s0, 0)
         ptst p3, s0, #LE12, #PTST
         jmp #IF_NOT, #3, pr
+        pks(8, A13, 0, s0, s0, 0) ; (delay slot)
         pksf(6, A13, 0, s0, s0, 0, 2, R2) ; (delay slot) the next point: + 2 m0
-        nop()                   ; (delay slot)
         pcond p3, R3, A9, #30
         jmp #3, #3, pg
         nop()                   ; (delay slot)
@@ -109,15 +108,16 @@ twj:    pkf(s2, A7, s0, s0, s0, 0, s0, s0, 0, 0, 1, R0) ; sn
 twi:    pk(s4, A5, s0, s0, s0, 12, s12, s14, 5, 0) ; re
         pkf(s5, A5, s0, s0, s0, 4, s9, s4, 0, 7, 2, R4) ; im; re >> sh
         alu s5, s9, s5, #ASRRS
-        x18.macf s6, #5, s4, s1, s13, s11, s7
-        x18.macf s6, #5, s5, s3, s6, s7, s7
-        pks(6, A6, 0, s0, s0, 0)
-        x18.macf s7, #5, s4, s2, s13, s11, s6
-        x18.macf s7, #5, s5, s1, s7, s6, s6
+        ; each pair rounds in its x18.mac (fact 1217: hi = sat(acc + 2^23) >> 24; the block's
+        ; headroom keeps the sums inside 24 bits), so s11 holds the second pair's low word
+        x18.macf s6, #5, s4, s1, s13, s13, s7
+        x18.mac s6, #5, s5, s3, s6, s7, s7
+        x18.macf s7, #5, s4, s2, s13, s13, s11
+        x18.mac s7, #5, s5, s1, s7, s11, s11
         ptst p3, s0, #LE12, #PTST
         jmp #IF_NOT, #3, twi
+        pks(6, A6, 0, s0, s0, 0) ; (delay slot)
         pksf(7, A6, 0, s0, s0, 0, 2, R4) ; (delay slot)
-        nop()                   ; (delay slot)
         alu s15, s15, s14, #OP_SUB
         alu s10, s10, s14, #OP_SUB
         alu s4, s10, s0, #OP_ADD
