@@ -2671,41 +2671,33 @@ skc_nv: ; the LPC window: A12 = XPH + n
 skc_s:  ; seed = rand(seed): 907633515 + seed 196314165 mod 2^32, in 16-bit halves
         yget(s1, SC_SL)
         yget(s2, SC_SH)
+        ; the 16-bit masks are x18.and with s4 = 0xFFFF (fact 952), the constants x0e's
+        ; zero-extended immediates (alui)
         ldi s3, #-8
-        ldi s4, #8
-        alu s1, s3, s1, #ASR
-        alu s1, s4, s1, #LSR
-        alu s2, s3, s2, #ASR
-        alu s2, s4, s2, #LSR
-        ldi s5, #-31691
-        alu s5, s3, s5, #ASR
-        alu s5, s4, s5, #LSR    ; 196314165 & 0xFFFF
+        alui(s4, 0xFFFF, OP_ADD, s0, s0, s0)
+        x18.and s1, s1, s4
+        x18.and s2, s2, s4
+        alui(s5, 33845, OP_ADD, s0, s0, s0) ; 196314165 & 0xFFFF
         x18.mpy s6, s7, s1, s5  ; sl ml
         x18.mpy s8, s9, s2, s5  ; sh ml
         ldi s10, #2995          ; 196314165 >> 16
         x18.mpy s10, s11, s1, s10 ; sl mh
-        alu s8, s8, s10, #OP_ADD
-        ldi s10, #16
+        alui(s10, 16, OP_ADD, s8, s8, s10)
         alu s11, s10, s6, #LSR
         alu s12, s3, s7, #ASR
-        alu s11, s11, s12, #OP_ADD ; (sl ml) >> 16
-        alu s6, s3, s6, #ASR
-        alu s6, s4, s6, #LSR    ; (sl ml) & 0xFFFF
-        ldi s12, #25451         ; 907633515 & 0xFFFF
+        alui(s12, 25451, OP_ADD, s11, s11, s12) ; (sl ml) >> 16; 907633515 & 0xFFFF
+        x18.and s6, s6, s4      ; (sl ml) & 0xFFFF
         alu s6, s6, s12, #OP_ADD
         alu s12, s10, s6, #ASR
         alu s11, s11, s12, #OP_ADD
-        alu s11, s11, s8, #OP_ADD
-        ldi s12, #13849         ; 907633515 >> 16
+        alui(s12, 13849, OP_ADD, s11, s11, s8) ; 907633515 >> 16
         alu s11, s11, s12, #OP_ADD
-        alu s6, s3, s6, #ASR
-        alu s6, s4, s6, #LSR    ; sl
-        alu s11, s3, s11, #ASR
-        alu s11, s4, s11, #LSR  ; sh
+        x18.and s6, s6, s4      ; sl
+        x18.and s11, s11, s4    ; sh
         ; e = (pulse << 14) - sgn(pulse) (80 << 4) + (offset_q10 << 4), negated when the seed is
         yget(s1, SC_N)
         ldi s2, #SK_PUL - 1
-        alu s2, s2, s1, #OP_ADD
+        alui(s4, 8, OP_ADD, s2, s2, s1)
         yidx(s1, s2)
         ldi s2, #2
         alu s8, s2, s1, #ASR
@@ -3078,14 +3070,12 @@ rsc_l:  rs_sec(s8, s0, s1, s2, s9, s12, s9, s12)
         alu s12, s15, s12, #ASR
         pkn(s8, A5, s0, s0, s0, 9, s9, s12, 0, 4, 3)
         ldi s15, #-8
-        alu s9, s15, s9, #ASRRS
-        ldi s15, #8
+        alui(s15, 8, ASRRS, s9, s15, s9)
         alu s9, s15, s9, #ASR
-        pksf(9, A6, 0, s0, s0, 0, 2, R4)
         pcond p3, R6, A5, #30
         jmp #3, #3, rsc_l
         x16.aset #3, #XUC + 1   ; A7 (delay slot)
-        nop()                   ; (delay slot)
+        pksf(9, A6, 0, s0, s0, 0, 2, R4) ; (delay slot)
         ; the last pkn read one past the input: harmless. The states back
         yget(s9, SR_C)
         ldi s10, #6

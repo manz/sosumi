@@ -126,26 +126,20 @@ qb_lcg_sub:
         x18.mpy s8, s0, s2, s7  ; a_l h, mod 2^24
         ldi s10, #25            ; a's high half
         x18.mpy s10, s0, s1, s10
-        ldi s5, #0x7FFF
-        alu s5, s5, s5, #OP_ADD
-        alu s5, s5, s14, #OP_ADD ; 0xFFFF
+        alui(s5, 0xFFFF, OP_ADD, s0, s0, s0) ; x0e's immediate is zero-extended
         x18.and s11, s3, s5
-        ldi s6, #-3232
-        alu s6, s5, s6, #OP_ADD ; c's low half 0xF35F
-        alu s11, s11, s6, #OP_ADD
+        alui(s6, 0xF35F, OP_ADD, s0, s0, s0) ; c's low half
+        alui(s6, 16, OP_ADD, s11, s11, s6)
         x18.and s1, s11, s5     ; the new low half
-        ldi s6, #16
         alu s11, s6, s11, #ASR  ; its carry
-        alu s3, s6, s3, #ASR
-        ldi s6, #255
+        alui(s6, 255, ASR, s3, s6, s3)
         x18.and s3, s3, s6      ; bits 16..23 of a_l l
         ldi s6, #-8
         alu s4, s6, s4, #ASR
         alu s3, s3, s4, #OP_ADD ; (a_l l) >> 16
         alu s3, s3, s8, #OP_ADD
         alu s3, s3, s10, #OP_ADD
-        alu s3, s3, s11, #OP_ADD
-        ldi s6, #15470          ; c's high half 0x3C6E
+        alui(s6, 15470, OP_ADD, s3, s3, s11) ; c's high half 0x3C6E
         alu s3, s3, s6, #OP_ADD
         x18.and s2, s3, s5      ; the new high half
         xput(XQ_SL, s1)
