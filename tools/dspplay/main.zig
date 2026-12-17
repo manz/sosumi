@@ -439,15 +439,26 @@ fn playOpus(gpa: std.mem.Allocator, w: *std.Io.Writer, file: []const u8, mode: M
     defer gpa.destroy(twin);
     twin.* = opus.decoder.Decoder.init(1);
     var want: [opus.decoder.max_frame * 2]i16 = undefined;
+    // --profile-worst: the counts before the packet, and the worst packet's own
+    const before: []u64 = try gpa.alloc(u64, if (profile_worst) prof.counts.len else 0);
+    defer gpa.free(before);
+    const worst: []u64 = try gpa.alloc(u64, before.len);
+    defer gpa.free(worst);
     var t: Tally = .{};
     var worst_k: usize = 0;
     for (pkts.items, 0..) |pkt, k| {
+        if (profile_worst) @memcpy(before, prof.counts);
         const pcm = player.feed(gpa, pkt) catch |e| {
             if (t.failed < 5) std.debug.print("packet {d}: {s}\n", .{ k, @errorName(e) });
             t.failed += 1;
             continue;
         };
-        if (player.bundles > t.worst) worst_k = k;
+        if (player.bundles > t.worst) {
+            worst_k = k;
+            if (profile_worst) {
+                for (worst, prof.counts, before) |*d, c, b| d.* = c - b;
+            }
+        }
         t.add(player.bundles, pcm.len);
         if (check) {
             const n = twin.decode(pkt, &want) catch |e| {
@@ -481,7 +492,10 @@ fn playOpus(gpa: std.mem.Allocator, w: *std.Io.Writer, file: []const u8, mode: M
     }
     std.debug.print("worst packet {d} ({d} bytes)\n", .{ worst_k, pkts.items[worst_k].len });
     t.report(48000, check, "ref/opus");
-    if (mode == .profile) try prof.report(gpa, t.packets, profile_rows);
+    if (profile_worst) {
+        @memcpy(prof.counts, worst);
+        try prof.report(gpa, 1, profile_rows);
+    } else if (mode == .profile) try prof.report(gpa, t.packets, profile_rows);
 }
 
 fn playMp3(gpa: std.mem.Allocator, w: *std.Io.Writer, file: []const u8, mode: Mode) !void {
