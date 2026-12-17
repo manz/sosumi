@@ -136,8 +136,9 @@ twi:    pk(s4, A5, s0, s0, s0, 12, s12, s14, 5, 0) ; re
 twd:
 }
 
-; radix 2 (mdct.zig bfly2 with its twiddles applied: F0 + F1, F0 - F1), then on to K (its last
-; two stores in the jump's delay slots; so for kb4, kb3)
+; radix 2 (mdct.zig bfly2 with its twiddles applied: F0 + F1, F0 - F1), then back to K while
+; A5 is short of the group's end R10 (its last two stores in the jump's delay slots; so for
+; kb4, kb3)
 .macro kb2(K) {
         pk(s1, A5, s0, s0, s0, 0, s0, s0, 0, 0)
         pkf(s2, A5, s0, s0, s0, 0, s0, s0, 0, 0, 2, R1)
@@ -145,7 +146,8 @@ twd:
         pkf(s4, A5, s0, s0, s0, 5, s1, s3, 0, 0, 3, R2)
         pks(5, A6, 6, s2, s4, 0)
         pksf(6, A6, 5, s1, s3, 5, 2, R1)
-        jmp #ALWAYS, #0, K
+        pcond p3, R10, A5, #30
+        jmp #3, #3, K
         pks(5, A6, 6, s2, s4, 5) ; (delay slot)
         pksf(6, A6, 0, s0, s0, 0, 3, R2) ; (delay slot)
 }
@@ -172,7 +174,8 @@ twd:
         pksf(8, A6, 7, s1, s5, 5, 2, R1) ; X2r
         pks(7, A6, 8, s2, s6, 5) ; X2i
         pksf(8, A6, 7, s9, s4, 5, 2, R1) ; X3r = s5r - s4i
-        jmp #ALWAYS, #0, K
+        pcond p3, R10, A5, #30
+        jmp #3, #3, K
         pks(7, A6, 8, s10, s3, 0) ; X3i = s5i + s4r (delay slot)
         pksf(8, A6, 0, s0, s0, 0, 3, R2) ; (delay slot)
 }
@@ -198,7 +201,8 @@ twd:
         alu s5, s9, s4, #OP_SUB ; X1r = fm.r - s0.i
         pks(5, A6, 6, s10, s3, 0) ; X1i = fm.i + s0.r
         pksf(6, A6, 5, s9, s4, 0, 2, R1) ; X2r = fm.r + s0.i
-        jmp #ALWAYS, #0, K
+        pcond p3, R10, A5, #30
+        jmp #3, #3, K
         pks(5, A6, 6, s10, s3, 5) ; X2i = fm.i - s0.r (delay slot)
         pksf(6, A6, 0, s0, s0, 0, 3, R2) ; (delay slot)
 }
@@ -370,8 +374,8 @@ stg:    yld(s13, SV_SP)
         ; the radix kernel's loops, one for every radix: groups i < n from FB, butterflies
         ; j < m (A5 loads, A6 stores, each body stepping both by 2), groups 2 mm apart. R1 =
         ; 2 m - 1, R2 = 2 (p - 1) m - 1 (the body's steps); the group's end R10 from Y:SV_GE
-        ; by rset_k (mem.sm: the bound form proven on silicon). Each butterfly picks its
-        ; body by the stage's radix p.
+        ; by rset_k (mem.sm: the bound form proven on silicon). Each group picks its
+        ; body by the stage's radix p once; the body loops on itself to the group's end.
         lda A3, #SX_K + 1
         lda A4, #SX_K + 2
         lda A7, #SX_K + 3
@@ -410,12 +414,12 @@ kgj:    yld(s4, ST_P)
         jmp #3, #3, r2
         lda A2, #SX_K           ; (delay slot)
         nop()                   ; (delay slot)
-        kb5()
-kt:     pcond p3, R10, A5, #30
-        jmp #3, #3, kgj
+r5:     kb5()
+        pcond p3, R10, A5, #30
+        jmp #3, #3, r5
         nop()                   ; (delay slot)
         nop()                   ; (delay slot)
-        x02.aa A5, A5, R3, #2, A6, A0
+kt:     x02.aa A5, A5, R3, #2, A6, A0
         pcond p3, R9, A5, #30
         jmp #3, #3, kgi
         nop()                   ; (delay slot)
@@ -423,9 +427,18 @@ kt:     pcond p3, R10, A5, #30
         jmp #ALWAYS, #0, stg
         nop()                   ; (delay slot)
         nop()                   ; (delay slot)
-r4:     kb4(kt)
-r3:     kb3(kt)
-r2:     kb2(kt)
+r4:     kb4(r4)
+        jmp #ALWAYS, #0, kt
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+r3:     kb3(r3)
+        jmp #ALWAYS, #0, kt
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+r2:     kb2(r2)
+        jmp #ALWAYS, #0, kt
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
 post:   mdct_post()
         mdct_tdac()
 }
