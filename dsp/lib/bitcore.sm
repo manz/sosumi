@@ -40,6 +40,12 @@
         alu s15, s15, T, #OP_ADD
 }
 
+; alu D, A, B, #OP and ldi H, #IMM in one two-syllable x0e bundle (x17 x0e, silicon for all 63
+; codes at m = 0): the operands are read before H is written. IMM is 0..0xFFFF, zero-extended.
+.macro alui(H, IMM, OP, D, A, B) {
+        x0e H, #IMM, #OP, D, A, B, #0, #1, #1
+}
+
 .macro nop() {
         alu s0, s0, s0, #0
 }

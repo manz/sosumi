@@ -68,32 +68,27 @@ sk_mulww_sub:
         x16.mul s12, s10, s9, #1 ; floor(al bl / 2^15)
         ldi s7, #-8
         alu s9, s7, s1, #ASR    ; ah << 8
-        alu s10, s7, s3, #ASR   ; bh << 8
-        ldi s13, #0
+        alui(s13, 0, ASR, s10, s7, s3) ; bh << 8
         alu s7, s14, s12, #LSR  ; X >> 1 (fact 1208, as sk_mul_sub)
         alu s8, s7, s7, #OP_ADD
-        alu s8, s12, s8, #OP_SUB ; X & 1
-        ldi s12, #0             ; fact 1214
+        alui(s12, 0, OP_SUB, s8, s12, s8) ; X & 1; s12 = 0 (fact 1214)
         x18.macf s13, #5, s9, s10, s13, s12, s12
         x18.macf s13, #5, s1, s4, s13, s12, s12
         x18.macf s13, #5, s2, s3, s13, s12, s12
         x18.macf s13, #5, s7, s14, s13, s12, s12
-        alu s12, s12, s8, #OP_ADD
+        alui(s9, 8, OP_ADD, s12, s12, s8)
         ldi s8, #-8
-        ldi s9, #8
         ldi s11, #-23
         alu s2, s14, s12, #LSR
         alu s10, s11, s13, #ASR
         alu s2, s2, s10, #OP_ADD
         alu s2, s8, s2, #ASR
-        alu s2, s9, s2, #LSR    ; l
-        ldi s11, #17
+        alui(s11, 17, LSR, s2, s9, s2) ; l
         alu s1, s11, s12, #LSR
         ldi s11, #-7
         alu s10, s11, s13, #ASR
         alu s1, s1, s10, #OP_ADD
-        alu s1, s8, s1, #ASR
-        ldi s7, #9
+        alui(s7, 9, ASR, s1, s8, s1)
         retx()
         alu s1, s9, s1, #ASR    ; (delay slot) h
         alu s12, s7, s13, #ASR  ; (delay slot) r >> 32
