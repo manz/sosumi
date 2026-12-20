@@ -21,7 +21,7 @@ const pcm_at = map.at("OUTY");
 const u_at = 0x0800; // win_lfuse's u (the only_long cases' B is unused)
 const lib = ".include \"lib/bits.sm\"\n.include \"lib/mem.sm\"\n.include \"lib/imdct.sm\"\n.include \"lib/window.sm\"\ndsp_entry:\n        bits_init()\n        {s}\n        x17.halt\n.include \"lib/winsubs.sm\"\n";
 
-fn call(seq: ref.aac.ics.WindowSequence) []const u8 {
+fn subcall(seq: ref.aac.ics.WindowSequence) []const u8 {
     return switch (seq) {
         .only_long => std.fmt.comptimePrint("rimm R6, #2\n        win_long({d}, {d})", .{ t_at, u_at }),
         .long_start => std.fmt.comptimePrint("rimm R6, #2\n        win_start({d})", .{t_at}),
@@ -41,7 +41,7 @@ test "the window macros window, overlap and clamp as the twin's block and synth"
     const seqs = [_]ref.aac.ics.WindowSequence{ .only_long, .long_start, .long_stop, .eight_short };
     var clipped: usize = 0;
     for (seqs) |seq| {
-        const src = try std.fmt.allocPrint(gpa, lib, .{call(seq)});
+        const src = try std.fmt.allocPrint(gpa, lib, .{subcall(seq)});
         defer gpa.free(src);
         const prog = try h.assemble(gpa, src);
         defer gpa.free(prog);
@@ -113,7 +113,7 @@ fn tie(k: usize, n: u5) Word {
 
 test "win_long folds u as it windows when the IMDCT leaves it the fold" {
     const gpa = testing.allocator;
-    const src = try std.fmt.allocPrint(gpa, lib, .{call(.only_long)});
+    const src = try std.fmt.allocPrint(gpa, lib, .{subcall(.only_long)});
     defer gpa.free(src);
     const prog = try h.assemble(gpa, src);
     defer gpa.free(prog);

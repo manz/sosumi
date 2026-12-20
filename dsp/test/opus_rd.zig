@@ -106,47 +106,47 @@ const driver =
     \\        is(11, k_tell)
     \\        is(12, k_tellf)
     \\        x17.halt
-    \\k_init: call(rd_init_sub)
+    \\k_init: subcall(rd_init_sub)
     \\        jmp #ALWAYS, #0, done
     \\        nop()
     \\        nop()
-    \\k_logp: call(rd_logp_sub)
+    \\k_logp: subcall(rd_logp_sub)
     \\        jmp #ALWAYS, #0, done
     \\        nop()
     \\        nop()
-    \\k_icdf: call(rd_icdf_sub)
+    \\k_icdf: subcall(rd_icdf_sub)
     \\        jmp #ALWAYS, #0, done
     \\        nop()
     \\        nop()
-    \\k_dec:  call(rd_dec_sub)
+    \\k_dec:  subcall(rd_dec_sub)
     \\        jmp #ALWAYS, #0, done
     \\        nop()
     \\        nop()
-    \\k_decb: call(rd_decb_sub)
+    \\k_decb: subcall(rd_decb_sub)
     \\        jmp #ALWAYS, #0, done
     \\        nop()
     \\        nop()
-    \\k_upd:  call(rd_upd_sub)
+    \\k_upd:  subcall(rd_upd_sub)
     \\        jmp #ALWAYS, #0, done
     \\        nop()
     \\        nop()
-    \\k_bits: call(rd_bits_sub)
+    \\k_bits: subcall(rd_bits_sub)
     \\        jmp #ALWAYS, #0, done
     \\        nop()
     \\        nop()
-    \\k_tell: call(rd_tell_sub)
+    \\k_tell: subcall(rd_tell_sub)
     \\        jmp #ALWAYS, #0, done
     \\        nop()
     \\        nop()
-    \\k_tellf: call(rd_tellf_sub)
+    \\k_tellf: subcall(rd_tellf_sub)
     \\        jmp #ALWAYS, #0, done
     \\        nop()
     \\        nop()
-    \\k_uint: call(rd_uint_sub)
+    \\k_uint: subcall(rd_uint_sub)
     \\        jmp #ALWAYS, #0, done
     \\        nop()
     \\        nop()
-    \\k_lap:  call(rd_lap_sub)
+    \\k_lap:  subcall(rd_lap_sub)
     \\done:   alu s3, s15, s15, #OP_ADD
     \\        alu s4, s3, s3, #OP_ADD
     \\        alu s3, s3, s4, #OP_ADD

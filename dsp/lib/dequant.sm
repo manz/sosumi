@@ -116,14 +116,14 @@ done:
 
 ; dq_mant as a subroutine (dq_sub, winsubs.sm), for pass 1's em and pass 2's large |q|.
 .macro dq_call() {
-        x00.ctl #(dq_sub - dsp_entry), #4
+        call dq_sub
         nop()                   ; (delay slot)
         nop()                   ; (delay slot)
 }
 
 .macro dq_mant_sub() {
         dq_mant()
-        x00.ctl #0, #5          ; ret
+        ret          ; ret
         nop()                   ; (delay slot)
         nop()                   ; (delay slot)
 }
@@ -481,7 +481,7 @@ cnext:  jmp #3, #5, co
         nop()
         nop()
         ; a q of a band past DQ_LMAX: dq_mant, P = rnd(m G[rem]), v = rshr(P, E - e), the sign
-nz:     x00.ctl #(dq_sub - dsp_entry), #4 ; dq_mant
+nz:     call dq_sub ; dq_mant
         alu s11, s8, s0, #OP_ADD ; (delay slot)
         pk(s0, A0, s0, s0, s0, 1, s0, s8, 7, 0) ; (delay slot) |q| (s1, read from dq_mant's second bundle)
         yld(s4, DQ_GB)

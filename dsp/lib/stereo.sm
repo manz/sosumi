@@ -270,7 +270,7 @@ rgw2:   x18.eagu e10, e10, #AGU_INC
         jmp #ALWAYS, #0, mdone
         nop()
         nop()
-mshift: x00.ctl #(st_sub - dsp_entry), #4 ; st_shift_sub at BUF
+mshift: call st_sub ; st_shift_sub at BUF
         ldi s9, #BUF            ; (delay slot)
         nop()                   ; (delay slot)
 mdone:
@@ -305,7 +305,7 @@ mloop:
         jmp #3, #3, mloop
         pks(6, A8, 0, s0, s0, 0) ; (delay slot) store +6
         pks(8, A8, 0, s0, s0, 0) ; (delay slot) store +7
-        ret()
+        subret()
 }
 
 ; The channel at BUF with exponent slot ESLOT and live flag LIVE moved to the exponent in s5.
