@@ -60,8 +60,8 @@ pub fn build(b: *std.Build) void {
         dsp_t.root_module.addAnonymousImport(file, .{ .root_source_file = b.path(b.fmt("testdata/opus/{s}", .{file})) });
     }
     // one binary, run as shards side by side: the tests are emulator-bound and single-threaded.
-    // Round-robin over 8 keeps the three whole-stream MP3 tests in separate shards.
-    const shards = 8;
+    // Round-robin over 16: the whole-stream MP3 tests are one test per fixture, so they spread.
+    const shards = 16;
     for (0..shards) |k| {
         const run = b.addRunArtifact(dsp_t);
         run.addArg(b.fmt("--shard={d}/{d}", .{ k, shards }));
