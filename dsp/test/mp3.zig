@@ -171,7 +171,7 @@ test "mp3_granules decodes each granule to subband samples through the reservoir
                         nz += @intFromBool(p.is[gr][ch][c] != 0);
                         big += @intFromBool(@abs(p.is[gr][ch][c]) > 15);
                         if (got != want[ch][c]) {
-                            std.debug.print("frame {d} k {d} coef {d}: q {d} want {d} got {d} mode {d} ext {d}\n", .{ decoded + skipped, k, c, p.is[gr][ch][c], want[ch][c], got, @intFromEnum(hd.mode), hd.mode_ext });
+                            std.debug.print("frame {d} k {d} coef {d}: q {d} want {d} got {d} mode {d} ext {d}\n", .{ decoded + skipped, k, c, p.is[gr][ch][c], want[ch][c], got, @backingInt(hd.mode), hd.mode_ext });
                             return error.TestExpectedEqual;
                         }
                     }
@@ -339,7 +339,6 @@ test "mp3_hybrid matches ref/dsp/mp3/hybrid.zig over random granules" {
     }
     std.debug.print("mp3 hybrid: {any} granules (long, start/stop, short, mixed), worst {d} bundles\n", .{ cases, worst });
 }
-
 
 test "mp3_synth matches ref/dsp/mp3/synth.zig over random granules" {
     const gpa = testing.allocator;

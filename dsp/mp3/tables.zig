@@ -344,4 +344,3 @@ test "the band lists and trees fit their Y" {
     try std.testing.expect(map.at("MP_BW") + band_lists.n <= map.at("MP_PRET"));
     try std.testing.expect(map.at("MP_HUFF") + n <= map.at("MP_IE"));
 }
-
