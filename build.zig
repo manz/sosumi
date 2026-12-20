@@ -2,7 +2,9 @@ const std = @import("std");
 
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
-    const optimize = b.standardOptimizeOption(.{});
+    // ReleaseSafe by default: the tests spend their time in x17's emulator, and std builds in the
+    // root module's mode, so a Debug test binary runs the emulator's std calls in Debug
+    const optimize = b.option(std.builtin.Optimize, "optimize", "Prioritize performance, safety, or binary size (default safe)") orelse .safe;
 
     const ref_mod = b.addModule("ref", .{
         .root_source_file = b.path("ref/root.zig"),
