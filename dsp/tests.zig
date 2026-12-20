@@ -16,6 +16,7 @@ test {
     _ = @import("test/alac.zig");
     _ = @import("test/mp3.zig");
     _ = @import("test/mp3_player.zig");
+    _ = @import("test/play.zig");
     _ = @import("mp3/tables.zig");
     _ = @import("test/size.zig");
     _ = @import("test/opus_rd.zig");

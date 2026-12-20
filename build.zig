@@ -39,6 +39,7 @@ pub fn build(b: *std.Build) void {
             .{ .name = "emu", .module = x17.module("emu") },
             .{ .name = "host", .module = x17.module("host") },
             .{ .name = "image", .module = x17.module("image") },
+            .{ .name = "play", .module = x17.module("play") },
         },
     }) });
     // the access units aacdec dumped, for aac_packet's test
