@@ -28,7 +28,7 @@ pub fn build(b: *std.Build) void {
     // the stage libraries in dsp/lib, run in x17's emulator against ref/dsp
     const x17 = b.dependency("x17", .{ .target = target, .optimize = optimize });
     const filter = b.option([]const u8, "test-filter", "Run only the dsp tests whose name contains this");
-    const dsp_t = b.addTest(.{ .filters = if (filter) |f| b.dupeStrings(&.{f}) else &.{}, .root_module = b.createModule(.{
+    const dsp_t = b.addTest(.{ .filters = if (filter) |f| b.dupeStrings(&.{f}) else &.{}, .test_runner = .{ .path = b.path("dsp/test_runner.zig"), .mode = .simple }, .root_module = b.createModule(.{
         .root_source_file = b.path("dsp/tests.zig"),
         .target = target,
         .optimize = optimize,
@@ -59,7 +59,15 @@ pub fn build(b: *std.Build) void {
     for ([_][]const u8{ "modes.pkts", "celt_lm0.pkts", "celt_lm1.pkts", "celt_lm2.pkts", "silk_nb.pkts", "silk_mb.pkts", "silk_wb.pkts", "silk_wb10.pkts", "silk_wb60.pkts", "silk_dc.pkts" }) |file| {
         dsp_t.root_module.addAnonymousImport(file, .{ .root_source_file = b.path(b.fmt("testdata/opus/{s}", .{file})) });
     }
-    test_step.dependOn(&b.addRunArtifact(dsp_t).step);
+    // one binary, run as shards side by side: the tests are emulator-bound and single-threaded.
+    // Round-robin over 8 keeps the three whole-stream MP3 tests in separate shards.
+    const shards = 8;
+    for (0..shards) |k| {
+        const run = b.addRunArtifact(dsp_t);
+        run.addArg(b.fmt("--shard={d}/{d}", .{ k, shards }));
+        run.expectExitCode(0); // checked stdio, not inherited: inherit takes a global lock
+        test_step.dependOn(&run.step);
+    }
 
     // ALAC on sm1, played through x17's host model
     const dspplay = b.addExecutable(.{
