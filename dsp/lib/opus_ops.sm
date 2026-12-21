@@ -7,11 +7,11 @@ op_zero_sub:
         ealu e7, s3, #1, #5
         ldi s3, #0
 ozl:    alu s7, s7, s14, #OP_SUB
-        alu s4, s7, s0, #OP_ADD
+ozl1:   alu s4, s7, s0, #OP_ADD
         ptst p3, s0, #LE4, #PTST
-        jmp #IF_NOT, #3, ozl
+        jmp #IF_NOT, #3, ozl1
         x17.styi e7, #3, #0, e7 ; (delay slot)
-        nop()                   ; (delay slot)
+        alu s7, s7, s14, #OP_SUB ; (delay slot) ozl's first
 ops_ret:retx()
         nop()                   ; (delay slot)
         nop()                   ; (delay slot)
@@ -23,13 +23,12 @@ op_copy_sub:
         alu s3, s6, s14, #OP_SUB
         ealu e7, s3, #1, #5
 ocl:    ldy s3, e6
-        x18.eagu e6, e6, #AGU_INC
         alu s8, s8, s14, #OP_SUB
         alu s4, s8, s0, #OP_ADD
         ptst p3, s0, #LE4, #PTST
         jmp #IF_NOT, #3, ocl
         x17.styi e7, #3, #0, e7 ; (delay slot)
-        nop()                   ; (delay slot)
+        x18.eagu e6, e6, #AGU_INC ; (delay slot)
         retx()
         nop()                   ; (delay slot)
         nop()                   ; (delay slot)
@@ -52,7 +51,6 @@ op_fade_sub:
 ofl:    ldy s1, e6              ; in1
         x18.eagu e6, e6, #AGU_INC
         ldy s2, e8              ; in2
-        x18.eagu e8, e8, #AGU_INC
         pk(s4, A2, s0, s0, s0, 0, s0, s0, 0, 0) ; w << 8
         alu s5, s9, s4, #OP_SUB
         ldi s11, #0 ; zero: no s0 in a MAC accumulator slot (fact 1214)
@@ -62,7 +60,7 @@ ofl:    ldy s1, e6              ; in1
         ptst p3, s0, #LE12, #PTST
         jmp #IF_NOT, #3, ofl
         x17.styi e7, #3, #0, e7 ; (delay slot)
-        nop()                   ; (delay slot)
+        x18.eagu e8, e8, #AGU_INC ; (delay slot)
         retx()
         nop()                   ; (delay slot)
         nop()                   ; (delay slot)

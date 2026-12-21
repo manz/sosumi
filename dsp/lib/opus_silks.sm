@@ -55,10 +55,9 @@ sk_mul_sub:
         alu s1, s1, s10, #OP_ADD
         alu s1, s8, s1, #ASR
         alu s1, s9, s1, #ASR    ; h
-        alu s7, s7, s11, #OP_ADD
         retx()
+        alu s7, s7, s11, #OP_ADD ; (delay slot)
         alu s12, s7, s13, #ASR  ; (delay slot) r >> 32
-        nop()                   ; (delay slot)
 
 ; sk_mul_sub at p = 1, s6 = 0 (smulww: floor(a b / 2^16)), its shifts fixed: s1, s2 = r,
 ; s12 = floor(r / 2^32). Entered by mulww(), whose call slots run its first two bundles.
@@ -144,12 +143,8 @@ skd_s:  alu s6, s11, s2, #ASR   ; -1 when W's top bit is set
         x18.and s8, s8, s4      ; (delay slot)
         alu s5, s6, s8, #OP_ADD ; (delay slot)
 
-        alu s12, s13, s0, #OP_ADD
-        ptst p3, s0, #LT12, #PTST
-        jmp #IF_NOT, #3, skd_r
-        nop()                   ; (delay slot)
-        nop()                   ; (delay slot)
-        alu s1, s0, s1, #OP_SUB
-skd_r:  retx()
-        nop()                   ; (delay slot)
-        nop()                   ; (delay slot)
+        alu s6, s11, s13, #ASR  ; -1 when the sign is negative (s11 = 23)
+        alu s6, s6, s6, #OP_ADD
+        retx()
+        alu s6, s6, s14, #OP_ADD ; (delay slot) -1 or 1
+        x18.mpy s1, s7, s1, s6  ; (delay slot) q < 2^23: the low word is exact

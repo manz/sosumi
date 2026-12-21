@@ -87,19 +87,14 @@ pu_sub:
         pk(s1, A14, s0, s0, s0, 0, s0, s0, 0, 0) ; (delay slot) hi
         dld s2, A14, s0, e15    ; (delay slot) lo
 pu_s:   alu s4, s3, s14, #OP_SUB ; row - 1
-        alu s2, s5, s5, #OP_ADD
+        alu s2, s5, s14, #OP_SUB
         ptst p3, s0, #LT4, #PTST ; row 0
         jmp #3, #3, pu_0
-        alu s2, s2, s14, #OP_SUB ; (delay slot) 2b - 1: row 2
+        alu s2, s2, s2, #OP_ADD ; (delay slot) 2b - 2
         ldi s1, #0              ; (delay slot)
-        ptst p3, s0, #EQ4, #PTST ; row 1
-        jmp #IF_NOT, #3, pu_r
-        nop()                   ; (delay slot)
-        nop()                   ; (delay slot)
-        ldi s2, #1
-pu_r:   retx()
-        nop()                   ; (delay slot)
-        nop()                   ; (delay slot)
+        retx()                  ; rows 1, 2: (row - 1)(2b - 2) + 1
+        x18.mpy s2, s3, s2, s4  ; (delay slot)
+        alu s2, s2, s14, #OP_ADD ; (delay slot)
 pu_0:   alu s2, s5, s14, #OP_SUB ; U(0, 0) = 1, U(0, b) = 0
         ldi s4, #23
         retx()
@@ -160,10 +155,11 @@ cos_sub:
         alu s1, s1, s3, #OP_SUB
         alu s1, s1, s5, #OP_ADD
         ldi s2, #32766
-        smn(s1, s2)
+        alu s1, s2, s1, #OP_SUB ; smn(s1, s2), its last bundle in the slot
+        relu(s1)
         retx()
+        alu s1, s2, s1, #OP_SUB ; (delay slot)
         alu s1, s1, s14, #OP_ADD ; (delay slot)
-        nop()                   ; (delay slot)
 
 ; One pass of rotation1 (ref/opus/celt/vq.zig; libopus vq.c exp_rotation1): s6 >= 1 pairs
 ; from x1 = X:[s11], x2 = X:[s11 + s12], x2 <- PSHR(c x2 + s x1, 15), x1 <- PSHR(c x1 - s x2,

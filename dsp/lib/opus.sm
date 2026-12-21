@@ -49,28 +49,27 @@
         ldi s3, #ST_LONG
         ys(OPK_ST)
 drop:   alu s4, s5, s0, #OP_ADD
-        ptst p3, s0, #LE4, #PTST
+drop1:  ptst p3, s0, #LE4, #PTST
         jmp #3, #3, done
-        nop()
-        nop()
-        sbyte(s2)
-        jmp #ALWAYS, #0, drop
-        alu s5, s5, s14, #OP_SUB ; (delay slot)
+        alu s5, s5, s14, #OP_SUB ; (delay slot) s5 dead at done
         nop()                   ; (delay slot)
+        x16.getb #7, #7         ; sbyte(s2), its last bundle in the slot
+        x02.asrc s2, A15
+        jmp #ALWAYS, #0, drop1
+        alu s2, s2, s14, #OP_SUB ; (delay slot)
+        alu s4, s5, s0, #OP_ADD ; (delay slot) drop's first
 fits:   ldi s6, #-8
 pair:   alu s4, s5, s0, #OP_ADD
         ptst p3, s0, #LE4, #PTST
         jmp #3, #3, odd
-        nop()
-        nop()
+        alu s5, s5, s14, #OP_SUB ; (delay slot) s5 dead at odd
+        nop()                   ; (delay slot)
         sbyte(s2)
         sbyte(s3)
         alu s2, s6, s2, #ASR
-        alu s3, s2, s3, #OP_ADD
-        x17.styi e7, #3, #0, e7
         jmp #ALWAYS, #0, pair
-        alu s5, s5, s14, #OP_SUB ; (delay slot)
-        nop()                   ; (delay slot)
+        alu s3, s2, s3, #OP_ADD ; (delay slot)
+        x17.styi e7, #3, #0, e7 ; (delay slot)
 odd:    alu s4, s14, s1, #ASR
         alu s4, s4, s4, #OP_ADD
         alu s4, s1, s4, #OP_SUB ; len & 1
@@ -125,27 +124,24 @@ done:
         alu s4, s2, s3, #OP_SUB
         ptst p3, s0, #EQ4, #PTST ; code 3
         jmp #3, #3, three
-        ldi s3, #1              ; (delay slot)
-        alu s4, s2, s0, #OP_ADD ; (delay slot)
-        ptst p3, s0, #EQ4, #PTST
-        jmp #3, #3, put
-        nop()
-        nop()
-        jmp #ALWAYS, #0, put
-        ldi s3, #2              ; (delay slot)
-        nop()                   ; (delay slot)
+        alu s3, s14, s2, #OP_SUB ; (delay slot) 1 - code
+        relu(s3)                ; (delay slot) 1 for code 0, else 0
+        ldi s4, #2
+        alu s3, s4, s3, #OP_SUB ; code 0 one, 1 and 2 two
+        jmp #ALWAYS, #0, nfd
+        ys(OPK_NF)              ; (delay slots)
 three:  ldi s3, #0
         yld(s4, OPK_LEN)
         alu s4, s4, s14, #OP_SUB
         alu s4, s4, s14, #OP_SUB
         ptst p3, s0, #LT4, #PTST ; no count byte
         jmp #3, #3, put
-        nop()
-        nop()
-        yld(s3, PKT)
-        ldi s4, #0x3F
+        yat(PKT)                ; (delay slot) e6, s4 dead at put
+        ldi s4, #0x3F           ; (delay slot)
+        ldy s3, e6
         x18.and s3, s3, s4
 put:    ys(OPK_NF)
+nfd:
 }
 
 
@@ -153,12 +149,11 @@ put:    ys(OPK_NF)
 .macro out_zero() {
         lde e7, #OUT
         ldi s3, #0
-z:      x17.styi e7, #3, #0, e7
-        alu s7, s7, s14, #OP_SUB
-        alu s4, s7, s0, #OP_ADD
+z:      alu s7, s7, s14, #OP_SUB
+z1:     alu s4, s7, s0, #OP_ADD
         ptst p3, s0, #LE4, #PTST
-        jmp #IF_NOT, #3, z
-        nop()
-        nop()
+        jmp #IF_NOT, #3, z1
+        x17.styi e7, #3, #0, e7 ; (delay slot)
+        alu s7, s7, s14, #OP_SUB ; (delay slot) z's first
 }
 

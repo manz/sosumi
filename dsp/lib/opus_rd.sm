@@ -172,7 +172,7 @@
 
 ; One restoring division step: R = 2 R + W's top bit, W <<= 1; then R -= d with q's bit set
 ; when R >= d. s9 = 23. Uses T, M.
-.macro dstep(q, R, W, d, T, M) {
+.macro dstep_a(q, R, W, d, T, M) {
         alu T, s9, W, #ASR      ; -1 when the top bit is set
         alu R, R, R, #OP_ADD
         alu R, R, T, #OP_SUB
@@ -182,18 +182,21 @@
         alu q, q, q, #OP_ADD
         alu q, q, s14, #OP_ADD
         alu q, q, M, #OP_ADD
+}
+
+; dstep's last two bundles, apart for a jump's delay slots.
+.macro dstep_b(R, d, T, M) {
         x18.and M, M, d
         alu R, T, M, #OP_ADD
 }
 
 ; s4 steps of dstep(q, s10, W, d) (s4 >= 1). Uses s8, s12; s9 = 23.
 .macro dsteps(q, W, d) {
-lp:     dstep(q, s10, W, d, s8, s12)
+lp:     dstep_a(q, s10, W, d, s8, s12)
         alu s4, s4, s14, #OP_SUB
         ptst p3, s0, #LE4, #PTST
         jmp #IF_NOT, #3, lp
-        nop()
-        nop()
+        dstep_b(s10, d, s8, s12) ; (delay slots)
 }
 
 ; The shared ends' return: s1 is the value; a chain (RS_K nonzero) goes on at rd_cont with s4
