@@ -569,13 +569,21 @@ bands.zig runs. Per 20 ms frame against a mono 24 kbps CELT stream (mean, max), 
 stereo takes 2.1x the products (45,194, 63,029), 3x the symbols (424, 796) and 6x the
 division steps (7,414, 14,456); the mono stream's 342,487 bundles mean (481,192 worst) put
 stereo at about 2.5 to 3.5 times that: the faster clock, not divider 3. X for two channels
-(synthesis memory, shapes, folding, tables) is about 11.8K words, past mode 3's 8,448: a
-custom map (**OPEN**).
+(synthesis memory, shapes, folding, tables) is about 11.8K words, past mode 3's 8,448: the
+custom map is `music_lines` (questions.md 56), X 0x2780..0x337F on P's lane tops, so the
+image ends below q 0x3400.
+
+The image decodes stereo and mono CELT to interleaved stereo, bit-exact with the twin at two
+channels on every `celt_*` fixture (**MEASURED** in x17; not yet run on the device). Bundles
+a 20 ms packet: 64 kbps mean 713,042, worst 832,852; 128 kbps mean 900,953, worst 1,158,853;
+real music at 160 kbps mean 0.92 to 1.05 million, worst 1.38 million. The inverse MDCT is
+about 20% of it and no single routine passes 9%.
 
 | | decoder pass syllables |
 |---|---|
 | podcast image (opus-slots) | 15,244 |
 | music image, mono CELT, SILK's leaves and code left out | 9,709 |
+| music image, stereo CELT | 11,630 |
 
 ### Twin and tests
 
