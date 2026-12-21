@@ -3,3 +3,43 @@
 ; De-emphasis's output step (opus_syn.sm syn_deemph): mono, x17.styi's own.
 .macro syn_ostep() {
 }
+
+; CELT's stereo steps (lib/opus_music.sm): none, mono frames only. Where mono's own code sits
+; there, it is here: the allocation's floor (8 for one channel), its "8 or 0".
+.macro st_front(L) {
+}
+.macro st_coarse0() {
+}
+.macro st_coarse(L) {
+}
+.macro eb_ch(L, B, F) {
+}
+.macro st_bl() {
+}
+.macro st_caps_row() {
+}
+.macro st_xc(r, t) {
+}
+.macro st_shp(r) {
+}
+.macro st_shn(r) {
+}
+.macro al_flr(r) {
+        ldi r, #8
+}
+.macro al_flr16(r) {
+        ldi r, #16
+}
+.macro al_f8(d, v) {
+        ldi s5, #-3
+        alu d, s5, v, #ASR
+}
+.macro al_rsv() {
+}
+.macro al_stereo() {
+}
+.macro al_skrsv() {
+}
+.macro al_den() {
+        alu s2, s11, s0, #OP_ADD ; n
+}

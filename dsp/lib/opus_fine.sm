@@ -2,9 +2,10 @@
 ; anti-collapse bit; RFC 6716 4.3.2.2, 4.3.2.3 (libopus quant_bands.c). Needs lib/opus_rd.sm,
 ; lib/opus_celt.sm (pins, cb_at, cb_next).
 ;
-; Mono. The fine energies refine X:EB_OLD (Q10): fine_quant[i] raw bits q2 add
-; ((q2 << 10) + 512 >> fq) - 512; after the shapes, the bits left go one a band to the bands
-; below 8 fine bits, priority 0 first, each adding ((q2 << 10) - 512) >> (fq + 1).
+; The fine energies refine X:EB_OLD (Q10): fine_quant[i] raw bits q2 add ((q2 << 10) + 512 >>
+; fq) - 512, per band each of the Y:CL_C channels in turn; after the shapes, the bits left go
+; one a band and channel to the bands below 8 fine bits while C of them are left, priority 0
+; first, each adding ((q2 << 10) - 512) >> (fq + 1).
 
 ; A7 = X:EB_OLD + CL_START. Uses s3, s7, s12, s13, e6, R7.
 .macro eb_first() {
@@ -24,7 +25,7 @@ fl:     cb_at(CB_FQ)
         jmp #3, #3, fn
         alu s15, s15, s14, #OP_ADD ; (delay slot) cb_next's step, early
         ldy s4, e10             ; (delay slot)
-        ocall(rd_bits_sub)       ; q2
+fc:     ocall(rd_bits_sub)       ; q2
         cb_at(CB_FQ - 1)        ; s15 is one on
         ldy s6, e6
         ldi s4, #-10
@@ -36,6 +37,7 @@ fl:     cb_at(CB_FQ)
         dld s2, A7, s0, e15
         alu s2, s2, s1, #OP_ADD
         stx A7, s2
+        eb_ch(fc, EB_OLD - 1, CB_FQ - 1) ; s15 is one on
         ldy s4, e10             ; the leaf took s4
 fn:     x03.agu A7, A7, #1, #0, A0
         alu s4, s15, s4, #OP_SUB ; cb_next(fl) past its step
@@ -67,7 +69,8 @@ fbl:    ldi s3, #0
 pr:     eb_first()
         ldy s15, e9
 fi:     yld(s4, CL_BL)
-        ptst p3, s0, #LE4, #PTST
+        st_bl()
+        ptst p3, s0, #LE4, #PTST ; fewer than C bits left
         jmp #3, #3, pn
         ldi s13, #CB_FQ - 1     ; (delay slot)
         alu s13, s15, s13, #OP_ADD ; (delay slot)
@@ -87,7 +90,7 @@ fi:     yld(s4, CL_BL)
         jmp #IF_NOT, #3, fsk
         nop()
         nop()
-        callx(rd_bits_sub)
+fq1:    callx(rd_bits_sub)
         ldi s6, #1              ; (delay slot)
         nop()                   ; (delay slot)
         cb_at(CB_FQ)
@@ -104,6 +107,7 @@ fi:     yld(s4, CL_BL)
         yld(s3, CL_BL)
         alu s3, s3, s14, #OP_SUB
         stk e6, s3
+        eb_ch(fq1, EB_OLD, CB_FQ)
 fsk:    x03.agu A7, A7, #1, #0, A0
         cb_next(fi)
 pn:     yld(s3, CL_PRIO)

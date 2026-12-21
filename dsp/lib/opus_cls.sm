@@ -33,7 +33,7 @@ cud_x:  retx()
         nop()                   ; (delay slot)
         nop()                   ; (delay slot)
 
-; s3 = band s15's bits from band_allocation row s7, trimmed (rate.zig compute: (width
+; s3 = band s15's bits from band_allocation row s7, trimmed (rate.zig compute: (C width
 ; alloc[row][j] << lm) >> 2, then, when nonzero, max(0, that + trim_offset[j])). s2 = the
 ; band's width (eBands, no LM). Uses s3, s4, s5, s13, e6.
 al_row_sub:
@@ -44,6 +44,7 @@ al_row_sub:
         ealu e6, s3, #1, #5
         ldy s3, e6
         x18.mpy s3, s5, s3, s2
+        st_xc(s3, s4)
         ldy s4, e3
         alu s4, s0, s4, #OP_SUB
         alu s3, s4, s3, #ASR    ; << lm

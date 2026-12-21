@@ -46,7 +46,14 @@ mm_valid:
         ldi s2, #2
         alu s3, s2, s4, #ASR
         alu s3, s3, s14, #OP_ADD
-        ys(YM_C)                ; C = 1 + s
+        ys(CL_C)                ; C = 1 + s
+        ldi s2, #-3
+        alu s3, s2, s3, #ASR
+        ys(CL_AF)               ; C << 3
+        ldi s2, #2
+        alu s3, s2, s4, #ASR
+        alu s3, s0, s3, #OP_SUB
+        ys(CL_C1)               ; 1 - C = -s
         yld(s2, OPK_FS)
         ldi s3, #OUT_LEN / 2
         alu s4, s3, s2, #OP_SUB

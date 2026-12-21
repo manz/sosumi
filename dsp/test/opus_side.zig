@@ -19,6 +19,7 @@ pub const prog_src =
     \\.include "lib/opus_rd.sm"
     \\.include "lib/opus_celt.sm"
     \\.include "lib/opus_side.sm"
+    \\.include "lib/opus_podcast.sm"
     \\dsp_entry:
     \\        ldi s14, #1
     \\        rd_pin()

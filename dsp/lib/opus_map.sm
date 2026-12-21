@@ -59,6 +59,7 @@
 .const XQ_SL   = XV + 185
 .const XQ_TT   = XV + 186       ; compute_theta's tell
 .const XD_E    = XV + 187       ; denormalise's block exponent: X:XS = freq 2^XD_E (Q12 units)
+.const CL_PREV2 = XV + 190      ; the other channel's coarse prediction state (stereo)
 
 ; The music image's second channel (stereo CELT; dsp/opus_player.zig `Variant.mapLines`): X
 ; 0x2000..0x277F reaches into fact 1197's spare SRAM, 0x2780..0x337F is the top 0x300 rows of
@@ -110,6 +111,15 @@
 .const RL_FS   = 0x0025         ; rd_lap: fs, decay
 .const RL_DEC  = 0x0026
 .const YAM     = 0x0027         ; amy's word
+; the frame's coded channels (staged 1; the music image's main sets them a packet)
+.const CL_C    = 0x0028         ; C: 1 or 2
+.const CL_CH   = 0x0029         ; the energy loops' channel
+.const CL_C1   = 0x002A         ; 1 - C: an ASR by it multiplies by C
+.const CL_AF   = 0x002B         ; the allocation's floor, C << 3
+.const CL_IRSV = 0x002C         ; intensity_rsv, dual_stereo_rsv (1/8 bits), intensity, dual_stereo
+.const CL_DRSV = 0x002D
+.const CL_INT  = 0x002E
+.const CL_DUAL = 0x002F
 ; CELT side information (opus_side.sm), Y
 .const CS_BUD  = 0x0030         ; tf_decode: the budget, logp, tf_select_rsv, tf_changed, curr,
 .const CS_LOGP = 0x0031         ; the tf_select_table row
@@ -233,11 +243,11 @@
 ; the music image's Y, over SILK's (opus_silk.sm SY..)
 .const YM      = 0x1910
 .const YM_CH   = YM             ; the synthesis's channel, the frame's coded channels (1, 2)
-.const YM_C    = YM + 1
 .const YM_T    = YM + 2         ; scratch
 .const YM_CHT  = YM + 0x10      ; per channel, Y:SV_OUT .. SV_SZI's 7 words (opus_syn.zig `channel`)
 .const YS_SZI2 = YM + 0x20      ; channel 1's transforms: YS_SZI and YS_REC's, X2S into DM2
 .const YS_REC2 = YM + 0x28      ; to YM + 0xFE
+.const YM_L2F  = YM + 0x100     ; LOG2_FRAC_TABLE (24, rate.zig): the intensity reserve by band count
 
 .const PKT     = 0x2C90         ; the packet, two bytes a word, big-endian, above SILK's Y
 .const PKT_MAX = 1280           ; bytes

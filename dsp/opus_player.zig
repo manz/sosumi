@@ -236,6 +236,8 @@ pub fn stageFor(st: *h.emu.State, gpa: std.mem.Allocator, variant: Variant) !voi
         .podcast => try @import("silk_stage.zig").stage(st, gpa),
         .music => try syn.stageMusic(st, gpa),
     }
+    // one coded channel until a frame says otherwise (opus_map.sm CL_C ..)
+    inline for (.{ .{ "CL_C", 1 }, .{ "CL_CH", 0 }, .{ "CL_C1", 0 }, .{ "CL_AF", 8 }, .{ "CL_INT", 0 }, .{ "CL_DUAL", 0 } }) |e| try h.putY(st, gpa, map.at(e[0]), e[1]);
     // the Opus layer (opus_op.sm): no frame before; the TOC's configs (RFC 6716 3.1)
     try h.putY(st, gpa, map.at("OP_PM"), 3);
     try h.putY(st, gpa, map.at("OP_PRED"), 0);

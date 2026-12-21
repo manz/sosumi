@@ -172,6 +172,8 @@ pub fn channel(ch: u1) [7]i32 {
 /// transforms' records (from X2S into DM2), and both channels' scalars at YM_CHT, the slot
 /// interleaved (Y:SV_OUT one below the channel's first sample).
 pub fn stageMusic(st: *h.emu.State, gpa: std.mem.Allocator) !void {
+    const l2f = [24]i32{ 0, 8, 13, 16, 19, 21, 23, 24, 26, 27, 28, 29, 30, 31, 32, 32, 33, 34, 34, 35, 36, 36, 37, 37 };
+    for (l2f, 0..) |v, k| try put(st, gpa, "YM_L2F", k, v); // rate.zig log2_frac_table
     for (0..map.at("DM_LEN") + 2) |k| try putx(st, gpa, "DM2", k, 0); // + xcp's two reads past it
     try putx(st, gpa, "X2DEM", 0, 0);
     // the transforms read a word past the coefficients' N, and a mono frame's copy into X2S

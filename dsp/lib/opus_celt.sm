@@ -66,6 +66,7 @@
         alu s3, s4, s3, #ASR
         stk e2, s3      ; total_bits0
         ; mono: each band's energy the larger of its two channels' (libopus celt_decoder.c)
+        st_front(mxd)           ; stereo: each its own
         lda A7, #EB_OLD
         lda A8, #EB_OLD + 21
         ldi s15, #21
@@ -78,7 +79,7 @@ mx:     pk(s5, A8, s0, s0, s0, 0, s0, s0, 0, 0)
         jmp #IF_NOT, #3, mx
         lde e7, #CL_SIL         ; (delay slot)
         ldi s3, #0              ; (delay slot)
-        ; CL_SIL, CL_PFP, CL_PFG, CL_PFT, CL_TRANS, CL_INTRA = 0
+mxd:    ; CL_SIL, CL_PFP, CL_PFG, CL_PFT, CL_TRANS, CL_INTRA = 0
         x17.styi e7, #3, #0, e7
         x17.styi e7, #3, #0, e7
         x17.styi e7, #3, #0, e7
@@ -174,9 +175,9 @@ intra:  cl_tell(3, LT4)
 coarse: celt_coarse()
 }
 
-; unquant_coarse_energy, mono. alpha = intra ? 0 : pred_coef[lm] / 256, beta = intra ?
-; beta_intra : beta_coef[lm]; the Laplace parameters from e_prob_model[lm][intra]. A7 walks
-; X:EB_OLD from the first band.
+; unquant_coarse_energy. alpha = intra ? 0 : pred_coef[lm] / 256, beta = intra ? beta_intra :
+; beta_coef[lm]; the Laplace parameters from e_prob_model[lm][intra]. A7 walks X:EB_OLD from
+; the first band; the variant's st_coarse runs a stereo frame's second channel.
 .macro celt_coarse() {
         ldy s1, e3
         yld(s2, CL_INTRA)
@@ -207,6 +208,7 @@ inter:  ys(CL_COEF)
         ys(CL_PB)
         ldi s3, #0
         xput(CL_PREV, s3)
+        st_coarse0()
         ldy s15, e9
         ldi s3, #EB_OLD
         alu s3, s3, s15, #OP_ADD
@@ -285,6 +287,7 @@ have2:  ldi s4, #-9216
         x18.mpy s8, s12, s6, s12
         alu s9, s9, s11, #OP_ADD
         alu s9, s9, s8, #OP_SUB
+        st_coarse(band)
         cb_nextx(band)
         stx A3, s9              ; (delay slot) CL_PREV (A3 from xget)
         x03.agu A7, A7, #1, #0, A0 ; (delay slot)

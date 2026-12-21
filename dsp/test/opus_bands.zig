@@ -21,6 +21,7 @@ const prog_src =
     \\.include "lib/opus_pvq.sm"
     \\.include "lib/opus_vq.sm"
     \\.include "lib/opus_bands.sm"
+    \\.include "lib/opus_podcast.sm"
     \\dsp_entry:
     \\        ldi s14, #1
     \\        rd_pin()
@@ -124,6 +125,7 @@ fn synthSrc(comptime body: []const u8) []const u8 {
     \\.include "lib/opus_pvq.sm"
     \\.include "lib/opus_vq.sm"
     \\.include "lib/opus_bands.sm"
+    \\.include "lib/opus_podcast.sm"
     \\dsp_entry:
     \\        ldi s14, #1
     \\        rd_pin()

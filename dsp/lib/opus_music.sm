@@ -8,9 +8,254 @@
         x18.eagu e7, e7, #AGU_INC
 }
 
+; CELT's stereo steps (RFC 6716 4.3; ref/opus/celt/decoder.zig, energy.zig, rate.zig with c
+; = 2), on the frame's coded channels Y:CL_C (CL_C1 = 1 - C, CL_AF = C << 3; the music main
+; sets them a packet). Channel 1's energies at X:EB_OLD + 21.
+
+; celt_front: a stereo frame keeps each channel's old energies (only mono takes the larger);
+; on to L with celt_front's two slot bundles.
+.macro st_front(L) {
+        yld(s4, CL_C)
+        alu s4, s4, s14, #OP_SUB
+        ptst p3, s0, #EQ4, #PTST
+        jmp #IF_NOT, #3, L
+        lde e7, #CL_SIL         ; (delay slot)
+        ldi s3, #0              ; (delay slot)
+}
+
+; celt_coarse: channel 1's predictor (X:CL_PREV2, swapped with CL_PREV between channels) and
+; Y:CL_CH from 0 (s3 = 0).
+.macro st_coarse0() {
+        xput(CL_PREV2, s3)
+        ys(CL_CH)
+}
+
+; celt_coarse after a band's channel (s9 its predictor, A3 at CL_PREV): a stereo frame's channel
+; 0 goes on to channel 1 of the same band at L (A7 + 21); channel 1 comes back to channel 0's
+; band for cb_nextx. Leaves A3, s9 = CL_PREV and its word for cb_nextx's slot store.
+.macro st_coarse(L) {
+        stx A3, s9
+        yld(s4, CL_C)
+        alu s4, s4, s14, #OP_SUB
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, cm          ; mono
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        xget(s1, CL_PREV2)      ; the other channel's predictor in, this one's out
+        stx A3, s9
+        xput(CL_PREV, s1)
+        yld(s1, CL_CH)
+        alu s3, s14, s1, #OP_SUB
+        stk e6, s3              ; CL_CH = 1 - CL_CH
+        alu s4, s3, s0, #OP_ADD
+        ptst p3, s0, #EQ4, #PTST
+        jmp #IF_NOT, #3, L      ; on to channel 1
+        x03.agu A7, A7, #21, #0, A0 ; (delay slot)
+        nop()                   ; (delay slot)
+        ldi s3, #EB_OLD         ; back to channel 0 (x03.agu's negative steps leave A7's range)
+        alu s3, s3, s15, #OP_ADD
+        amy(A7, s3)
+cm:     xget(s9, CL_PREV)
+}
+
+; The fine and final energies' step between a band's channels: from channel 0, A7 += 21,
+; Y:CL_CH = 1, s6 = Y:[F + s15], on to L; from channel 1, A7 = X:B + s15, CL_CH = 0, on past
+; it. Mono: on past it. Uses s3, s4, s6, s7, s13, e6, p3.
+.macro eb_ch(L, B, F) {
+        yld(s4, CL_C)
+        alu s4, s4, s14, #OP_SUB
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, ebm         ; mono
+        yld(s4, CL_CH)          ; (delay slots)
+        alu s3, s14, s4, #OP_SUB
+        stk e6, s3
+        ptst p3, s0, #EQ4, #PTST
+        jmp #IF_NOT, #3, eb1
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        cb_at(F)
+        jmp #ALWAYS, #0, L
+        ldy s6, e6              ; (delay slot)
+        x03.agu A7, A7, #21, #0, A0 ; (delay slot)
+eb1:    ldi s3, #B
+        alu s3, s3, s15, #OP_ADD
+        amy(A7, s3)
+ebm:
+}
+
+; celt_final: s4 = bits left - (C - 1), so that LE4 asks for fewer than C. Uses s5.
+.macro st_bl() {
+        yld(s5, CL_C1)
+        alu s4, s4, s5, #OP_ADD
+}
+
+; celt_caps: cache_caps' row 21 (2 lm + C - 1) in s9. Uses s2, s4, s5.
+.macro st_caps_row() {
+        yld(s2, CL_C)
+        alu s2, s2, s14, #OP_SUB
+        ldi s4, #21
+        x18.mpy s2, s5, s2, s4
+        alu s9, s9, s2, #OP_ADD
+}
+
+; r = C r. Uses t, e6.
+.macro st_xc(r, t) {
+        yld(t, CL_C1)
+        alu r, t, r, #ASR
+}
+
+; A shift count r += C - 1 (st_shp) or -= C - 1 (st_shn). Uses s5, e6.
+.macro st_shp(r) {
+        yld(s5, CL_C1)
+        alu r, r, s5, #OP_SUB
+}
+.macro st_shn(r) {
+        yld(s5, CL_C1)
+        alu r, r, s5, #OP_ADD
+}
+
+; The allocation's floor C << 3 (al_flr), that + 8 (al_flr16, uses s2), and d = the floor when
+; v = 1, 0 when v = 0 (al_f8, uses s5).
+.macro al_flr(r) {
+        yld(r, CL_AF)
+}
+.macro al_flr16(r) {
+        yld(r, CL_AF)
+        ldi s2, #8
+        alu r, r, s2, #OP_ADD
+}
+.macro al_f8(d, v) {
+        alu v, s0, v, #OP_SUB
+        yld(s5, CL_AF)
+        x18.and d, v, s5
+}
+
+; The intensity and dual-stereo reserves (rate.zig compute): Y:CL_IRSV, CL_DRSV, out of
+; X:XC_TOTAL.
+.macro al_rsv() {
+        ; log2_frac_table[end - start] when it fits, then 8 when 8 are left
+        ldi s3, #0
+        ys(CL_IRSV)
+        ys(CL_DRSV)
+        yld(s4, CL_C1)
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, rsvd        ; mono
+        ldy s5, e10             ; (delay slot)
+        ldy s6, e9              ; (delay slot)
+        alu s5, s5, s6, #OP_SUB
+        ldi s6, #YM_L2F - 1
+        alu s5, s5, s6, #OP_ADD
+        ealu e6, s5, #1, #5
+        ldy s5, e6
+        xget(s7, XC_TOTAL)
+        alu s4, s7, s5, #OP_SUB
+        ptst p3, s0, #LT4, #PTST ; more than total: none
+        jmp #3, #3, rsvd
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        alu s7, s4, s0, #OP_ADD
+        alu s3, s5, s0, #OP_ADD
+        ys(CL_IRSV)
+        ldi s5, #8
+        alu s4, s7, s5, #OP_SUB
+        al_ge0()
+        ldi s5, #-3
+        alu s3, s5, s4, #ASR
+        ys(CL_DRSV)
+        alu s7, s7, s3, #OP_SUB
+        xput(XC_TOTAL, s7)
+rsvd:
+}
+
+; The skip loop's skipped band (s6 its bits, s9 its floor): a nonzero intensity reserve
+; becomes log2_frac_table[j - start], psum giving back the old (s6) and taking the new (s9).
+.macro al_skrsv() {
+        yld(s4, CL_IRSV)
+        alu s6, s6, s4, #OP_ADD
+        ptst p3, s0, #LE4, #PTST
+        jmp #3, #3, skn
+        ldy s5, e9              ; (delay slot)
+        alu s5, s15, s5, #OP_SUB ; (delay slot) j - start
+        ldi s7, #YM_L2F - 1
+        alu s5, s5, s7, #OP_ADD
+        ealu e6, s5, #1, #5
+        ldy s4, e6
+        lde e6, #CL_IRSV
+        stk e6, s4
+skn:    alu s9, s9, s4, #OP_ADD
+}
+
+; The stereo parameters: intensity = start + ec_dec_uint(coded + 1 - start) while its reserve
+; is left, else 0; at intensity <= start the dual-stereo reserve goes back to total;
+; dual_stereo one bit while its reserve is left.
+.macro al_stereo() {
+        ldi s3, #0
+        yld(s4, CL_IRSV)
+        ptst p3, s0, #LE4, #PTST
+        jmp #3, #3, ino
+        ys(CL_INT)              ; (delay slots) 0
+        yld(s7, CL_CODED)
+        ldy s5, e9
+        alu s7, s7, s5, #OP_SUB ; ft - 1 = coded - start
+        callx(rd_uint_sub)
+        ldi s6, #0              ; (delay slot)
+        nop()                   ; (delay slot)
+        ldy s5, e9
+        alu s3, s2, s5, #OP_ADD
+        ys(CL_INT)
+ino:    ldy s5, e9
+        alu s4, s3, s5, #OP_SUB
+        ptst p3, s0, #LE4, #PTST ; intensity <= start
+        jmp #IF_NOT, #3, idk
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        yld(s3, CL_DRSV)
+        xget(s4, XC_TOTAL)
+        alu s4, s4, s3, #OP_ADD
+        stx A3, s4
+        ldi s3, #0
+        ys(CL_DRSV)
+idk:    ldi s3, #0
+        yld(s4, CL_DRSV)
+        ptst p3, s0, #LE4, #PTST
+        jmp #3, #3, dno
+        ys(CL_DUAL)             ; (delay slots) 0
+        callx(rd_logp_sub)
+        ldi s6, #1              ; (delay slot)
+        nop()                   ; (delay slot)
+        alu s3, s1, s0, #OP_ADD
+        ys(CL_DUAL)
+dno:
+}
+
+; al_fine's den: s2 = n, s11 = C n, + 1 for a jointly coded band of n > 2 below the intensity
+; band.
+.macro al_den() {
+        alu s2, s11, s0, #OP_ADD ; n
+        yld(s4, CL_C1)
+        alu s11, s4, s11, #ASR  ; C n
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, dnn          ; mono
+        ldi s5, #2              ; (delay slot)
+        alu s4, s2, s5, #OP_SUB ; (delay slot) n - 2
+        ptst p3, s0, #LE4, #PTST
+        jmp #3, #3, dnn
+        yld(s4, CL_DUAL)        ; (delay slots)
+        ptst p3, s0, #EQ4, #PTST
+        jmp #IF_NOT, #3, dnn
+        yld(s4, CL_INT)         ; (delay slots)
+        alu s4, s15, s4, #OP_SUB
+        ptst p3, s0, #LT4, #PTST
+        jmp #IF_NOT, #3, dnn
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        alu s11, s11, s14, #OP_ADD ; den
+dnn:
+}
+
 ; Stereo frames are silence until channel 1's bands decode. Keeps s3.
 .macro mm_gate() {
-        yld(s4, YM_C)
+        yld(s4, CL_C)
         alu s4, s4, s14, #OP_SUB
         ptst p3, s0, #EQ4, #PTST
         jmp #IF_NOT, #3, mm_noc

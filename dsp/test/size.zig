@@ -43,6 +43,7 @@ test "opus_packet fits program memory" {
     try @import("../opus_player.zig").program(&src.writer, "lib", .podcast);
     const prog = try h.assemble(gpa, src.written());
     defer gpa.free(prog);
+    std.debug.print("opus podcast image: {d} syllables\n", .{prog.len});
     std.testing.expect(prog.len <= @import("../opus_player.zig").budget) catch |e| {
         std.log.err("opus_packet: {d} syllables", .{prog.len});
         return e;

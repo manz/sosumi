@@ -154,6 +154,7 @@ put:    alu s3, s1, s0, #OP_ADD
         ldy s1, e3
         ldi s4, #42
         x18.mpy s9, s5, s1, s4  ; 42 lm
+        st_caps_row()
         ldy s15, e9
 cap:    cb_width()
         cb_at(YT_CAPS)
@@ -163,6 +164,7 @@ cap:    cb_width()
         ldi s4, #64
         alu s5, s5, s4, #OP_ADD
         x18.mpy s5, s4, s5, s2
+        st_xc(s5, s4)
         ldi s4, #2
         alu s5, s4, s5, #ASR
         cb_at(CB_CAP)
@@ -186,6 +188,7 @@ cap:    cb_width()
         ys(CS_DLOGP)
         ldy s15, e9
 bst:    cb_width()
+        st_xc(s2, s4)
         ldi s4, #-3
         alu s5, s4, s2, #ASR    ; 8 width
         ldi s4, #48
