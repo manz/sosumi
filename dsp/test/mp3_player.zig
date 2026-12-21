@@ -105,6 +105,9 @@ test "the MP3 x17 image's init pass, then its decoder at q256, decode as the twi
         try h.stagePacket(gpa, &state, frame);
         state.halted = false;
         state.cur_lane = 0;
+        // calls land at the arm's entry, x00.ctl (928) and jmp mode 4 (1257, 1597) alike
+        state.call_base = 256;
+        state.call4_base = 256;
         _ = try h.emu.runFrom(gpa, &state, p, 256, 1 << 23);
         try testing.expect(state.halted and !state.stream_starved);
         const len = state.getY(map.at("RING_E") + 2 * k + 1).?;
