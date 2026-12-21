@@ -43,3 +43,50 @@
 .macro al_den() {
         alu s2, s11, s0, #OP_ADD ; n
 }
+
+; quant_all_bands' stereo steps (lib/opus_music.sm): none. quant_band's gain is Q15 one.
+.macro qb_g() {
+        ldi s3, #32767
+}
+.macro st_thoff() {
+}
+.macro st_thn2() {
+}
+.macro st_thqn() {
+}
+.macro st_thpdf(L) {
+}
+.macro st_thinv() {
+}
+.macro st_fs() {
+}
+.macro st_ycm() {
+}
+.macro st_ycm0() {
+}
+.macro st_band0() {
+}
+.macro st_band1(L) {
+}
+
+; anti_collapse's and denormalise's channel: X:XS, its energies and masks; mono's history is
+; the larger of both channels'.
+.macro ch_base(r) {
+        ldi r, #XS
+}
+.macro ch_x(r) {
+        ldi r, #XS
+}
+.macro ch_cm(r) {
+        ldi r, #CB_CM - 1
+}
+.macro ch_eb(d) {
+        xat(d, EB_OLD, s15)
+}
+.macro ac_hist() {
+        ac_mono()
+}
+.macro ac_next(L) {
+}
+.macro st_post(L) {
+}

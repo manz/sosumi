@@ -71,7 +71,6 @@ mm_valid:
         ptst p3, s0, #EQ4, #PTST
         jmp #IF_NOT, #3, mm_noc ; SILK, hybrid: silence
         yld(s3, CL_LEN)         ; (delay slots)
-        mm_gate()               ; (opus_music.sm)
         callx(op_rdi_sub)
         ldi s4, #1              ; (delay slot) the frame from byte 1
         nop()                   ; (delay slot)

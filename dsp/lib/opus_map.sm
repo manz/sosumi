@@ -244,10 +244,47 @@
 .const YM      = 0x1910
 .const YM_CH   = YM             ; the synthesis's channel, the frame's coded channels (1, 2)
 .const YM_T    = YM + 2         ; scratch
+.const YM_DX   = YM + 3         ; anti-collapse's and denormalise's channel: its X, its energies' offset,
+.const YM_DE   = YM + 4         ; its collapse masks less 1
+.const YM_CMB  = YM + 5
+.const YM_E    = YM + 6         ; per channel, denormalise's block exponent (2)
 .const YM_CHT  = YM + 0x10      ; per channel, Y:SV_OUT .. SV_SZI's 7 words (opus_syn.zig `channel`)
 .const YS_SZI2 = YM + 0x20      ; channel 1's transforms: YS_SZI and YS_REC's, X2S into DM2
 .const YS_REC2 = YM + 0x28      ; to YM + 0xFE
 .const YM_L2F  = YM + 0x100     ; LOG2_FRAC_TABLE (24, rate.zig): the intensity reserve by band count
+; stereo quant_all_bands (lib/opus_music.sm st_band0, st_band1): quant_band's gain, the band's
+; job, y_cm, fold_start, mid and side bits, order, itheta, inv, gains, the first job's mask,
+; rebalance's remaining_bits, the fill before compute_theta, compute_theta's stereo flags (any,
+; N = 2, N > 2), the band's own lowband, lowband_out, scratch and X, the mid and side fills,
+; scratch
+.const YB      = YM + 0x140
+.const YB_G     = YB + 0
+.const YB_JOB   = YB + 1
+.const YB_YCM   = YB + 2
+.const YB_FS    = YB + 3
+.const YB_MB    = YB + 4
+.const YB_SB    = YB + 5
+.const YB_ORD   = YB + 6
+.const YB_ITH   = YB + 7
+.const YB_INV   = YB + 8
+.const YB_MID   = YB + 9
+.const YB_SIDE  = YB + 10
+.const YB_CM1   = YB + 11
+.const YB_RB    = YB + 12
+.const YB_FILL0 = YB + 13
+.const YB_STH   = YB + 14
+.const YB_TH2   = YB + 15
+.const YB_STEP  = YB + 16
+.const YB_LBX   = YB + 17
+.const YB_OUTX  = YB + 18
+.const YB_SCRX  = YB + 19
+.const YB_LO    = YB + 20
+.const YB_MF    = YB + 21
+.const YB_SF    = YB + 22
+.const YB_T1    = YB + 23
+.const YB_T2    = YB + 24
+.const YB_BAND  = YB + 25       ; the band's b, back in QB_BITS for update_lowband
+.const CB_CM2  = YM + 0x170     ; channel 1's collapse masks (21)
 
 .const PKT     = 0x2C90         ; the packet, two bytes a word, big-endian, above SILK's Y
 .const PKT_MAX = 1280           ; bytes

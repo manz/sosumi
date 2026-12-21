@@ -16,6 +16,7 @@ const t = opus.celt.tables;
 const rate = opus.celt.rate;
 const energy = opus.celt.energy;
 const vq = opus.celt.vq;
+const bands = opus.celt.bands;
 const Celt = opus.celt.decoder.Decoder;
 const Word = fx.Word;
 const nb = t.nb_ebands;
@@ -43,6 +44,10 @@ pub const Snap = struct {
     rd_alloc: range.Decoder = undefined,
     old_fine: energy.Bands = undefined,
     rd_fine: range.Decoder = undefined,
+    x: [2 * 960]Word = @splat(0),
+    masks: [2 * nb]u8 = @splat(0),
+    seed: u32 = 0,
+    rd_bands: range.Decoder = undefined,
 };
 
 /// The oracle's `decode` to the fine energies for one frame of `c` coded channels.
@@ -122,6 +127,26 @@ pub fn frame(self: *Celt, dec: *range.Decoder, len: usize, n: usize, c: u2, s: *
     energy.unquantFine(start, end, old, &s.alloc.fine_quant, dec, c);
     s.old_fine = old.*;
     s.rd_fine = dec.*;
+    s.seed = self.rng;
+    bands.quantAll(.{
+        .start = start,
+        .end = end,
+        .x = s.x[0..n],
+        .y = if (c == 2) s.x[n .. 2 * n] else null,
+        .collapse_masks = s.masks[0 .. @as(usize, c) * nb],
+        .pulses = &s.alloc.pulses,
+        .short_blocks = transient,
+        .spread = spread,
+        .dual_stereo = s.alloc.dual_stereo,
+        .intensity = s.alloc.intensity,
+        .tf_res = &s.tf_res,
+        .total_bits = @as(i32, @intCast(len * (8 << bitres))) - s.anti_collapse_rsv,
+        .balance = s.alloc.balance,
+        .lm = lm,
+        .coded_bands = s.alloc.coded_bands,
+        .disable_inv = self.disable_inv,
+    }, dec, &s.seed);
+    s.rd_bands = dec.*;
 }
 
 /// opus_twin.zig's tf_decode (libopus celt_decoder.c), which takes no channel count.
@@ -159,7 +184,7 @@ pub fn allFrames(gpa: std.mem.Allocator) ![]Frame {
     const dec = try gpa.create(opus.decoder.Decoder);
     defer gpa.destroy(dec);
     var pcm: [opus.decoder.max_frame * 2]i16 = undefined;
-    inline for (.{ "celt_st24.pkts", "celt_st64.pkts", "celt_st128.pkts" }) |file| {
+    inline for (.{ "celt_st24.pkts", "celt_st64.pkts", "celt_st128.pkts", "celt_stsm.pkts", "celt_stpan.pkts" }) |file| {
         const pkts = try pk.split(gpa, @embedFile(file));
         defer gpa.free(pkts);
         dec.* = opus.decoder.Decoder.init(2);
@@ -219,6 +244,9 @@ fn source(comptime stages: []const u8) []const u8 {
     \\.include "lib/opus_side.sm"
     \\.include "lib/opus_alloc.sm"
     \\.include "lib/opus_fine.sm"
+    \\.include "lib/opus_pvq.sm"
+    \\.include "lib/opus_vq.sm"
+    \\.include "lib/opus_bands.sm"
     \\.include "lib/opus_music.sm"
     \\dsp_entry:
     \\        ldi s14, #1
@@ -229,6 +257,7 @@ fn source(comptime stages: []const u8) []const u8 {
         \\        x17.halt
         \\.include "lib/opus_rds.sm"
         \\.include "lib/opus_cls.sm"
+        \\.include "lib/opus_bls.sm"
         \\
     ;
 }
@@ -238,6 +267,7 @@ const stage_src = [_][]const u8{
     source("        celt_front()\n        celt_side()\n"),
     source("        celt_front()\n        celt_side()\n        celt_alloc()\n"),
     source("        celt_front()\n        celt_side()\n        celt_alloc()\n        celt_fine()\n"),
+    source("        celt_front()\n        celt_side()\n        celt_alloc()\n        celt_fine()\n        celt_bands()\n"),
 };
 
 test "stereo CELT's energies and allocation decode as the oracle's" {
@@ -268,6 +298,18 @@ test "stereo CELT's energies and allocation decode as the oracle's" {
             try player.stageFor(&st, gpa, .music);
             try twin.stageRange(&st, gpa, f.pkt, 1, range.Decoder.init(f.pkt[1..]));
             for (0..2 * nb) |i| try h.putX(&st, gpa, map.at("EB_OLD") + @as(u32, @intCast(i)), f.before.old_ebands[i]);
+            try h.putX(&st, gpa, map.at("XQ_SH"), @intCast(f.before.rng >> 16));
+            try h.putX(&st, gpa, map.at("XQ_SL"), @intCast(f.before.rng & 0xFFFF));
+            for (0..960) |j| {
+                const k: u32 = @intCast(j);
+                try h.putX(&st, gpa, map.at("XS") + k, 0);
+                try h.putX(&st, gpa, map.at("X2S") + k, 0);
+            }
+            for (0..624) |j| {
+                const k: u32 = @intCast(j);
+                try h.putX(&st, gpa, map.at("XNORM") + k, 0);
+                try h.putX(&st, gpa, map.at("X2NORM") + k, 0);
+            }
             const frame_len: i32 = @intCast(f.pkt.len - 1);
             const vals = [_]i32{ frame_len, @intCast(f.before.start), @intCast(f.before.end), f.lm, f.c, 1 - @as(i32, f.c), @as(i32, f.c) << 3 };
             inline for (.{ "CL_LEN", "CL_START", "CL_END", "CL_LM", "CL_C", "CL_C1", "CL_AF" }, 0..) |name, k| try h.putY(&st, gpa, map.at(name), vals[k]);
@@ -302,13 +344,92 @@ test "stereo CELT's energies and allocation decode as the oracle's" {
                     try testing.expectEqual(sw(a.balance), st.readX(map.at("XC_BAL")).?);
                     try twin.expectRange(&st, s.rd_alloc);
                 },
-                else => {
+                3 => {
                     try expectEnergies(&st, &s.old_fine, "fine");
                     try twin.expectRange(&st, s.rd_fine);
+                },
+                else => {
+                    const m: usize = @as(usize, 1) << f.lm;
+                    const top = m * @as(usize, @intCast(t.ebands[f.before.end]));
+                    for (0..top) |j| {
+                        for (0..f.c) |ch| {
+                            const base: u32 = if (ch == 0) map.at("XS") else map.at("X2S");
+                            testing.expectEqual(sw(s.x[ch * f.n + j]), st.readX(base + @as(u32, @intCast(j))) orelse 0xDEAD) catch |e| {
+                                std.debug.print("channel {d} coefficient {d}\n", .{ ch, j });
+                                return e;
+                            };
+                        }
+                    }
+                    for (f.before.start..f.before.end) |i| {
+                        const k: u32 = @intCast(i);
+                        try expectY(&st, map.at("CB_CM") + k, s.masks[i * f.c], "mask", i);
+                        if (f.c == 2) try expectY(&st, map.at("CB_CM2") + k, s.masks[i * 2 + 1], "mask2", i);
+                    }
+                    try testing.expectEqual(s.seed >> 16, st.readX(map.at("XQ_SH")).?);
+                    try testing.expectEqual(s.seed & 0xFFFF, st.readX(map.at("XQ_SL")).?);
+                    try twin.expectRange(&st, s.rd_bands);
                 },
             }
         }
     }
     try testing.expect(stereo > 200);
     std.debug.print("stereo energies, allocation: {d} frames ({d} stereo, {d} dual), worst {d} bundles\n", .{ fs.len, stereo, dual, worst });
+}
+
+test "st_merge is the oracle's stereo_merge, one side empty included" {
+    const gpa = testing.allocator;
+    const prog = try h.assemble(gpa, source("        st_merge()\n"));
+    defer gpa.free(prog);
+    var rnd = std.Random.DefaultPrng.init(1);
+    const r = rnd.random();
+    var copies: usize = 0;
+    for (0..400) |k| {
+        errdefer std.debug.print("case {d}\n", .{k});
+        const n: usize = ([_]usize{ 3, 4, 8, 16, 24, 48, 96, 176 })[k % 8];
+        // x of unit norm (Q14), y the side's gain times x (one side all but empty) or its own
+        const itheta: f64 = if (k % 3 == 0) 0.25 else 0.5 * r.float(f64);
+        const mid: Word = fx.w(@as(i32, @intFromFloat(32767 * @cos(itheta * std.math.pi))));
+        const side = @sin(itheta * std.math.pi);
+        var a: [176]f64 = undefined;
+        var b: [176]f64 = undefined;
+        var ea: f64 = 0;
+        var eb: f64 = 0;
+        const noise: f64 = if (k % 2 == 0) 0.03 * r.float(f64) else 1;
+        const flip: f64 = if (r.boolean()) 1 else -1;
+        for (0..n) |j| {
+            a[j] = r.floatNorm(f64);
+            b[j] = flip * a[j] + noise * r.floatNorm(f64);
+            ea += a[j] * a[j];
+            eb += b[j] * b[j];
+        }
+        var x: [176]Word = undefined;
+        var y: [176]Word = undefined;
+        for (0..n) |j| {
+            x[j] = fx.w(@as(i32, @intFromFloat(@round(16383 * a[j] / @sqrt(ea)))));
+            y[j] = fx.w(@as(i32, @intFromFloat(@round(16383 * side * b[j] / @sqrt(eb)))));
+        }
+        var st: h.emu.State = .{ .map = player.tableFor(.music) };
+        defer st.deinit(gpa);
+        try player.stageFor(&st, gpa, .music);
+        const at = 64;
+        try h.putY(&st, gpa, map.at("YB_LO"), @intCast(map.at("XS") + at));
+        try h.putY(&st, gpa, map.at("QB_N"), @intCast(n));
+        try h.putY(&st, gpa, map.at("YB_MID"), mid);
+        for (0..n) |j| {
+            const q: u32 = @intCast(at + j);
+            try h.putX(&st, gpa, map.at("XS") + q, x[j]);
+            try h.putX(&st, gpa, map.at("X2S") + q, y[j]);
+        }
+        bands.stereoMerge(x[0..n], y[0..n], mid);
+        if (std.mem.eql(Word, x[0..n], y[0..n])) copies += 1;
+        _ = try h.emu.runFrom(gpa, &st, prog, 0, 1 << 20);
+        try testing.expect(st.halted);
+        for (0..n) |j| {
+            const q: u32 = @intCast(at + j);
+            try testing.expectEqual(sw(x[j]), st.readX(map.at("XS") + q).?);
+            try testing.expectEqual(sw(y[j]), st.readX(map.at("X2S") + q).?);
+        }
+    }
+    try testing.expect(copies > 20);
+    std.debug.print("st_merge: 400 cases, {d} copies\n", .{copies});
 }
