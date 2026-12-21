@@ -24,6 +24,13 @@ $F -f lavfi -i "aevalsrc='$E)':s=48000:d=8" \
 $F -f lavfi -i "aevalsrc='0.25*sin(2*PI*220*t+3*sin(2*PI*5*t))+0.2*sin(2*PI*330*t)+0.15*sin(2*PI*495*t)+0.1*sin(2*PI*1760*t)':s=48000:d=8" \
   -f lavfi -i "anoisesrc=color=pink:amplitude=0.15:sample_rate=48000:seed=7:d=8" \
   -filter_complex "amix=inputs=2:normalize=0" $T/music.wav
+# stereo music: the chord left, the chord 3 cents sharp and a fifth higher right, each over its
+# own pink noise, a tone panned across, and a decaying burst every half second, left and right
+# a quarter apart: correlated low bands, decorrelated highs, transients
+$F -f lavfi -i "aevalsrc='0.25*sin(2*PI*220*t+3*sin(2*PI*5*t))+0.2*sin(2*PI*330*t)+0.1*sin(2*PI*1760*t)+0.1*(0.5+0.5*sin(2*PI*0.4*t))*sin(2*PI*2500*t)+0.5*exp(-30*mod(t,0.5))*sin(2*PI*90*t+40*exp(-30*mod(t,0.5)))|0.25*sin(2*PI*220.38*t+3*sin(2*PI*5.2*t))+0.15*sin(2*PI*495*t)+0.1*sin(2*PI*1760*t)+0.1*(0.5-0.5*sin(2*PI*0.4*t))*sin(2*PI*2500*t)+0.4*exp(-60*mod(t+0.25,0.5))*sin(2*PI*3000*t*(1+mod(t+0.25,0.5)))':s=48000:d=8" \
+  -f lavfi -i "anoisesrc=color=pink:amplitude=0.12:sample_rate=48000:seed=7:d=8" \
+  -f lavfi -i "anoisesrc=color=pink:amplitude=0.12:sample_rate=48000:seed=11:d=8" \
+  -filter_complex "[1][2]join=inputs=2:channel_layout=stereo[n];[0][n]amix=inputs=2:normalize=0" $T/stereo.wav
 $F -i $T/voice.wav -i $T/music.wav -filter_complex \
   "[0]atrim=0:2,asetpts=N/SR/TB[a];[1]atrim=0:1.6,asetpts=N/SR/TB[b];[0]atrim=2:5,asetpts=N/SR/TB[c];[a][b][c]concat=n=3:v=0:a=1" $T/switch.wav
 
@@ -47,6 +54,18 @@ enc lm1 music -b:a 24k -application lowdelay -frame_duration 5
 cut lm1 200 $O/celt_lm1.pkts 240
 enc lm2 music -b:a 24k -application lowdelay -frame_duration 10
 cut lm2 100 $O/celt_lm2.pkts 120
+# stereo CELT FB at 20 ms, the music encodes' shape: 64k (intensity from the middle bands),
+# 128k (dual stereo, intensity near the top)
+enc2() { # name rate
+  $F -i $T/stereo.wav -ac 2 -c:a libopus -b:a $2 -application audio -f mp4 $T/$1.m4a
+}
+enc2 st64 64k
+cut st64 50 $O/celt_st64.pkts 100
+enc2 st128 128k
+cut st128 50 $O/celt_st128.pkts 100
+# a stereo stream at 24k: libopus codes some frames mono
+enc2 st24 24k
+cut st24 50 $O/celt_st24.pkts 100
 # SILK only: NB, MB, WB (with LBRR frames), WB at 10 and 60 ms
 enc nb voice -b:a 6k -application voip
 cut nb 100 $O/silk_nb.pkts 60

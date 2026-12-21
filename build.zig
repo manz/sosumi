@@ -57,7 +57,7 @@ pub fn build(b: *std.Build) void {
         dsp_t.root_module.addAnonymousImport(file, .{ .root_source_file = b.path(b.fmt("testdata/{s}", .{file})) });
     }
     // Opus packets opusdec dumped (each behind its u32 length), for the Opus program's tests
-    for ([_][]const u8{ "modes.pkts", "celt_lm0.pkts", "celt_lm1.pkts", "celt_lm2.pkts", "silk_nb.pkts", "silk_mb.pkts", "silk_wb.pkts", "silk_wb10.pkts", "silk_wb60.pkts", "silk_dc.pkts" }) |file| {
+    for ([_][]const u8{ "modes.pkts", "celt_lm0.pkts", "celt_lm1.pkts", "celt_lm2.pkts", "silk_nb.pkts", "silk_mb.pkts", "silk_wb.pkts", "silk_wb10.pkts", "silk_wb60.pkts", "silk_dc.pkts", "celt_st24.pkts", "celt_st64.pkts", "celt_st128.pkts" }) |file| {
         dsp_t.root_module.addAnonymousImport(file, .{ .root_source_file = b.path(b.fmt("testdata/opus/{s}", .{file})) });
     }
     // one binary, run as shards side by side: the tests are emulator-bound and single-threaded.
