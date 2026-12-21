@@ -239,6 +239,8 @@
 .const YQS_END = 0x16EA
 .const YT_EBM  = 0x1282         ; by LM, rows of 32: eBands << LM, then 120 << LM (23), in YS's block
 .const YT_RCP  = 0x1700         ; floor(2^23 / d) + 1 as >> 12, & 0xFFF at + 2 d, d < 257 (opus_rds.sm)
+.const YT_PVQD = 0x1902         ; from PVQ U's row a, one word in, to row a - 1, at 14 - a (opus_pvq.sm)
+.const YT_PVQD_END = 0x190F
 
 ; the music image's Y, over SILK's (opus_silk.sm SY..)
 .const YM      = 0x1910
@@ -305,6 +307,16 @@
         stk e6, src             ; no post-modify: e6 stays YAM
         nop()                   ; fact 1206
         x03.acp an, A0, e6, #1
+}
+
+; X:[A9 ..], s12 (>= 1) words = s3: three bundles a word, the count in the store's third slot
+; and the next test in the second delay slot. Uses s12, p3.
+.macro xfill() {
+        alu s12, s12, s14, #OP_SUB
+        ptst p3, s0, #LE12, #PTST
+fz:     jmp #IF_NOT, #3, fz
+        pks(3, A9, 12, s12, s14, 5) ; (delay slot) the count
+        ptst p3, s0, #LE12, #PTST ; (delay slot)
 }
 
 ; D = min(D, X) = X - max(0, X - D): three syllables (relu, handbook "24-bit logic") where
