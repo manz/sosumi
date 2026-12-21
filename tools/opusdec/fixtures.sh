@@ -66,6 +66,30 @@ cut st128 50 $O/celt_st128.pkts 100
 # a stereo stream at 24k: libopus codes some frames mono
 enc2 st24 24k
 cut st24 50 $O/celt_st24.pkts 100
+# stereo at the short frames (bands one and two bins wide), narrower bands, and mono and stereo
+# packets in turn: 2.5 ms WB and FB, 5 ms, 10 ms mono, 10 ms stereo, 2.5 ms mono, 20 ms
+encs() { # name rate frame_duration args...
+  n=$1; r=$2; d=$3; shift 3
+  $F -i $T/stereo.wav -ac 2 -c:a libopus -b:a $r -application lowdelay -frame_duration $d "$@" -f mp4 $T/$n.m4a
+}
+encs s0wb 64k 2.5 -cutoff 8000
+cut s0wb 400 $T/s0.pkts 120
+encs s0fb 160k 2.5
+cut s0fb 380 $T/s1.pkts 160
+encs s1 64k 5
+cut s1 190 $T/s2.pkts 120
+encs s2 40k 10
+cut s2 95 $T/s3.pkts 100
+encs s3 32k 20
+cut s3 45 $T/s4.pkts 60
+cut lm2 100 $T/s5.pkts 20
+cut lm0fb 400 $T/s6.pkts 40
+cat $T/s0.pkts $T/s1.pkts $T/s2.pkts $T/s5.pkts $T/s3.pkts $T/s6.pkts $T/s4.pkts > $O/celt_stsm.pkts
+# one channel empty, then the other, with digital silence between (stereo_merge's copy)
+$F -i $T/music.wav -filter_complex \
+  "[0]asplit[a][b];[a]volume=0:enable='gte(t,1.5)'[l];[b]volume=0:enable='lt(t,2)'[r];[l][r]join=inputs=2:channel_layout=stereo" $T/pan.wav
+$F -i $T/pan.wav -ac 2 -c:a libopus -b:a 96k -application audio -f mp4 $T/pan.m4a
+cut pan 40 $O/celt_stpan.pkts 90
 # SILK only: NB, MB, WB (with LBRR frames), WB at 10 and 60 ms
 enc nb voice -b:a 6k -application voip
 cut nb 100 $O/silk_nb.pkts 60
