@@ -354,7 +354,8 @@ rdb_p:  alu s12, s7, s12, #ASR
         x18.and s1, s1, s6
         rd_ret()
 
-; ilog(rng) = 15 + bitlen(rh) = 38 - norm(rh): rng > 2^23 after normalize.
+; ilog(rng) = 15 + bitlen(rh) = 38 - norm(rh): rng > 2^23 after normalize. Uses s1..s4, A3 only:
+; op_redflag's call slots keep e6 and s5 across it.
 rd_tell_sub:
         rget(s2, A18)
         x01.norm s3, s2
