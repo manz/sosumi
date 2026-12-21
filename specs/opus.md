@@ -574,10 +574,24 @@ custom map is `music_lines` (questions.md 56), X 0x2780..0x337F on P's lane tops
 image ends below q 0x3400.
 
 The image decodes stereo and mono CELT to interleaved stereo, bit-exact with the twin at two
-channels on every `celt_*` fixture (**MEASURED** in x17; not yet run on the device). Bundles
+channels on every `celt_*` fixture (**MEASURED** in x17). Bundles
 a 20 ms packet: 64 kbps mean 713,042, worst 832,852; 128 kbps mean 900,953, worst 1,158,853;
 real music at 160 kbps mean 0.92 to 1.05 million, worst 1.38 million. The inverse MDCT is
 about 20% of it and no single routine passes 9%.
+
+On the device (chikuma rig, 2026-12-22, image bf43660a, sm1 divider 0 and 3) seven clips are
+bit-exact, both channels, every sample the capture held (**MEASURED**; shortframes: 352,800 of
+364,800 compared). Engine time a packet, mean / worst:
+
+| clip | divider 0, ms | divider 3, ms |
+|---|---|---|
+| stereo 96 kbps, 20 ms (2 clips) | 6.91 to 7.38 / 9.49 | 27.5 to 29.3 / 37.6 |
+| stereo 160 kbps, 20 ms (3 clips) | 8.71 to 9.96 / 12.61 | 34.6 to 39.5 / 50.0 |
+| mono, 10 ms | 2.56 / 3.23 | 10.2 / 10.6 |
+| 2.5 to 20 ms, mono and stereo | 2.54 / 6.89 | 10.1 / 27.5 |
+
+So stereo music plays in real time at divider 0, its worst packet at 63% of 20 ms, and not at
+divider 3. X on P's lane tops (`.xdata` and channel 1's state) works as mapped.
 
 | | decoder pass syllables |
 |---|---|
