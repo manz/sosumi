@@ -40,6 +40,15 @@
         nop()
 }
 
+; cb_next without its two slots: the caller follows it with its own two delay-slot bundles.
+.macro cb_nextx(L) {
+        ldy s4, e10
+        alu s15, s15, s14, #OP_ADD
+        alu s4, s15, s4, #OP_SUB
+        ptst p3, s0, #LT4, #PTST
+        jmp #3, #3, L
+}
+
 ; s4 = total - (tell + K), p3 = s4 C 0 (C: LT4 when the next read does not fit). s1 = tell.
 ; Uses s1..s7.
 .macro cl_tell(K, C) {
@@ -81,19 +90,18 @@ mx:     pk(s5, A8, s0, s0, s0, 0, s0, s0, 0, 0)
         cl_tell(0, LE4)
         jmp #3, #3, quiet
         alu s4, s1, s14, #OP_SUB ; (delay slot)
-        ldi s6, #15             ; (delay slot)
+        ldi s3, #1              ; (delay slot) quiet's (s3 is dead at pf)
         ptst p3, s0, #EQ4, #PTST
-        jmp #IF_NOT, #3, pf
-        nop()
-        nop()
+        jmp #IF_NOT, #3, pf1
+        ldy s4, e9              ; (delay slot) pf's
+        ldi s6, #15             ; (delay slot)
         ocall(rd_logp_sub)
         alu s4, s1, s0, #OP_ADD
         ptst p3, s0, #EQ4, #PTST
-        jmp #3, #3, pf
-        nop()
-        nop()
-quiet:  ldi s3, #1              ; nbits_total += total - tell: tell becomes total
-        ys(CL_SIL)
+        jmp #3, #3, pf1
+        ldy s4, e9              ; (delay slot) pf's (s4 is dead at quiet)
+        ldi s3, #1              ; (delay slot) quiet's
+quiet:  ys(CL_SIL)              ; nbits_total += total - tell: tell becomes total
         ldy s6, e2
         callx(rd_tell_sub)
         lda A3, #RS_NBT         ; (delay slot)
@@ -103,14 +111,14 @@ quiet:  ldi s3, #1              ; nbits_total += total - tell: tell becomes tota
         xput(RS_NBT, s5)
         ; the post-filter: start == 0 and tell + 16 <= total
 pf:     ldy s4, e9
-        ptst p3, s0, #EQ4, #PTST
-        jmp #IF_NOT, #3, tr
-        nop()
-        nop()
-        cl_tell(16, LT4)
-        jmp #3, #3, tr
-        ldi s6, #1              ; (delay slot)
+pf1:    ptst p3, s0, #EQ4, #PTST
+        jmp #IF_NOT, #3, tr1
+        ldy s4, e3              ; (delay slot) tr's (s4 is the call's scratch)
         nop()                   ; (delay slot)
+        cl_tell(16, LT4)
+        jmp #3, #3, tr1
+        ldi s6, #1              ; (delay slot)
+        ldy s4, e3              ; (delay slot) tr's
         ocall(rd_logp_sub)
         alu s4, s1, s0, #OP_ADD
         ptst p3, s0, #EQ4, #PTST
@@ -119,21 +127,20 @@ pf:     ldy s4, e9
         ldi s7, #5              ; (delay slot)
         ocall(rd_uint_sub)       ; octave = uint(6)
         alu s3, s2, s0, #OP_ADD
-        ys(CL_PFP)             ; the octave, for now
+        lde e6, #CL_PFP         ; the octave, for now
         ldi s6, #4
         callx(rd_bits_sub)      ; 4 + octave bits
         alu s6, s6, s2, #OP_ADD ; (delay slot)
-        nop()                   ; (delay slot)
+        stk e6, s3              ; (delay slot)
         yld(s2, CL_PFP)
         ldi s3, #16
         alu s2, s0, s2, #OP_SUB
         alu s3, s2, s3, #ASR    ; 16 << octave
         alu s3, s3, s1, #OP_ADD
         alu s3, s3, s14, #OP_SUB
-        stk e6, s3
         callx(rd_bits_sub)      ; qg
         ldi s6, #3              ; (delay slot)
-        nop()                   ; (delay slot)
+        stk e6, s3              ; (delay slot)
         alu s1, s1, s14, #OP_ADD
         ldi s2, #3072
         x18.mpy s3, s4, s1, s2  ; 3072 (qg + 1), Q15
@@ -147,7 +154,7 @@ pf:     ldy s4, e9
         ys(CL_PFT)
         ; transient: lm > 0 and tell + 3 <= total
 tr:     ldy s4, e3
-        ptst p3, s0, #LE4, #PTST
+tr1:    ptst p3, s0, #LE4, #PTST
         jmp #3, #3, intra
         nop()
         nop()
@@ -227,9 +234,9 @@ band:   ldi s7, #-3
         callx(rd_lap_sub)
         ldi s4, #-6             ; (delay slot)
         alu s7, s4, s7, #ASR    ; (delay slot)
-        jmp #ALWAYS, #0, have
-        nop()
-        nop()
+        jmp #ALWAYS, #0, have2
+        alu s10, s1, s0, #OP_ADD ; (delay slot) have's first two
+        dld s5, A7, s0, e15     ; (delay slot)
 small:  ldi s4, #2
         alu s4, s2, s4, #OP_SUB
         ptst p3, s0, #LT4, #PTST
@@ -240,9 +247,9 @@ small:  ldi s4, #2
         alu s2, s14, s1, #ASR   ; s >> 1
         alu s3, s2, s2, #OP_ADD
         alu s3, s1, s3, #OP_SUB ; s & 1
-        jmp #ALWAYS, #0, have
+        jmp #ALWAYS, #0, have1
         alu s1, s2, s3, #OP_SUB ; (delay slot) one of them is 0
-        nop()                   ; (delay slot)
+        alu s10, s1, s0, #OP_ADD ; (delay slot) have's first
 one:    alu s4, s2, s14, #OP_SUB
         ptst p3, s0, #LT4, #PTST
         jmp #3, #3, have
@@ -253,8 +260,8 @@ one:    alu s4, s2, s14, #OP_SUB
 have:   ; s1 = qi: e = max(e, -9 << 10); tmp = alpha e + prev + (qi << 17), at least
         ; -28 << 17; e = (tmp + 64) >> 7; prev += (qi << 17) - beta (qi << 2)
         alu s10, s1, s0, #OP_ADD
-        dld s5, A7, s0, e15
-        ldi s4, #-9216
+have1:  dld s5, A7, s0, e15
+have2:  ldi s4, #-9216
         smax(s5, s4)
         yld(s6, CL_COEF)
         x18.mpy s7, s8, s6, s5
@@ -278,9 +285,9 @@ have:   ; s1 = qi: e = max(e, -9 << 10); tmp = alpha e + prev + (qi << 17), at l
         x18.mpy s8, s12, s6, s12
         alu s9, s9, s11, #OP_ADD
         alu s9, s9, s8, #OP_SUB
-        stx A3, s9              ; CL_PREV (A3 from xget)
-        x03.agu A7, A7, #1, #0, A0
-        cb_next(band)
+        cb_nextx(band)
+        stx A3, s9              ; (delay slot) CL_PREV (A3 from xget)
+        x03.agu A7, A7, #1, #0, A0 ; (delay slot)
 }
 
 ; One mono CELT frame of N = 120 << LM samples into Y:SV_OUT .. + N - 1, added to it when

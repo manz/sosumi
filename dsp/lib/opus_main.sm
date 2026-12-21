@@ -8,15 +8,15 @@
         yld(s4, OPK_ST)
         ptst p3, s0, #EQ4, #PTST
         jmp #IF_NOT, #3, om_bad
-        nop()
-        nop()
-        yld(s4, OPK_LEN)
+        lde e6, #OPK_LEN        ; (delay slot) s4, e6 are dead at om_bad
+        ldy s4, e6              ; (delay slot)
         ptst p3, s0, #LE4, #PTST ; empty: invalid
         jmp #IF_NOT, #3, om_some
         ldi s3, #ST_BAD         ; (delay slot)
-        nop()                   ; (delay slot)
+        lde e6, #OPK_ST         ; (delay slot) pk_toc sets e6
         jmp #ALWAYS, #0, om_bad
-        ys(OPK_ST)              ; (delay slots)
+        stk e6, s3              ; (delay slot)
+        nop()                   ; (delay slot)
 om_some:
         pk_toc(s1)
         alu s3, s1, s0, #OP_ADD
@@ -28,11 +28,12 @@ om_some:
         ptst p3, s0, #LE4, #PTST
         jmp #IF_NOT, #3, om_valid
         ldi s3, #ST_BAD         ; (delay slot)
-        nop()                   ; (delay slot)
+        lde e6, #OPK_ST         ; (delay slot) both paths store there
         jmp #ALWAYS, #0, om_bad
-        ys(OPK_ST)              ; (delay slots)
+        stk e6, s3              ; (delay slot)
+        nop()                   ; (delay slot)
 om_valid:  ldi s3, #ST_SKIP
-        ys(OPK_ST)
+        stk e6, s3
 ; The packet's frames (RFC 6716 3.2), code 0 so far: one frame from byte 1 through op_frame
 ; (lib/opus_op.sm), when this build decodes it: mono, SILK up to a slot (40 ms), hybrid, CELT
 ; of every size. OPK_ST is ST_DEC then. A frame of one byte or none is silence (no PLC).
@@ -145,10 +146,9 @@ om_cjn: ys(OP_CJ)
         ptst p3, s0, #EQ4, #PTST
         jmp #3, #3, om_ocst
         lde e6, #CL_START       ; (delay slot)
-        nop()                   ; (delay slot)
+        ldi s5, #23             ; (delay slot)
         ldi s3, #17
 om_ocst: stk e6, s3
-        ldi s5, #23
         alu s3, s5, s4, #ASR    ; SV_ACC: -1 with SILK (mode - 2 < 0), else 0
         ys(SV_ACC)
         yld(s3, OP_FOUT)
@@ -164,9 +164,8 @@ om_ocst: stk e6, s3
         alu s4, s1, s2, #OP_SUB
         ptst p3, s0, #EQ4, #PTST
         jmp #3, #3, om_ocgo
-        nop()                   ; (delay slot)
-        nop()                   ; (delay slot)
-        yld(s4, OP_PRED)
+        lde e6, #OP_PRED        ; (delay slot) s4, e6 are dead at om_ocgo
+        ldy s4, e6              ; (delay slot)
         ptst p3, s0, #EQ4, #PTST
         jmp #IF_NOT, #3, om_ocgo
         ldi s8, #1              ; (delay slot) the frame's own
@@ -202,8 +201,7 @@ om_jsil:
         ptst p3, s0, #EQ4, #PTST
         jmp #3, #3, om_j2n
         lde e6, #CL_START       ; (delay slot)
-        nop()                   ; (delay slot)
-        stk e6, s3              ; s3 = 0
+        stk e6, s3              ; (delay slot) s3 = 0 (om_j2n's path sets CL_START before CELT)
         ys(CL_LM)
         yld(s3, OP_FOUT)
         ys(SV_OUT)
@@ -311,14 +309,12 @@ om_ftr: yld(s4, OP_RED)
         jmp #3, #3, om_fdone
         yld(s1, OP_FOUT)        ; (delay slots)
         ldi s2, #120
-        alu s8, s1, s2, #OP_ADD ; the fade's
-        alu s6, s1, s0, #OP_ADD ; the silence's
         yld(s4, OPK_FS)
         alu s4, s4, s2, #OP_SUB
         ptst p3, s0, #EQ4, #PTST
         jmp #IF_NOT, #3, om_fz
-        nop()                   ; (delay slot)
-        nop()                   ; (delay slot)
+        alu s8, s1, s2, #OP_ADD ; (delay slot) the fade's
+        alu s6, s1, s0, #OP_ADD ; (delay slot) the silence's
         ldi s6, #OP_RBUF        ; 2.5 ms: the silence aside, the fade over the frame
         alu s8, s1, s0, #OP_ADD
 om_fz:  callx(op_zero_sub)

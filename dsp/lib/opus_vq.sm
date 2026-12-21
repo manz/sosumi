@@ -39,26 +39,23 @@
 blk:    alu s6, s11, s0, #OP_ADD
         ldi s7, #0
 in:     pk(s1, A9, s0, s0, s0, 0, s0, s0, 0, 0)
-        x18.mpy s2, s3, s1, s1
         alu s6, s6, s14, #OP_SUB
         alu s4, s6, s0, #OP_ADD
         ptst p3, s0, #LE4, #PTST
         jmp #IF_NOT, #3, in
+        x18.mpy s2, s3, s1, s1  ; (delay slot)
         alu s7, s7, s2, #OP_ADD ; (delay slot)
-        nop()                   ; (delay slot)
         alu s4, s7, s0, #OP_ADD
         ptst p3, s0, #EQ4, #PTST ; no pulse in the block
         jmp #3, #3, nb
         alu s8, s8, s7, #OP_ADD ; (delay slot)
-        nop()                   ; (delay slot)
+        alu s12, s12, s14, #OP_SUB ; (delay slot)
         alu s9, s9, s10, #OP_ADD
-nb:     alu s12, s12, s14, #OP_SUB
-        alu s4, s12, s0, #OP_ADD
+nb:     alu s4, s12, s0, #OP_ADD
         ptst p3, s0, #LE4, #PTST
         jmp #IF_NOT, #3, blk
         alu s10, s10, s10, #OP_ADD ; (delay slot)
-        nop()                   ; (delay slot)
-        lde e6, #PV_CM
+        lde e6, #PV_CM          ; (delay slot) for the store after the loop; e6 is free in it
         stk e6, s9
         ; k = ilog2(ryy) >> 1 (22 - norm), the energy to [2^14, 2^16) by 2 (k - 7)
         x01.norm s1, s8
@@ -81,16 +78,14 @@ nb:     alu s12, s12, s14, #OP_SUB
         amy(A10, s3)
         lda A9, #XIY
         lde e6, #PV_N
-        ldy s11, e6
+        ldy s4, e6
+        alu s4, s4, s14, #OP_SUB ; n - 1: the words left after this one
 xl:     pk(s1, A9, s0, s0, s0, 0, s0, s0, 0, 0)
         x18.mpy s2, s3, s1, s10
-        alu s2, s12, s2, #ASRRS ; PSHR32(g iy, k + 1)
-        pks(2, A10, 11, s11, s14, 5) ; s11 -= 1
-        alu s4, s11, s0, #OP_ADD
         ptst p3, s0, #LE4, #PTST
         jmp #IF_NOT, #3, xl
-        nop()                   ; (delay slot)
-        nop()                   ; (delay slot)
+        alu s2, s12, s2, #ASRRS ; (delay slot) PSHR32(g iy, k + 1)
+        pks(2, A10, 4, s4, s14, 5) ; (delay slot) s4 -= 1
 }
 
 .const PV_SPR  = 0x004A         ; spread (0 none .. 3 aggressive); exp_rotation's cos, sin, stride2,
@@ -103,22 +98,21 @@ xl:     pk(s1, A9, s0, s0, s0, 0, s0, s0, 0, 0)
 .const PV_ONE  = 0x0051
 
 ; One rotation1 at stride Y:ST with (Y:CA, Y:SA) on the block at Y:PV_BASE, Y:PV_LEN long:
-; the forward pass over len - stride pairs, then the backward over len - 2 stride.
-.macro rot2(ST, CA, SA) {
-        yld(s6, PV_LEN)
+; the forward pass over len - stride pairs, then the backward over len - 2 stride. In: s6 =
+; Y:PV_LEN. s11 is dead past done, so the slots load it either way.
+.macro rot2b(ST, CA, SA) {
         yld(s12, ST)
         alu s6, s6, s12, #OP_SUB
         alu s4, s6, s0, #OP_ADD
         ptst p3, s0, #LE4, #PTST
         jmp #3, #3, done
-        nop()                   ; (delay slot)
-        nop()                   ; (delay slot)
-        yld(s11, PV_BASE)
+        lde e6, #PV_BASE        ; (delay slot)
+        ldy s11, e6             ; (delay slot)
         yld(s8, CA)
-        yld(s9, SA)
+        lde e6, #SA
         callx(rot_sub)
         ldi s3, #1              ; (delay slot)
-        nop()                   ; (delay slot)
+        ldy s9, e6              ; (delay slot)
         yld(s6, PV_LEN)
         yld(s12, ST)
         alu s6, s6, s12, #OP_SUB
@@ -126,18 +120,18 @@ xl:     pk(s1, A9, s0, s0, s0, 0, s0, s0, 0, 0)
         alu s4, s6, s0, #OP_ADD
         ptst p3, s0, #LE4, #PTST
         jmp #3, #3, done
-        nop()                   ; (delay slot)
-        nop()                   ; (delay slot)
-        yld(s11, PV_BASE)
+        lde e6, #PV_BASE        ; (delay slot)
+        ldy s11, e6             ; (delay slot)
         alu s11, s11, s6, #OP_ADD
         alu s11, s11, s14, #OP_SUB ; len - 2 stride - 1 on
         yld(s8, CA)
-        yld(s9, SA)
+        lde e6, #SA
         callx(rot_sub)
         ldi s3, #-1             ; (delay slot)
-        nop()                   ; (delay slot)
+        ldy s9, e6              ; (delay slot)
 done:
 }
+
 
 ; celt_rcp's Newton step (ref/opus/mathops.zig rcpParts): r -= MULT16_16_Q15(r,
 ; MULT16_16_Q15(r, n) + r - 32768) (+ 1 when ONE is s14). s9 = n << 8, s10 = r. Uses s5, s11, s12.
@@ -161,13 +155,13 @@ done:
 .macro pvq_rot() {
         yld(s1, PV_K)
         yld(s2, PV_N)
-        yld(s3, PV_SPR)
+        lde e6, #PV_SPR
         alu s4, s1, s1, #OP_ADD
         alu s4, s4, s2, #OP_SUB
         ptst p3, s0, #LT4, #PTST ; 2k < n
         jmp #IF_NOT, #3, out
+        ldy s3, e6              ; (delay slot) spread
         alu s4, s3, s0, #OP_ADD ; (delay slot)
-        nop()                   ; (delay slot)
         ptst p3, s0, #EQ4, #PTST ; spread none
         jmp #3, #3, out
         ldi s5, #-2             ; (delay slot)
@@ -205,15 +199,14 @@ done:
         alu s13, s5, s12, #ASR
         x16.mul s1, s12, s13, #1
         alu s1, s14, s1, #ASR   ; theta
-        ldi s2, #32767
         callx(cos_sub)
+        ldi s2, #32767          ; (delay slot)
         alu s15, s2, s1, #OP_SUB ; (delay slot) 32767 - theta
-        nop()                   ; (delay slot)
         alu s3, s1, s0, #OP_ADD
-        ys(PV_C)
+        lde e6, #PV_C
         callx(cos_sub)
+        stk e6, s3              ; (delay slot)
         alu s1, s15, s0, #OP_ADD ; (delay slot)
-        nop()                   ; (delay slot)
         alu s3, s1, s0, #OP_ADD
         ys(PV_S)
         ; stride2: 0 below 8B, else the first s with (s^2 + s) B + B / 4 >= n
@@ -253,22 +246,22 @@ s2d:    alu s3, s6, s0, #OP_ADD
         ys(PV_BASE)
 blk:    yld(s4, PV_S2)
         ptst p3, s0, #EQ4, #PTST
-        jmp #3, #3, one
-        nop()                   ; (delay slot)
-        nop()                   ; (delay slot)
-        rot2(PV_S2, PV_S, PV_C)
-one:    rot2(PV_ONE, PV_C, PV_S)
+        jmp #3, #3, one1
+        lde e6, #PV_LEN         ; (delay slot) both rotations' yld(s6, PV_LEN)
+        ldy s6, e6              ; (delay slot)
+        rot2b(PV_S2, PV_S, PV_C)
+        yld(s6, PV_LEN)
+one1:   rot2b(PV_ONE, PV_C, PV_S)
         yld(s3, PV_BASE)
         yld(s4, PV_LEN)
         alu s3, s3, s4, #OP_ADD
         ys(PV_BASE)
         yld(s3, PV_BLK)
         alu s3, s3, s14, #OP_SUB
-        stk e6, s3
         alu s4, s3, s0, #OP_ADD
         ptst p3, s0, #LE4, #PTST
         jmp #IF_NOT, #3, blk
-        nop()                   ; (delay slot)
+        stk e6, s3              ; (delay slot)
         nop()                   ; (delay slot)
 out:
 }

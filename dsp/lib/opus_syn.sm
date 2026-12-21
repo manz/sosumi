@@ -242,10 +242,9 @@ cg:     ealu e8, s15, #1, #5
         pk(s5, A9, s0, s0, s0, 0, s0, s0, 0, 0)
         pk(s6, A9, s0, s0, s0, 0, s0, s0, 0, 0)
         pk(s8, A9, s0, s0, s0, 0, s0, s0, 0, 0)
-        pk(s9, A9, s0, s0, s0, 0, s0, s0, 0, 0)
         jmp #3, #3, rst
+        pk(s9, A9, s0, s0, s0, 0, s0, s0, 0, 0) ; (delay slot)
         pk(s10, A9, s0, s0, s0, 0, s0, s0, 0, 0) ; (delay slot)
-        nop()                   ; (delay slot)
 rw:     pk(s1, A8, s0, s0, s0, 0, s0, s0, 0, 0) ; f << 8
         alu s2, s12, s1, #OP_SUB ; (32767 - f) << 8
         x16.mul s3, s2, s4, #1
@@ -264,11 +263,10 @@ rw:     pk(s1, A8, s0, s0, s0, 0, s0, s0, 0, 0) ; f << 8
         alu s3, s7, s3, #ASR
         pks(3, A13, 0, s0, s0, 0)
         x16.mul s3, s1, s10, #1
-        alu s3, s7, s3, #ASR
         pcond p3, R6, A8, #30
         jmp #3, #3, rw
+        alu s3, s7, s3, #ASR    ; (delay slot)
         pks(3, A13, 0, s0, s0, 0) ; (delay slot)
-        nop()                   ; (delay slot)
 rst:    ldi s3, #1
         alu s3, s3, s14, #OP_SUB ; 0 (no store from s0)
         pks(3, A13, 0, s0, s0, 0)
@@ -312,8 +310,8 @@ rst:    ldi s3, #1
         sig_s()
 ph:     pcond p3, R3, A10, #30
         jmp #IF_NOT, #3, nx     ; an empty phase
-        nop()                   ; (delay slot)
-        nop()                   ; (delay slot)
+        lde e6, #SV_PH          ; (delay slot) nx's yld(s4, SV_PH); s4 is dead in sm
+        ldy s4, e6              ; (delay slot)
 sm:     pkf(s2, A10, s0, s0, s0, 3, s11, s0, 0, 0, 2, R0) ; x; s3 = 2^23
         pk(s4, A13, s0, s0, s0, 0, s0, s0, 0, 0)
         pk(s5, A13, s0, s0, s0, 0, s0, s0, 0, 0)
@@ -343,25 +341,21 @@ sm:     pkf(s2, A10, s0, s0, s0, 3, s11, s0, 0, 0, 2, R0) ; x; s3 = 2^23
         pks(2, A10, 0, s0, s0, 0)
         pcond p3, R3, A10, #30
         jmp #3, #3, sm
-        nop()                   ; (delay slot)
-        nop()                   ; (delay slot)
-nx:     yld(s4, SV_PH)
-        ptst p3, s0, #EQ4, #PTST
+        lde e6, #SV_PH          ; (delay slot) yld(s4, SV_PH), as ph's slots
+        ldy s4, e6              ; (delay slot)
+nx:     ptst p3, s0, #EQ4, #PTST
         jmp #3, #3, dn
         ldi s3, #0              ; (delay slot)
-        nop()                   ; (delay slot)
-        ys(SV_PH)
+        stk e6, s3              ; (delay slot) Y:SV_PH = 0 (already 0 at dn)
         yr(R3, SV_E2)
         pk(s8, A13, s0, s0, s0, 0, s0, s0, 0, 0) ; the steady row: from's three taps 0, dropped
         pk(s8, A13, s0, s0, s0, 0, s0, s0, 0, 0)
         pk(s8, A13, s0, s0, s0, 0, s0, s0, 0, 0)
         pk(s8, A13, s0, s0, s0, 0, s0, s0, 0, 0)
-        pk(s9, A13, s0, s0, s0, 0, s0, s0, 0, 0)
-        pk(s10, A13, s0, s0, s0, 0, s0, s0, 0, 0)
         pcond p3, R3, A10, #30
         jmp #IF_NOT, #3, dn     ; an empty phase
-        nop()                   ; (delay slot)
-        nop()                   ; (delay slot)
+        pk(s9, A13, s0, s0, s0, 0, s0, s0, 0, 0) ; (delay slot)
+        pk(s10, A13, s0, s0, s0, 0, s0, s0, 0, 0) ; (delay slot)
 st:     pkf(s2, A10, s0, s0, s0, 3, s11, s0, 0, 0, 2, R0) ; x; s3 = 2^23
         x03.tap s1, #11, s0, s2, s3
         x03.tap s1, #11, s10, s2, s3
@@ -393,8 +387,8 @@ dn:
         ptst p3, s0, #EQ4, #PTST
         jmp #3, #3, cskip       ; both gains 0
         ldi s2, #15             ; (delay slot)
-        nop()                   ; (delay slot)
-        yld(s1, SV_C)
+        lde e6, #SV_C           ; (delay slot) e6 is dead at cskip
+        ldy s1, e6
         smax(s1, s2)
         alu s3, s1, s0, #OP_ADD
         ys(SV_C)
@@ -418,17 +412,16 @@ dn:
         ptst p3, s0, #EQ4, #PTST ; nothing changes: no cross-fade
         jmp #IF_NOT, #3, cov
         ldi s6, #120            ; (delay slot)
-        nop()                   ; (delay slot)
+        lde e6, #SV_AT          ; (delay slot)
         ldi s6, #0
-cov:    yld(s1, SV_AT)
+cov:    ldy s1, e6
         alu s3, s1, s6, #OP_ADD
         ys(SV_E1)
-        yld(s2, SV_N)
         yld(s4, SV_C + 4)
         ptst p3, s0, #EQ4, #PTST ; the new gain 0: the cross-fade only
         jmp #IF_NOT, #3, cln
-        nop()                   ; (delay slot)
-        nop()                   ; (delay slot)
+        lde e6, #SV_N           ; (delay slot)
+        ldy s2, e6              ; (delay slot)
         alu s2, s6, s0, #OP_ADD
 cln:    alu s3, s1, s2, #OP_ADD
         ys(SV_E2)
@@ -466,12 +459,12 @@ cmb:    yld(s1, SV_K)
         ldi s3, #PF - 1
         alu s2, s2, s3, #OP_ADD
         ycpy(SV_C, s2, 6)       ; call k: PF + 3k .. + 6
-        yld(s3, SV_A0)
         yld(s4, SV_K)
+        lde e6, #SV_A0
         ptst p3, s0, #EQ4, #PTST
         jmp #3, #3, ck0
         ldi s5, #120            ; (delay slot)
-        nop()                   ; (delay slot)
+        ldy s3, e6              ; (delay slot)
         alu s3, s3, s5, #OP_ADD ; call 1: from A0 + 120, N - 120 samples
         yld(s4, SV_NF)
         alu s5, s4, s5, #OP_SUB
@@ -493,10 +486,16 @@ ck0:    ys(SV_AT)
         ldi s1, #PF_P2 - 1      ; (delay slot)
         ptst p3, s0, #EQ4, #PTST
         jmp #IF_NOT, #3, pnz
-        nop()                   ; (delay slot)
-        nop()                   ; (delay slot)
+        lde e7, #PF_P0          ; (delay slot) ycpy(PF_P0, s1, 3)'s, inline
+        ldi s4, #3              ; (delay slot)
         ldi s1, #PF_P1 - 1      ; LM 0: old = current
-pnz:    ycpy(PF_P0, s1, 3)      ; LM > 0: old = this frame's
+pnz:    ealu e8, s1, #1, #5     ; LM > 0: old = this frame's
+pcy:    ldy s3, e8
+        alu s4, s4, s14, #OP_SUB
+        ptst p3, s0, #LE4, #PTST
+        jmp #IF_NOT, #3, pcy
+        x18.eagu e8, e8, #AGU_INC ; (delay slot)
+        x17.styi e7, #3, #0, e7 ; (delay slot)
         ldi s1, #PF_P2 - 1
         ycpy(PF_P1, s1, 3)      ; current = this frame's
 }
