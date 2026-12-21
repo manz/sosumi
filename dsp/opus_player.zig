@@ -29,7 +29,7 @@ pub const Player = struct {
             .prog = prog,
         };
         errdefer p.host.deinit();
-        p.host.state.map = monoTable();
+        p.host.state.map = tableFor(v);
         try stageFor(&p.host.state, gpa, v);
         try h.putY(&p.host.state, gpa, map.at("OPUS_ON"), 0);
         return p;
@@ -83,15 +83,34 @@ pub const map_lines = [_][]const u8{
     "y address=0000-2fff",
 };
 
+/// The stereo music map: the mono map with X 0x2000.. grown to 0x277F (fact 1197's spare SRAM
+/// below 0x1FF00), then the top 0x300 rows of P's lanes 3, 0, 1, 2 as X 0x2780..0x337F (Q56):
+/// the image must end below q 0x3400.
+pub const music_lines = [_][]const u8{
+    "x address=0000-1fff base=0x10000",
+    "x address=2000-277f base=0x1e000",
+    "x address=2780-2a7f base=0xf400",
+    "x address=2a80-2d7f base=0x3400",
+    "x address=2d80-307f base=0x7400",
+    "x address=3080-337f base=0xb400",
+    "y address=0000-2fff",
+};
+
 /// The descriptor table of `map_lines`, as x17 compiles them.
 pub fn monoTable() memmap.Table {
-    var regs: [map_lines.len]memmap.Region = undefined;
-    for (map_lines, 0..) |l, i| regs[i] = switch (memmap.parseLine(l)) {
+    return tableFor(.podcast);
+}
+
+/// The descriptor table of a variant's map lines.
+pub fn tableFor(v: Variant) memmap.Table {
+    const lines = v.mapLines();
+    var regs: [8]memmap.Region = undefined;
+    for (lines, 0..) |l, i| regs[i] = switch (memmap.parseLine(l)) {
         .ok => |r| r,
         .err => unreachable,
     };
     var m: memmap.Map = undefined;
-    if (memmap.compile(&regs, 0, &m)) |_| unreachable;
+    if (memmap.compile(regs[0..lines.len], 0, &m)) |_| unreachable;
     return m.table;
 }
 
@@ -109,6 +128,22 @@ pub const Variant = enum {
         return switch (v) {
             .podcast => "opus_podcast",
             .music => "opus_music",
+        };
+    }
+
+    /// Its main code after the pins, ending at the halt.
+    fn main(v: Variant) []const u8 {
+        return switch (v) {
+            .podcast => "opus_main",
+            .music => "opus_mmain",
+        };
+    }
+
+    /// Its `.map` lines: the music image adds channel 1's X (lib/opus_map.sm, X2S..).
+    pub fn mapLines(v: Variant) []const []const u8 {
+        return switch (v) {
+            .podcast => &map_lines,
+            .music => &music_lines,
         };
     }
 
@@ -197,7 +232,10 @@ pub fn stageFor(st: *h.emu.State, gpa: std.mem.Allocator, variant: Variant) !voi
     std.debug.assert(map.at("YT_EMEANS") + 21 == map.at("YT4_END"));
     // the synthesis: the IMDCT's tables and descriptors (opus_syn.zig)
     try syn.stage(st, gpa);
-    if (variant == .podcast) try @import("silk_stage.zig").stage(st, gpa);
+    switch (variant) {
+        .podcast => try @import("silk_stage.zig").stage(st, gpa),
+        .music => try syn.stageMusic(st, gpa),
+    }
     // the Opus layer (opus_op.sm): no frame before; the TOC's configs (RFC 6716 3.1)
     try h.putY(st, gpa, map.at("OP_PM"), 3);
     try h.putY(st, gpa, map.at("OP_PRED"), 0);
@@ -287,7 +325,7 @@ pub fn program(w: *std.Io.Writer, lib: []const u8, v: Variant) !void {
         \\        cl_pin()
         \\
     );
-    try w.print(".include \"{s}/opus_main.sm\"\n", .{lib});
+    try w.print(".include \"{s}/{s}.sm\"\n", .{ lib, v.main() });
     try w.writeAll(
         \\        x17.halt
         \\
@@ -304,7 +342,7 @@ pub fn imageSource(gpa: std.mem.Allocator, w: *std.Io.Writer, lib: []const u8, v
     defer st.deinit(gpa);
     try stageFor(&st, gpa, v);
     try w.writeAll("; opus_packet's image (dsp/opus_player.zig imageSource)\n");
-    for (map_lines) |l| try w.print(".map {s}\n", .{l});
+    for (v.mapLines()) |l| try w.print(".map {s}\n", .{l});
     try aac.initPass(gpa, w, &st, 1, map.at("OPUS_ON"), null, decoder_row);
     try program(w, lib, v);
 }

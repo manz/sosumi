@@ -1,20 +1,73 @@
-; The music image's variant hooks into opus_main (dsp/opus_player.zig, Variant.music): CELT
-; only. A SILK or hybrid frame is silence of its length, as an undecodable frame is (om_noc);
-; libopus's music encodes are CELT throughout (specs/opus.md, "Music image"). SILK's macros
-; stay included for their constants but are never expanded, so its leaves (opus_silks) and
-; its code are left out.
-.macro om_mode_gate() {
-        yld(s4, OP_MODE)
-        ldi s3, #2
-        alu s4, s4, s3, #OP_SUB
+; The music image's variant code (dsp/opus_player.zig, Variant.music; main code
+; lib/opus_mmain.sm): CELT frames into an interleaved stereo slot, channel 1's state in the
+; music map's X2S, X2NORM, DM2 (lib/opus_map.sm).
+
+; De-emphasis's output step (opus_syn.sm syn_deemph): two words a sample, the channel's
+; Y:SV_OUT one below its first.
+.macro syn_ostep() {
+        x18.eagu e7, e7, #AGU_INC
+}
+
+; Stereo frames are silence until channel 1's bands decode. Keeps s3.
+.macro mm_gate() {
+        yld(s4, YM_C)
+        alu s4, s4, s14, #OP_SUB
         ptst p3, s0, #EQ4, #PTST
-        jmp #IF_NOT, #3, om_noc ; SILK, hybrid: silence
+        jmp #IF_NOT, #3, mm_noc
         nop()                   ; (delay slot)
         nop()                   ; (delay slot)
 }
 
-.macro om_silk_reset() {
-}
-
-.macro om_silk_decode() {
+; One CELT frame of N = 120 << LM samples per channel into the slot, interleaved (RFC 6716
+; 4.3; ref/opus/celt/decoder.zig `decode` with channels 2): opus_celt.sm's celt_frame on the
+; frame's coded channels (Y:YM_C), then each output channel's synthesis on its own decode_mem
+; and de-emphasis (opus_syn.zig `channel`, staged at YM_CHT), the post-filter's parameters
+; moving on once both have run. A mono frame's channel 1 takes channel 0's coefficients.
+.macro mm_celt() {
+        celt_front()
+        celt_side()
+        celt_alloc()
+        celt_fine()
+        celt_bands()
+        celt_final()
+        celt_ac()
+        celt_dnm()
+        celt_post()
+        xget(s3, XD_E)
+        ys(SV_E)
+        ldy s1, e3              ; cl_pin's CL_LM
+        alu s1, s0, s1, #OP_SUB
+        ldi s3, #120
+        alu s3, s1, s3, #ASR    ; N
+        ldi s1, #XS + 2
+        alu s3, s3, s1, #OP_ADD
+        ys(YM_T)
+        yr(R4, YM_T)
+        lda A4, #XS
+        lda A8, #X2S
+        xcp()
+        ldi s3, #0
+mch:    ys(YM_CH)
+        ldi s2, #-3
+        alu s1, s2, s3, #ASR
+        alu s1, s1, s3, #OP_SUB ; 7 ch
+        ldi s2, #YM_CHT - 1
+        alu s1, s1, s2, #OP_ADD
+        ycpy(SV_OUT, s1, 7)
+        syn_size()
+        syn_shift()
+        syn_imdct()
+        syn_clamp()
+        syn_combs()
+        syn_deemph()
+        yld(s3, YM_CH)
+        alu s4, s3, s0, #OP_ADD
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, mch
+        alu s3, s3, s14, #OP_ADD ; (delay slot)
+        nop()                   ; (delay slot)
+        ldy s4, e3              ; CL_LM
+        ldi s1, #PF_P2 - 1
+        syn_pfrot()
+        lda A4, #XC_TOTB        ; cl_pin's
 }

@@ -446,7 +446,7 @@ post:   mdct_post()
         yld(s2, CL_TRANS)
         alu s1, s1, s1, #OP_ADD
         alu s1, s1, s2, #OP_ADD
-        ldi s2, #YS_SZI - 1
+        yld(s2, SV_SZI)         ; the channel's YS_SZI - 1
         alu s1, s1, s2, #OP_ADD
         ealu e6, s1, #1, #5
         ldy s1, e6              ; the record - 1
@@ -478,7 +478,7 @@ blk1:   ldy s13, e6
 .macro syn_clamp() {
         yacp(A9, SV_A0)
         yacp(A10, SV_A0)
-        rimm R3, #DM + 2048
+        yr(R3, SV_DME)
         sig_s()
         ldi s3, #-23
         alu s3, s3, s14, #ASR   ; 2^23

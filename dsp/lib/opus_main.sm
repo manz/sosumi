@@ -61,7 +61,6 @@ om_valid:  ldi s3, #ST_SKIP
         ys(OP_FB)
         ldi s3, #OUT
         ys(OP_FOUT)
-        om_mode_gate()          ; the variant's modes (opus_podcast.sm, opus_music.sm)
 ; One frame (decoder.zig decodeFrame), mono: OP_FLEN (> 1) bytes from byte OP_FB of the
 ; packet, OPK_FS samples into Y:OP_FOUT. OP_MODE, CL_END, SK_RATE set (pk_fs).
         op_trans()
@@ -86,7 +85,7 @@ om_valid:  ldi s3, #ST_SKIP
         ptst p3, s0, #LT4, #PTST
         jmp #3, #3, om_oskr        ; prev SILK or hybrid: no reset
         yld(s1, OPK_FS)         ; (delay slots)
-        om_silk_reset()
+        silk_reset()
 om_oskr:
         ldi s2, #1366
         x18.mpy s3, s4, s1, s2
@@ -101,7 +100,7 @@ om_osl:    yld(s1, OP_FOUT)
         yld(s2, OP_DEC)
         alu s3, s1, s2, #OP_ADD
         ys(SK_OUTA)
-        om_silk_decode()
+        silk_decode()
         ldi s3, #0
         ys(SK_FIRST)
         yld(s3, OPK_FS)         ; a call's samples: min(fs, 960)

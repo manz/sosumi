@@ -1,12 +1,5 @@
-; The podcast image's variant hooks into opus_main (dsp/opus_player.zig, Variant.podcast):
-; every mode decodes, SILK through opus_silk.sm.
-.macro om_mode_gate() {
-}
+; The podcast image's variant hooks (dsp/opus_player.zig, Variant.podcast): mono out.
 
-.macro om_silk_reset() {
-        silk_reset()
-}
-
-.macro om_silk_decode() {
-        silk_decode()
+; De-emphasis's output step (opus_syn.sm syn_deemph): mono, x17.styi's own.
+.macro syn_ostep() {
 }

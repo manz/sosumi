@@ -93,7 +93,7 @@ fn unsetReads(gpa: std.mem.Allocator, v: player.Variant) !void {
     const prog = try player.variantSites(gpa, v, null);
     defer gpa.free(prog);
     inline for (.{ "modes.pkts", "silk_nb.pkts", "celt_lm0.pkts" }) |file| {
-        var st: h.emu.State = .{ .map = player.monoTable() };
+        var st: h.emu.State = .{ .map = player.tableFor(v) };
         defer st.deinit(gpa);
         try player.stageFor(&st, gpa, v);
         try h.putY(&st, gpa, map.at("OPUS_ON"), 0);

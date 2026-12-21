@@ -60,6 +60,15 @@
 .const XQ_TT   = XV + 186       ; compute_theta's tell
 .const XD_E    = XV + 187       ; denormalise's block exponent: X:XS = freq 2^XD_E (Q12 units)
 
+; The music image's second channel (stereo CELT; dsp/opus_player.zig `Variant.mapLines`): X
+; 0x2000..0x277F reaches into fact 1197's spare SRAM, 0x2780..0x337F is the top 0x300 rows of
+; P's lanes 3, 0, 1, 2 above the program (Q56: about half a bundle more a dense access there).
+.const X2S     = 0x2480         ; channel 1's shapes, then its MDCT coefficients (960)
+.const X2NORM  = 0x2840         ; its folding copy (624)
+.const DM2     = 0x2AB0         ; its synthesis memory (DM_LEN), to 0x3327
+.const XM      = 0x0FF8         ; stereo scalars, 480 words over SILK's scratch past FB
+.const X2DEM   = XM             ; channel 1's de-emphasis memory
+
 ; ---- Y, 16-bit words ----
 .const YV      = 0x0008         ; scalars, 0x08..0x7F (Y:0..6 are the ring's header and entry)
 .const OPUS_ON = 0x0008         ; the stream enable's flag (lib/stream.sm), 0 after the init pass
@@ -220,6 +229,15 @@
 .const YQS_END = 0x16EA
 .const YT_EBM  = 0x1282         ; by LM, rows of 32: eBands << LM, then 120 << LM (23), in YS's block
 .const YT_RCP  = 0x1700         ; floor(2^23 / d) + 1 as >> 12, & 0xFFF at + 2 d, d < 257 (opus_rds.sm)
+
+; the music image's Y, over SILK's (opus_silk.sm SY..)
+.const YM      = 0x1910
+.const YM_CH   = YM             ; the synthesis's channel, the frame's coded channels (1, 2)
+.const YM_C    = YM + 1
+.const YM_T    = YM + 2         ; scratch
+.const YM_CHT  = YM + 0x10      ; per channel, Y:SV_OUT .. SV_SZI's 7 words (opus_syn.zig `channel`)
+.const YS_SZI2 = YM + 0x20      ; channel 1's transforms: YS_SZI and YS_REC's, X2S into DM2
+.const YS_REC2 = YM + 0x28      ; to YM + 0xFE
 
 .const PKT     = 0x2C90         ; the packet, two bytes a word, big-endian, above SILK's Y
 .const PKT_MAX = 1280           ; bytes

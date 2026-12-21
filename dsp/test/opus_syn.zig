@@ -24,6 +24,7 @@ fn source(comptime text: []const u8) []const u8 {
     \\.include "lib/opus_rd.sm"
     \\.include "lib/opus_celt.sm"
     \\.include "lib/opus_syn.sm"
+    \\.include "lib/opus_podcast.sm"
     \\.include "lib/opus_mdct.sm"
     \\dsp_entry:
     \\        ldi s14, #1

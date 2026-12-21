@@ -89,9 +89,8 @@ pub fn stage(st: *h.emu.State, gpa: std.mem.Allocator) !void {
     for (0..map.at("DM_LEN")) |k| try putx(st, gpa, "DM", k, 0);
     try putx(st, gpa, "SX_DEM", 0, 0);
     for (0..9) |k| try put(st, gpa, "PF", k, 0);
-    // de-emphasis stores into the slot unless told to add
-    try put(st, gpa, "SV_OUT", 0, @intCast(map.at("OUT")));
-    try put(st, gpa, "SV_ACC", 0, 0);
+    // de-emphasis stores into the slot unless told to add; the channel is channel 0
+    for (channel(0), 0..) |v, k| try put(st, gpa, "SV_OUT", k, v);
     try h.putAllX(st, gpa, map.at("TRIG1920"), &trig(1920));
     try h.putAllX(st, gpa, map.at("TRIG960"), &trig(960));
     try h.putAllX(st, gpa, map.at("TRIG480"), &trig(480));
@@ -114,9 +113,6 @@ pub fn stage(st: *h.emu.State, gpa: std.mem.Allocator) !void {
 
     // per FFT (shift 0..3: 480 >> shift points): the first point of each group of five as an X
     // address, and the stages in the order the FFT runs them, then the post-rotation's headroom
-    const trigs = [4]u32{ map.at("TRIG1920"), map.at("TRIG960"), map.at("TRIG480"), map.at("TRIG240") };
-    var br_at: [4]usize = undefined;
-    var st_at: [4]usize = undefined;
     var br_k: usize = 0;
     var stage_at: usize = 0;
     for (factor_sets, 0..) |f, shift| {
@@ -124,13 +120,11 @@ pub fn stage(st: *h.emu.State, gpa: std.mem.Allocator) !void {
         var br: [480]u16 = undefined;
         bitrevFill(br[0..nfft], 0, 0, 1, f);
         std.debug.assert(f[0] == 5);
-        br_at[shift] = br_k;
         for (0..nfft / 5) |g| {
             for (0..5) |d| std.debug.assert(br[5 * g + d] == br[5 * g] + d * f[1]);
             try put(st, gpa, "YS_BR", br_k, fb + 2 * @as(i32, br[5 * g]));
             br_k += 1;
         }
-        st_at[shift] = stage_at;
         const stages = f.len / 2;
         var fstride: [8]usize = undefined;
         fstride[0] = 1;
@@ -155,8 +149,61 @@ pub fn stage(st: *h.emu.State, gpa: std.mem.Allocator) !void {
     std.debug.assert(br_k == map.at("YS_BRL"));
     std.debug.assert(stage_at <= map.at("NST"));
 
-    // per 2 LM + transient: the record (the transform's descriptor, then each block's), its
-    // address - 1 at YS_SZI
+    try records(st, gpa, "YS_SZI", "YS_REC", xs, dm);
+}
+
+/// A channel's synthesis scalars, Y:SV_OUT .. SV_SZI: channel 0 mono stores from the slot's
+/// start; the music image's channels (lib/opus_music.sm) interleave, syn_ostep stepping first.
+pub fn channel(ch: u1) [7]i32 {
+    const dm: i32 = @intCast(if (ch == 0) map.at("DM") else map.at("DM2"));
+    const out: i32 = @intCast(map.at("OUT"));
+    return .{
+        out,
+        0,
+        dm + 2048,
+        dm,
+        dm + @as(i32, @intCast(map.at("DM_LEN"))) + 2,
+        @intCast(if (ch == 0) map.at("SX_DEM") else map.at("X2DEM")),
+        @as(i32, @intCast(if (ch == 0) map.at("YS_SZI") else map.at("YS_SZI2"))) - 1,
+    };
+}
+
+/// The music image's: channel 1's state (decode_mem, de-emphasis) as the decoder starts it, its
+/// transforms' records (from X2S into DM2), and both channels' scalars at YM_CHT, the slot
+/// interleaved (Y:SV_OUT one below the channel's first sample).
+pub fn stageMusic(st: *h.emu.State, gpa: std.mem.Allocator) !void {
+    for (0..map.at("DM_LEN") + 2) |k| try putx(st, gpa, "DM2", k, 0); // + xcp's two reads past it
+    try putx(st, gpa, "X2DEM", 0, 0);
+    // the transforms read a word past the coefficients' N, and a mono frame's copy into X2S
+    // (opus_music.sm mm_celt, mem.sm xcp) two
+    for ([_]usize{ 120, 240, 480, 960 }) |n| for (n..n + 2) |k| {
+        try putx(st, gpa, "X2S", k, 0);
+        if (n < 960) try putx(st, gpa, "XS", k, 0);
+    };
+    try records(st, gpa, "YS_SZI2", "YS_REC2", @intCast(map.at("X2S")), @intCast(map.at("DM2")));
+    for (0..2) |c| {
+        var v = channel(@intCast(c));
+        v[0] += @as(i32, @intCast(c)) - 1;
+        for (v, 0..) |w, k| try put(st, gpa, "YM_CHT", 7 * c + k, w);
+    }
+}
+
+/// Per 2 LM + transient: the record (the transform's descriptor, then each block's, from X:xs
+/// into decode_mem at X:dm), its address - 1 at `szi`.
+fn records(st: *h.emu.State, gpa: std.mem.Allocator, comptime szi: []const u8, comptime recs: []const u8, xs: i32, dm: i32) !void {
+    const fb: i32 = @intCast(map.at("FB"));
+    var br_at: [4]usize = undefined;
+    var st_at: [4]usize = undefined;
+    var br_k: usize = 0;
+    var stage_at: usize = 0;
+    for (factor_sets, 0..) |f, shift| {
+        const nfft = @as(usize, 480) >> @intCast(shift);
+        br_at[shift] = br_k;
+        br_k += nfft / 5;
+        st_at[shift] = stage_at;
+        stage_at += f.len / 2 + 1;
+    }
+    const trigs = [4]u32{ map.at("TRIG1920"), map.at("TRIG960"), map.at("TRIG480"), map.at("TRIG240") };
     var rec: usize = 0;
     for (0..4) |lm| for ([2]bool{ false, true }) |tr| {
         if (lm == 0 and tr) continue;
@@ -165,7 +212,7 @@ pub fn stage(st: *h.emu.State, gpa: std.mem.Allocator) !void {
         const n2 = n_mdct / 2;
         const n4 = n_mdct / 4;
         const frame: i32 = @as(i32, 120) << @intCast(lm);
-        try put(st, gpa, "YS_SZI", 2 * lm + @intFromBool(tr), @as(i32, @intCast(map.at("YS_REC") + rec)) - 1);
+        try put(st, gpa, szi, 2 * lm + @intFromBool(tr), @as(i32, @intCast(map.at(recs) + rec)) - 1);
         const trig_at: i32 = @intCast(trigs[sz.shift]);
         const szd = [_]i32{
             @intCast(sz.stride),                                                       @intCast(2 * sz.stride),
@@ -175,18 +222,19 @@ pub fn stage(st: *h.emu.State, gpa: std.mem.Allocator) !void {
             @intCast(sz.blocks),                                                       2 * @as(i32, @intCast(n4 / 5)) - 1,
         };
         comptime std.debug.assert(szd.len == map.at("SZW"));
-        for (szd, 0..) |v, k| try put(st, gpa, "YS_REC", rec + k, v);
+        for (szd, 0..) |v, k| try put(st, gpa, recs, rec + k, v);
         rec += szd.len;
         for (0..sz.blocks) |b| {
             const in: i32 = xs + @as(i32, @intCast(b));
             const out: i32 = dm + 2048 - frame + @as(i32, @intCast(120 * b));
             const str: i32 = @intCast(sz.stride);
             const bkd = [_]i32{ in, in + @as(i32, @intCast(n2)) * str, in + (@as(i32, @intCast(n2)) - 1) * str, out + 60, out + 60 + @as(i32, @intCast(n2)) - 1, out, out + 119 };
-            for (bkd, 0..) |v, k| try put(st, gpa, "YS_REC", rec + k, v);
+            for (bkd, 0..) |v, k| try put(st, gpa, recs, rec + k, v);
+            for (bkd.len..map.at("BKW")) |k| try put(st, gpa, recs, rec + k, 0); // ycpy reads BKW
             rec += map.at("BKW");
         }
     };
-    std.debug.assert(map.at("YS_REC") + rec <= map.at("YS_ST"));
+    std.debug.assert(rec <= map.at("YS_ST") - map.at("YS_REC"));
 }
 
 /// The synthesis's state across frames from the oracle's decoder `c`: decode_mem, the

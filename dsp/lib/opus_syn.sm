@@ -86,6 +86,11 @@
 .const SV_A0   = YS_V + 67
 .const SV_OUT  = YS_V + 68      ; in: de-emphasis's Y output address
 .const SV_ACC  = YS_V + 69      ; in: -1 adds onto the output (hybrid: SILK's samples), 0 stores
+.const SV_DME  = YS_V + 70      ; the channel (opus_syn.zig `stage`: channel 0's): decode_mem + 2048,
+.const SV_DMA  = YS_V + 71      ; decode_mem, decode_mem + DM_LEN + 2, its de-emphasis memory's X
+.const SV_DMR  = YS_V + 72      ; address, its transforms' YS_SZI - 1
+.const SV_DEM  = YS_V + 73
+.const SV_SZI  = YS_V + 74
 
 ; e7 = Y:addr's word + 1 (a descriptor's pointer - 1 field). Uses s13.
 .macro yptr(addr) {
@@ -107,29 +112,33 @@
         ldy.r s0, e6, R
 }
 
-; Y:SV_NF = N = 120 << LM, Y:SV_A0 = DM + 2048 - N: where the frame's samples go.
+; Y:SV_NF = N = 120 << LM, Y:SV_A0 = the channel's decode_mem + 2048 - N: where the frame's
+; samples go.
 .macro syn_size() {
         ldy s1, e3              ; cl_pin's CL_LM
         alu s1, s0, s1, #OP_SUB
         ldi s3, #120
         alu s3, s1, s3, #ASR
         ys(SV_NF)
-        ldi s1, #DM + 2048
+        yld(s1, SV_DME)
         alu s3, s1, s3, #OP_SUB
         ys(SV_A0)
 }
 
-; decode_mem shifted down by a frame: X[DM ..] = X[DM + N ..], 2168 - N words, a multiple of 8
-; (the twin's shift before the bands; nothing between reads decode_mem). mem.sm's xcp, eight
-; words a pass.
+; The channel's decode_mem shifted down by a frame: X[DM ..] = X[DM + N ..], 2168 - N words, a
+; multiple of 8 (the twin's shift before the bands; nothing between reads decode_mem). mem.sm's
+; xcp, eight words a pass.
 .macro syn_shift() {
-        yacp(A4, SV_NF)         ; DM + N, DM being 0
-        lda A8, #DM
-        rimm R4, #DM + DM_LEN + 2
+        yld(s1, SV_NF)
+        yld(s2, SV_DMA)
+        alu s3, s1, s2, #OP_ADD
+        amy(A4, s3)             ; DM + N
+        yacp(A8, SV_DMA)
+        yr(R4, SV_DMR)
         xcp()
 }
 
-; De-emphasis into Y:SV_OUT, mono (decoder.zig `deemphasis`): for x = decode_mem[2048 - N + j],
+; De-emphasis into Y:SV_OUT, a channel (decoder.zig `deemphasis`; syn_ostep steps the output): for x = decode_mem[2048 - N + j],
 ; tmp = sat(x + m), m = round(27853 tmp / 2^15), pcm = sat16(round(tmp / 2^6)), and Y:SV_OUT + j
 ; = sat16(o + pcm) with o the word there masked by Y:SV_ACC (accum). The sum is two x18.macf
 ; taps of m times 2^22 on hi = x (48-bit saturation: the 24-bit sat); m's product one tap from a
@@ -148,15 +157,16 @@
         ldi s8, #-8
         ldi s6, #8
         yacp(A9, SV_A0)
-        lda A10, #SX_DEM
-        rimm R3, #DM + 2048
+        yacp(A10, SV_DEM)
+        yr(R3, SV_DME)
         yld(s4, SV_OUT)
         alu s4, s4, s14, #OP_SUB
         ealu e7, s4, #1, #5
         yld(s7, SV_ACC)
         pk(s5, A10, s0, s0, s0, 0, s0, s0, 0, 0) ; m
         ldi s15, #0             ; zero for the taps' accumulator slots (fact 1214)
-de:     pk(s1, A9, s0, s0, s0, 0, s0, s0, 0, 0) ; x
+de:     syn_ostep()             ; the variant's (opus_podcast.sm, opus_music.sm)
+        pk(s1, A9, s0, s0, s0, 0, s0, s0, 0, 0) ; x
         x18.macf s2, #5, s5, s12, s1, s15, s13
         x18.macf s2, #5, s5, s12, s2, s13, s13 ; tmp
         x18.macf s5, #5, s2, s10, s15, s11, s13 ; m
@@ -171,7 +181,7 @@ de:     pk(s1, A9, s0, s0, s0, 0, s0, s0, 0, 0) ; x
         jmp #3, #3, de
         alu s3, s6, s3, #ASR    ; (delay slot)
         x17.styi e7, #3, #0, e7 ; (delay slot)
-        lda A10, #SX_DEM
+        yacp(A10, SV_DEM)
         pks(5, A10, 0, s0, s0, 0)
 }
 
@@ -449,6 +459,13 @@ cskip:
 ; then old = current = this frame's; LM 0: old = current, current = this frame's. The oracle
 ; also raises the old period to 15 there; the comb reads a period only so raised.
 .macro syn_post() {
+        syn_combs()
+        syn_pfrot()
+}
+
+; syn_post's comb calls on the channel's decode_mem; s4 = Y:CL_LM, s1 = PF_P2 - 1 after it,
+; as syn_pfrot takes them.
+.macro syn_combs() {
         ldi s1, #CL_PFP - 1
         ycpy(PF_P2, s1, 3)
         ldi s3, #0
@@ -484,6 +501,10 @@ ck0:    ys(SV_AT)
         jmp #3, #3, cmb
         ldy s4, e3              ; (delay slot)
         ldi s1, #PF_P2 - 1      ; (delay slot)
+}
+
+; syn_post's parameter update, once a frame after every channel's combs.
+.macro syn_pfrot() {
         ptst p3, s0, #EQ4, #PTST
         jmp #IF_NOT, #3, pnz
         lde e7, #PF_P0          ; (delay slot) ycpy(PF_P0, s1, 3)'s, inline
