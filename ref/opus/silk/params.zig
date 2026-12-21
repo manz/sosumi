@@ -53,7 +53,7 @@ pub const State = struct {
 
 pub fn decodeIndices(st: *State, ix: *Indices, dec: *range.Decoder, vad: bool, cond: CondCoding) void {
     const type_ix: u32 = if (vad) dec.icdf(&t.type_offset_vad_icdf, 8) + 2 else dec.icdf(&t.type_offset_no_vad_icdf, 8);
-    ix.signal_type = @enumFromInt(type_ix >> 1);
+    ix.signal_type = @fromBackingInt(@intCast(type_ix >> 1));
     ix.quant_offset_type = @intCast(type_ix & 1);
     if (cond == .conditionally) {
         ix.gains[0] = @intCast(dec.icdf(&t.delta_gain_icdf, 8));
@@ -128,7 +128,7 @@ fn shellDecoder(out: *[shell_len]i16, dec: *range.Decoder, pulses4: i16) void {
 /// The excitation pulses of one frame (silk_decode_pulses), signs included. `pulses` holds
 /// frame_length rounded up to 16.
 pub fn decodePulses(dec: *range.Decoder, pulses: []i16, signal_type: SignalType, quant_offset_type: u1, frame_length: usize) void {
-    const rate_level = dec.icdf(t.rate_levels_icdf[9 * (@as(usize, @intFromEnum(signal_type)) >> 1) ..], 8);
+    const rate_level = dec.icdf(t.rate_levels_icdf[9 * (@as(usize, @backingInt(signal_type)) >> 1) ..], 8);
     var iter = frame_length / shell_len;
     if (iter * shell_len < frame_length) iter += 1;
     var sum: [max_shell_blocks]i32 = undefined;
@@ -156,7 +156,7 @@ pub fn decodePulses(dec: *range.Decoder, pulses: []i16, signal_type: SignalType,
         sum[i] |= @as(i32, nls[i]) << 5;
     }
     // signs
-    const base: usize = 7 * (@as(usize, quant_offset_type) + (@as(usize, @intFromEnum(signal_type)) << 1));
+    const base: usize = 7 * (@as(usize, quant_offset_type) + (@as(usize, @backingInt(signal_type)) << 1));
     const blocks = (frame_length + shell_len / 2) >> 4;
     for (0..blocks) |i| {
         const p = sum[i];

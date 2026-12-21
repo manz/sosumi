@@ -128,7 +128,7 @@ fn printTallies(tallies: *const [64]Tally) void {
     for (tallies, 0..) |*t, i| {
         if (t.frames == 0) continue;
         const toc = opus.packet.Toc.parse(@intCast((i >> 1) << 3 | (i & 1) << 2));
-        std.debug.print("{s:<6} {s:<3} {d:>5.1} {d:>2} {d:>7} |", .{ names[@intFromEnum(toc.mode)], bws[@intFromEnum(toc.bandwidth)], @as(f64, @floatFromInt(toc.frame_size)) / 48.0, (i & 1) + 1, t.frames });
+        std.debug.print("{s:<6} {s:<3} {d:>5.1} {d:>2} {d:>7} |", .{ names[@backingInt(toc.mode)], bws[@backingInt(toc.bandwidth)], @as(f64, @floatFromInt(toc.frame_size)) / 48.0, (i & 1) + 1, t.frames });
         inline for (@typeInfo(opus.count.Counts).@"struct".field_names) |name| {
             std.debug.print(" {d} ({d})", .{ @field(t.sum, name) / t.frames, @field(t.max, name) });
         }
