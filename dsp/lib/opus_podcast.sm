@@ -1,0 +1,12 @@
+; The podcast image's variant hooks into opus_main (dsp/opus_player.zig, Variant.podcast):
+; every mode decodes, SILK through opus_silk.sm.
+.macro om_mode_gate() {
+}
+
+.macro om_silk_reset() {
+        silk_reset()
+}
+
+.macro om_silk_decode() {
+        silk_decode()
+}

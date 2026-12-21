@@ -1,0 +1,20 @@
+; The music image's variant hooks into opus_main (dsp/opus_player.zig, Variant.music): CELT
+; only. A SILK or hybrid frame is silence of its length, as an undecodable frame is (om_noc);
+; libopus's music encodes are CELT throughout (specs/opus.md, "Music image"). SILK's macros
+; stay included for their constants but are never expanded, so its leaves (opus_silks) and
+; its code are left out.
+.macro om_mode_gate() {
+        yld(s4, OP_MODE)
+        ldi s3, #2
+        alu s4, s4, s3, #OP_SUB
+        ptst p3, s0, #EQ4, #PTST
+        jmp #IF_NOT, #3, om_noc ; SILK, hybrid: silence
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+}
+
+.macro om_silk_reset() {
+}
+
+.macro om_silk_decode() {
+}

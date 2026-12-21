@@ -554,6 +554,29 @@ Mode 3 has 8,448 X and 8,832 + 640 Y words, so stereo, 120 ms packets and SILK n
 custom map: X up to 0x2000 cells plus entry 3, Y to 0x3F7F with the packet in the window.
 Until it is chosen, builds and tests run in mode 3, mono, a frame a slot.
 
+### Music image
+
+A second image from the same source for music (`zig build sm1` makes `opus_music.x17i`;
+dsp/opus_player.zig `Variant.music`, its hooks in lib/opus_music.sm): CELT only. libopus's
+music encodes (`-application audio`, 64, 96 and 128 kbps stereo, a 6:31 track) are CELT
+throughout: fullband, 20 ms, one frame a packet, stereo (64 kbps: 31 of 19,564 packets
+super-wideband) (**MEASURED**, opusdec). A SILK or hybrid frame is silence of its length; the
+podcast image keeps every mode. The host picks the image per track (**OPEN**, chikuma).
+
+Stereo in those encodes (twin, the same track): intensity from band 15 (64k), 19 (96k), 20
+(128k), 168 frames at band 0; dual stereo in 684 frames (3.5%); so every stereo path of
+bands.zig runs. Per 20 ms frame against a mono 24 kbps CELT stream (mean, max), 128 kbps
+stereo takes 2.1x the products (45,194, 63,029), 3x the symbols (424, 796) and 6x the
+division steps (7,414, 14,456); the mono stream's 342,487 bundles mean (481,192 worst) put
+stereo at about 2.5 to 3.5 times that: the faster clock, not divider 3. X for two channels
+(synthesis memory, shapes, folding, tables) is about 11.8K words, past mode 3's 8,448: a
+custom map (**OPEN**).
+
+| | decoder pass syllables |
+|---|---|
+| podcast image (opus-slots) | 15,244 |
+| music image, mono CELT, SILK's leaves and code left out | 9,709 |
+
 ### Twin and tests
 
 The oracle already computes at sm1's widths, so the twin is the oracle itself plus the

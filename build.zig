@@ -108,7 +108,7 @@ pub fn build(b: *std.Build) void {
             .imports = &.{.{ .name = "dsp", .module = dspplay.root_module.import_table.get("dsp").? }},
         }),
     });
-    const sm1 = b.step("sm1", "Build zig-out/sm1/{aac,mp3,alac,opus}.x17i, the decoders' x17 images");
+    const sm1 = b.step("sm1", "Build zig-out/sm1/{aac,mp3,alac,opus,opus_music}.x17i, the decoders' x17 images");
     // x17 image reads the sources' .include files from dsp/lib itself: list each as an input,
     // since a directory argument alone does not rerun the step when a file in it changes
     var lib_sm: std.ArrayList(std.Build.LazyPath) = .empty;
@@ -122,7 +122,7 @@ pub fn build(b: *std.Build) void {
                 lib_sm.append(b.allocator, b.path(b.fmt("dsp/lib/{s}", .{e.name}))) catch @panic("OOM");
         }
     }
-    for ([_][]const u8{ "aac", "mp3", "alac", "opus" }) |codec| {
+    for ([_][]const u8{ "aac", "mp3", "alac", "opus", "opus_music" }) |codec| {
         const gen = b.addRunArtifact(sm1image);
         gen.addArg(codec);
         gen.addDirectoryArg(b.path("dsp/lib"));

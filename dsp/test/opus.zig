@@ -11,7 +11,7 @@ const testing = std.testing;
 fn assembleProgram(gpa: std.mem.Allocator) ![]u32 {
     var src: std.Io.Writer.Allocating = .init(gpa);
     defer src.deinit();
-    try player.program(&src.writer, "lib");
+    try player.program(&src.writer, "lib", .podcast);
     return h.assemble(gpa, src.written());
 }
 
@@ -169,7 +169,7 @@ test "no x03.acp on A0 runs right after a head immediate (fact 1206)" {
     const gpa = testing.allocator;
     var src: std.Io.Writer.Allocating = .init(gpa);
     defer src.deinit();
-    try player.program(&src.writer, "lib");
+    try player.program(&src.writer, "lib", .podcast);
     var sites: std.ArrayList(h.Site) = .empty;
     defer sites.deinit(gpa);
     const prog = try h.assembleSites(gpa, src.written(), &sites);

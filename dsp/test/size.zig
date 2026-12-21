@@ -40,7 +40,7 @@ test "opus_packet fits program memory" {
     const gpa = std.testing.allocator;
     var src: std.Io.Writer.Allocating = .init(gpa);
     defer src.deinit();
-    try @import("../opus_player.zig").program(&src.writer, "lib");
+    try @import("../opus_player.zig").program(&src.writer, "lib", .podcast);
     const prog = try h.assemble(gpa, src.written());
     defer gpa.free(prog);
     std.testing.expect(prog.len <= @import("../opus_player.zig").budget) catch |e| {

@@ -153,7 +153,7 @@ test "opus_packet decodes a mono CELT frame to its PCM" {
     const gpa = testing.allocator;
     var src: std.Io.Writer.Allocating = .init(gpa);
     defer src.deinit();
-    try player.program(&src.writer, "lib");
+    try player.program(&src.writer, "lib", .podcast);
     const prog = try h.assemble(gpa, src.written());
     defer gpa.free(prog);
     const fs = try twin.allFrames(gpa);

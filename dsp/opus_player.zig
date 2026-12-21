@@ -57,9 +57,14 @@ pub fn assembleProgram(gpa: std.mem.Allocator) ![]u32 {
 
 /// `assembleProgram`, also listing where each bundle came from when `sites` is set.
 pub fn programSites(gpa: std.mem.Allocator, sites: ?*std.ArrayList(h.Site)) ![]u32 {
+    return variantSites(gpa, .podcast, sites);
+}
+
+/// A variant's decoder pass, listing where each bundle came from when `sites` is set.
+pub fn variantSites(gpa: std.mem.Allocator, v: Variant, sites: ?*std.ArrayList(h.Site)) ![]u32 {
     var src: std.Io.Writer.Allocating = .init(gpa);
     defer src.deinit();
-    try program(&src.writer, "lib");
+    try program(&src.writer, "lib", v);
     return h.assembleSites(gpa, src.written(), sites);
 }
 const syn = @import("opus_syn.zig");
@@ -87,6 +92,29 @@ pub fn monoTable() memmap.Table {
 
 /// The host's store before each arm: the packet's length in bytes (specs/opus.md).
 pub const host_len = 0xFD86;
+
+/// The images built from the one Opus source: the podcast image decodes every mode (mono); the
+/// music image is CELT only (specs/opus.md, "Music image"), its hooks in lib/opus_music.sm.
+pub const Variant = enum {
+    podcast,
+    music,
+
+    /// The variant's hooks into opus_main, included after the libraries.
+    fn hooks(v: Variant) []const u8 {
+        return switch (v) {
+            .podcast => "opus_podcast",
+            .music => "opus_music",
+        };
+    }
+
+    /// The leaves it places after the entry: the music image leaves SILK's out.
+    fn leaves(v: Variant) []const []const u8 {
+        return switch (v) {
+            .podcast => &.{ "opus_rds", "opus_cls", "opus_bls", "opus_silks", "opus_ops" },
+            .music => &.{ "opus_rds", "opus_cls", "opus_bls", "opus_ops" },
+        };
+    }
+};
 
 /// The libraries the decoder pass includes, in order.
 pub const libs = [_][]const u8{ "bitcore", "stream", "mem", "ring", "opus_map", "opus_rd", "opus_celt", "opus_side", "opus_alloc", "opus_fine", "opus_pvq", "opus_vq", "opus_bands", "opus_syn", "opus_mdct", "opus_silk", "opus_op", "opus" };
@@ -228,8 +256,9 @@ pub const decoder_row = 6;
 pub const budget = 4 * (0x1000 - decoder_row);
 
 /// The program's decoder pass.
-pub fn program(w: *std.Io.Writer, lib: []const u8) !void {
+pub fn program(w: *std.Io.Writer, lib: []const u8, v: Variant) !void {
     for (libs) |f| try w.print(".include \"{s}/{s}.sm\"\n", .{ lib, f });
+    try w.print(".include \"{s}/{s}.sm\"\n", .{ lib, v.hooks() });
     // the leaves first, so that every call's target stays within x00.ctl's 14 bits of
     // dsp_entry; the main code after them
     try w.writeAll(
@@ -241,7 +270,7 @@ pub fn program(w: *std.Io.Writer, lib: []const u8) !void {
         \\        nop()
         \\
     );
-    for (leaves) |f| try w.print(".include \"{s}/{s}.sm\"\n", .{ lib, f });
+    for (v.leaves()) |f| try w.print(".include \"{s}/{s}.sm\"\n", .{ lib, f });
     try w.writeAll(
         \\opus_main:
         \\        rd_pin()
@@ -255,17 +284,17 @@ pub fn program(w: *std.Io.Writer, lib: []const u8) !void {
     );
 }
 
-/// The leaves the decoder pass places after its entry, ahead of the main code.
-pub const leaves = [_][]const u8{ "opus_rds", "opus_cls", "opus_bls", "opus_silks", "opus_ops" };
+/// The leaves the podcast image places after its entry, ahead of the main code.
+pub const leaves = Variant.podcast.leaves();
 
 /// opus_packet's x17 image source: the init pass, then the decoder pass, its libraries from
 /// `lib` (dsp/lib).
-pub fn imageSource(gpa: std.mem.Allocator, w: *std.Io.Writer, lib: []const u8) !void {
+pub fn imageSource(gpa: std.mem.Allocator, w: *std.Io.Writer, lib: []const u8, v: Variant) !void {
     var st: h.emu.State = .{};
     defer st.deinit(gpa);
     try stage(&st, gpa);
     try w.writeAll("; opus_packet's image (dsp/opus_player.zig imageSource)\n");
     for (map_lines) |l| try w.print(".map {s}\n", .{l});
     try aac.initPass(gpa, w, &st, 1, map.at("OPUS_ON"), null, decoder_row);
-    try program(w, lib);
+    try program(w, lib, v);
 }
