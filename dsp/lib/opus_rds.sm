@@ -164,52 +164,63 @@ rd_decb_sub:
         stx A22, s9
         ; falls into rd_dq
 
-; ec_decode's and ec_decode_bin's end, ext in s7, s10 and ft in RS_RET: s = val / ext (d
-; shifted up below n's top, then a compare and subtract a quotient bit), fs = ft - min(s + 1,
-; ft).
+; ec_decode's and ec_decode_bin's end, ext in s7, s10 (2^8 <= ext < 2^30) and ft in RS_RET: s =
+; val / ext, fs = ft - min(s + 1, ft). While val >= ext, subtract q ext with q >= 1 no more than
+; val / ext: with dt = ext >> k in 128..255, (val >> (k + 1)) 2 floor(2^23 / (dt + 1)) >> 23
+; (Y:YT_RCP), or 1; each pass leaves under 1/64 of the quotient.
 rd_dq:  lda A3, #RS_EH
         stx A3, s7
         lda A3, #RS_EL
         stx A3, s10
-        ldi s1, #0              ; q
-        ldi s9, #0              ; shifts
-rdq_u:  alu s2, s7, s7, #OP_ADD ; 2 d
-        alu s6, s10, s10, #OP_ADD
-        alu s12, s11, s6, #ASR
-        alu s2, s2, s12, #OP_ADD
-        alu s12, s13, s12, #ASR
-        alu s6, s6, s12, #OP_SUB
-        w_cmp(s12, s3, s5, s2, s6, s8)
-        ptst p3, s0, #LT12, #PTST ; n < 2 d
-        jmp #3, #3, rdq_d
-        alu s12, s5, s10, #OP_SUB ; (delay slot) rdq_d's w_cmp opens here (s12 is dead in rdq_u)
-        nop()                   ; (delay slot)
-        alu s7, s2, s0, #OP_ADD
-        jmp #ALWAYS, #0, rdq_u
-        alu s10, s6, s0, #OP_ADD ; (delay slot)
-        alu s9, s9, s14, #OP_ADD ; (delay slot)
-rdq_d:  alu s12, s11, s12, #ASR ; w_cmp(s12, s3, s5, s7, s10, s8), its first in the slots
-        alu s8, s3, s7, #OP_SUB
-        alu s12, s12, s8, #OP_ADD
-        ptst p3, s0, #LT12, #PTST ; n < d: a 0 bit
-        jmp #3, #3, rdq_z
-        alu s1, s1, s1, #OP_ADD ; (delay slot)
-        alu s4, s9, s0, #OP_ADD ; (delay slot) rdq_z's
-        w_sub(s3, s5, s7, s10, s8)
-        alu s1, s1, s14, #OP_ADD
-rdq_z:  ptst p3, s0, #LE4, #PTST
+        ldi s8, #-7
+        alu s4, s8, s7, #ASR
+        ldi s8, #8
+        alu s6, s8, s10, #ASR
+        alu s4, s4, s6, #OP_ADD ; ext >> 8
+        x01.norm s4, s4
+        ldi s8, #23
+        alu s9, s8, s4, #OP_SUB ; k
+        alu s6, s9, s11, #OP_SUB
+        alu s6, s6, s7, #ASR
+        alu s4, s9, s10, #ASR
+        alu s4, s4, s6, #OP_ADD ; dt
+        ldi s6, #YT_RCP + 1     ; YT_RCP + 2 (dt + 1), less ealu's 1
+        alu s6, s6, s4, #OP_ADD
+        alu s6, s6, s4, #OP_ADD
+        ealu e6, s6, #1, #5
+        ldy s2, e6
+        x18.eagu e6, e6, #AGU_INC
+        ldy s8, e6
+        ldi s4, #-12
+        alu s2, s4, s2, #ASR
+        alu s2, s2, s8, #OP_ADD
+        alu s2, s2, s14, #OP_SUB ; floor(2^23 / (dt + 1))
+        alu s2, s2, s2, #OP_ADD
+        alu s9, s9, s14, #OP_ADD ; k + 1
+        ldi s1, #0              ; the quotient
+rdq_l:  w_cmp(s12, s3, s5, s7, s10, s8)
+        ptst p3, s0, #LT12, #PTST
         jmp #3, #3, rdq_o
-        alu s9, s9, s14, #OP_SUB ; (delay slot)
-        alu s8, s14, s7, #ASR   ; (delay slot) d >>= 1
-        alu s4, s8, s8, #OP_ADD
-        alu s4, s7, s4, #OP_SUB ; dh & 1
-        alu s7, s8, s0, #OP_ADD
-        alu s10, s14, s10, #ASR
-        ldi s8, #-14
-        alu s4, s8, s4, #ASR
-        jmp #ALWAYS, #0, rdq_d
-        alu s10, s10, s4, #OP_ADD ; (delay slot)
-        alu s12, s5, s10, #OP_SUB ; (delay slot) rdq_d's w_cmp opens here
+        alu s6, s9, s11, #OP_SUB ; (delay slots: dead at rdq_o)
+        alu s4, s9, s5, #ASR
+        alu s6, s6, s3, #ASR
+        alu s4, s4, s6, #OP_ADD
+        x16.mul s12, s4, s2, #1
+        alu s12, s12, s14, #OP_SUB
+        relu(s12)
+        alu s12, s12, s14, #OP_ADD ; q
+        alu s1, s1, s12, #OP_ADD
+        ldi s6, #-8             ; q ext: el q >> 15 = (el 2^8) q >> 23
+        alu s6, s6, s10, #ASR
+        x16.mul s6, s6, s12, #1
+        x18.mpy s4, s0, s7, s12
+        alu s6, s6, s4, #OP_ADD
+        x18.mpy s4, s0, s10, s12
+        ldi s8, #0x7FFF
+        x18.and s4, s4, s8
+        w_sub_a(s3, s5, s6, s4, s8)
+        jmp #ALWAYS, #0, rdq_l
+        w_sub_b(s5, s8)         ; (delay slots)
 rdq_o:  rget(s6, A22)
         alu s1, s1, s14, #OP_ADD
         alu s12, s6, s1, #OP_SUB
