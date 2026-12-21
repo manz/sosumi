@@ -23,7 +23,7 @@ test "the music image plays CELT as the podcast image and other modes as silence
         defer gpa.free(pkts);
         var pod = try player.Player.init(gpa, pod_prog);
         defer pod.deinit();
-        var mus = try player.Player.init(gpa, mus_prog);
+        var mus = try player.Player.initFor(gpa, mus_prog, .music);
         defer mus.deinit();
         // the two decoders' CELT states part at the first SILK or hybrid packet
         var same_state = true;

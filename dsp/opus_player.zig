@@ -19,13 +19,18 @@ pub const Player = struct {
     bundles: usize = 0,
 
     pub fn init(gpa: std.mem.Allocator, prog: []const u32) Error!Player {
+        return initFor(gpa, prog, .podcast);
+    }
+
+    /// `init` with a variant's staging.
+    pub fn initFor(gpa: std.mem.Allocator, prog: []const u32, v: Variant) Error!Player {
         var p: Player = .{
             .host = try host.Host.init(gpa, .{ .rate_hz = 48000, .max_bundles = 1 << 30 }),
             .prog = prog,
         };
         errdefer p.host.deinit();
         p.host.state.map = monoTable();
-        try stage(&p.host.state, gpa);
+        try stageFor(&p.host.state, gpa, v);
         try h.putY(&p.host.state, gpa, map.at("OPUS_ON"), 0);
         return p;
     }
@@ -125,6 +130,11 @@ pub const tell_corr = [8]i32{ 35733, 38967, 42495, 46340, 50535, 55109, 60097, 6
 /// Everything the program reads before writing: the ring's header, one slot of 960 stereo
 /// frames, and the tables.
 pub fn stage(st: *h.emu.State, gpa: std.mem.Allocator) !void {
+    return stageFor(st, gpa, .podcast);
+}
+
+/// `stage` for a variant: the music image stages none of SILK's tables or state.
+pub fn stageFor(st: *h.emu.State, gpa: std.mem.Allocator, variant: Variant) !void {
     try h.stageRing(st, gpa, 1, map.at("OUT_LEN"));
     for (tell_corr, 0..) |v, k| try h.putY(st, gpa, map.at("YT_CORR") + @as(u32, @intCast(k)), v - 32768);
     // CELT: the energies' state as libopus's decoder starts it (celt_decoder.c, opus_custom_
@@ -187,7 +197,7 @@ pub fn stage(st: *h.emu.State, gpa: std.mem.Allocator) !void {
     std.debug.assert(map.at("YT_EMEANS") + 21 == map.at("YT4_END"));
     // the synthesis: the IMDCT's tables and descriptors (opus_syn.zig)
     try syn.stage(st, gpa);
-    try @import("silk_stage.zig").stage(st, gpa);
+    if (variant == .podcast) try @import("silk_stage.zig").stage(st, gpa);
     // the Opus layer (opus_op.sm): no frame before; the TOC's configs (RFC 6716 3.1)
     try h.putY(st, gpa, map.at("OP_PM"), 3);
     try h.putY(st, gpa, map.at("OP_PRED"), 0);
@@ -292,7 +302,7 @@ pub const leaves = Variant.podcast.leaves();
 pub fn imageSource(gpa: std.mem.Allocator, w: *std.Io.Writer, lib: []const u8, v: Variant) !void {
     var st: h.emu.State = .{};
     defer st.deinit(gpa);
-    try stage(&st, gpa);
+    try stageFor(&st, gpa, v);
     try w.writeAll("; opus_packet's image (dsp/opus_player.zig imageSource)\n");
     for (map_lines) |l| try w.print(".map {s}\n", .{l});
     try aac.initPass(gpa, w, &st, 1, map.at("OPUS_ON"), null, decoder_row);
