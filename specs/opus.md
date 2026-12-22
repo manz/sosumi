@@ -593,13 +593,18 @@ bit-exact, both channels, every sample the capture held (**MEASURED**; shortfram
 So stereo music plays in real time at divider 0, its worst packet at 63% of 20 ms, and not at
 divider 3.
 
-That image and the faster 43f42681 kept channel 1's X on P's lane tops (questions.md 56). At
-divider 0 on sax160k (240,000 samples a run), 43f42681 differed in 4 of 34 runs and f562682d
-(lanes 0 to 2 only) in 1 of 9: always channel 1, one wrong word a run by the look of the error
-(a steady tone at MDCT bin 773 to 781, or a small decaying offset). bf43660a: 0 of 23;
-43f42681 at divider 1: 0 of 21 (**MEASURED**, chikuma rig, 2026-12-22). x17's load and store
-test on the lanes found no bad word, so the cause is **OPEN**; the map without P lanes has the
-same bundle counts in x17 and is not yet measured on the device.
+That image and the faster 43f42681 kept channel 1's X on P's lane tops (questions.md 56), and
+there it came back wrong now and then at divider 0, on sax160k (240,000 samples a run), always
+in channel 1 only (**MEASURED**, chikuma rig, 2026-12-22): 43f42681 in 8 of 58 runs, f562682d
+(lanes 0 to 2 only) in 1 of 20; bf43660a 0 of 23, 43f42681 at divider 1 0 of 21.
+
+One cause is reproduced outside the decoder (x17's copy of comb_run's cross-fade loop `sm`,
+20,000 passes a run, divider 0): in place on lane 1 with its x load at q 6 mod 8, where the
+image has it, 45 bad passes in 3 runs; the other seven alignments none, one run each. With one
+nop after the load, or its stores in plain X, none in 2 runs each. On lane 3 it fails rarely, on
+lanes 0 and 2 it has not failed. The wrong spectrum words (channel 1's coefficients 768 to 799,
+lane 3) are not reproduced: copies of mdct_pre's `pr` and qd_band_sub's `qd_l` are clean. The
+full rule is **OPEN**, so no X goes on P's lanes; the map above has the same bundle counts in x17.
 
 | | decoder pass syllables |
 |---|---|
