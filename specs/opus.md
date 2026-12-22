@@ -684,8 +684,12 @@ LPC and LTP state, out_buf, the resampler's state and all 48 kHz samples equal
 v0.2.0's image let some unstable LPC filters pass as stable: its limit in LPC_inverse_pred_gain was 256
 too high (Q24, 0.99975 is 16,773,022). On a 20 s podcast clip it is wrong on 19 packets in a row,
 451 to 469, by up to 1,899, in x17 and the same on the device (**MEASURED**, chikuma rig,
-2026-12-22, divider 0, one run). The corrected image 0c8cf054 is exact there on packets 283 to 467,
-all the capture held, and in x17 on the whole clip and on 5 minutes of the episode (15,002 packets).
+2026-12-22, divider 0, one run). The corrected image 0c8cf054 is exact
+in x17 on the whole clip and on 5 minutes of the episode (15,002 packets). On the device at
+divider 0 it equals the reference on the clip's packets 282 to 520 (3 captures) and on 8 captures
+over the 5 minutes (1,477 packets), and the shipped image's output on celt, hybrid and silk_wb, 20
+runs each of 352,800 samples. Engine time a packet there, mean / worst ms: celt 3.01 / 6.11, hybrid
+4.50 / 5.95, silk_wb 2.78 / 4.18. Its times at slower dividers are not measured (**OPEN**).
 
 Entry, `silk_decode()`: one 10 or 20 ms SILK frame.
 
