@@ -570,8 +570,8 @@ stereo takes 2.1x the products (45,194, 63,029), 3x the symbols (424, 796) and 6
 division steps (7,414, 14,456); the mono stream's 342,487 bundles mean (481,192 worst) put
 stereo at about 2.5 to 3.5 times that: the faster clock, not divider 3. X for two channels
 (synthesis memory, shapes, folding, tables) is about 11.8K words, past mode 3's 8,448: the
-custom map is `music_lines` (questions.md 56), X 0x2780..0x337F on P's lane tops, so the
-image ends below q 0x3400.
+custom map is `music_lines`: channel 1's X at 0x2800..0x36FF lies over SRAM that only the
+podcast image's SILK uses (as X or as Y) and over fact 1197's spare; none of it is on P's lanes.
 
 The image decodes stereo and mono CELT to interleaved stereo, bit-exact with the twin at two
 channels on every `celt_*` fixture (**MEASURED** in x17). Bundles
@@ -591,7 +591,15 @@ bit-exact, both channels, every sample the capture held (**MEASURED**; shortfram
 | 2.5 to 20 ms, mono and stereo | 2.54 / 6.89 | 10.1 / 27.5 |
 
 So stereo music plays in real time at divider 0, its worst packet at 63% of 20 ms, and not at
-divider 3. X on P's lane tops (`.xdata` and channel 1's state) works as mapped.
+divider 3.
+
+That image and the faster 43f42681 kept channel 1's X on P's lane tops (questions.md 56). At
+divider 0 on sax160k (240,000 samples a run), 43f42681 differed in 4 of 34 runs and f562682d
+(lanes 0 to 2 only) in 1 of 9: always channel 1, one wrong word a run by the look of the error
+(a steady tone at MDCT bin 773 to 781, or a small decaying offset). bf43660a: 0 of 23;
+43f42681 at divider 1: 0 of 21 (**MEASURED**, chikuma rig, 2026-12-22). x17's load and store
+test on the lanes found no bad word, so the cause is **OPEN**; the map without P lanes has the
+same bundle counts in x17 and is not yet measured on the device.
 
 | | decoder pass syllables |
 |---|---|

@@ -83,16 +83,18 @@ pub const map_lines = [_][]const u8{
     "y address=0000-2fff",
 };
 
-/// The stereo music map: the mono map with X 0x2000.. grown to 0x277F (fact 1197's spare SRAM
-/// below 0x1FF00), then the top 0x300 rows of P's lanes 3, 0, 1, 2 as X 0x2780..0x337F (Q56):
-/// the image must end below q 0x3400.
+/// The stereo music map: the mono map, then channel 1's X (lib/opus_map.sm X2S..) over SRAM only
+/// the podcast image's SILK uses, as X or as Y, and fact 1197's spare below 0x1FF00 (the last
+/// line's block runs past it; nothing there is touched). Nothing on P's lanes: with X there (Q56)
+/// channel 1 came back wrong now and then at divider 0 (chikuma rig, 2026-12-22).
 pub const music_lines = [_][]const u8{
     "x address=0000-1fff base=0x10000",
-    "x address=2000-277f base=0x1e000",
-    "x address=2780-2a7f base=0xf400",
-    "x address=2a80-2d7f base=0x3400",
-    "x address=2d80-307f base=0x7400",
-    "x address=3080-337f base=0xb400",
+    "x address=2000-247f base=0x1e000",
+    "x address=2800-297f base=0x14000",
+    "x address=2980-2a7f base=0x19400",
+    "x address=2a80-2aff base=0x1b500",
+    "x address=2b00-2e7f base=0x1f200",
+    "x address=2e80-36ff base=0x1b700",
     "y address=0000-2fff",
 };
 

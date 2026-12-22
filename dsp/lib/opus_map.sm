@@ -61,13 +61,15 @@
 .const XD_E    = XV + 187       ; denormalise's block exponent: X:XS = freq 2^XD_E (Q12 units)
 .const CL_PREV2 = XV + 190      ; the other channel's coarse prediction state (stereo)
 
-; The music image's second channel (stereo CELT; dsp/opus_player.zig `Variant.mapLines`): X
-; 0x2000..0x277F reaches into fact 1197's spare SRAM, 0x2780..0x337F is the top 0x300 rows of
-; P's lanes 3, 0, 1, 2 above the program (Q56: about half a bundle more a dense access there).
-.const X2S     = 0x2480         ; channel 1's shapes, then its MDCT coefficients (960)
-.const X2NORM  = 0x2840         ; its folding copy (624)
-.const DM2     = 0x2AB0         ; its synthesis memory (DM_LEN), to 0x3327
-.const XM      = 0x0FF8         ; stereo scalars, 480 words over SILK's scratch past FB
+; The music image's second channel (stereo CELT; dsp/opus_player.zig `music_lines`), in SRAM that
+; only SILK used, never on P's lanes (at divider 0 X there came back wrong now and then on
+; silicon): X 0x2800..0x297F is X 0x1000..0x117F again, 0x2980..0x2A7F Y 0x0A00..0x0BFF,
+; 0x2A80..0x2AFF Y 0x1A80..0x1B7F, 0x2B00..0x2E3F fact 1197's spare, 0x2E80..0x36FF Y
+; 0x1B80..0x2C7F. The names on the left of those are not to be used by the music image.
+.const X2S     = 0x2800         ; channel 1's shapes, then its MDCT coefficients (960, and 2 read past)
+.const X2NORM  = 0x2BD0         ; its folding copy (624), to 0x2E3F
+.const DM2     = 0x2E80         ; its synthesis memory (DM_LEN), to 0x36F7
+.const XM      = 0x0FF8         ; stereo scalars, 8 words over SILK's scratch past FB
 .const X2DEM   = XM             ; channel 1's de-emphasis memory
 
 ; ---- Y, 16-bit words ----
@@ -286,7 +288,7 @@
 .const YB_T1    = YB + 23
 .const YB_T2    = YB + 24
 .const YB_BAND  = YB + 25       ; the band's b, back in QB_BITS for update_lowband
-.const CB_CM2  = YM + 0x170     ; channel 1's collapse masks (21)
+.const CB_CM2  = 0x0968         ; channel 1's collapse masks (21), past YT_END
 
 .const PKT     = 0x2C90         ; the packet, two bytes a word, big-endian, above SILK's Y
 .const PKT_MAX = 1280           ; bytes
