@@ -169,43 +169,46 @@ fn runFile(gpa: std.mem.Allocator, prog: []const u32, bytes: []const u8, worst: 
     defer gpa.free(pkts);
     const cs = try twin.calls(gpa, pkts);
     defer gpa.free(cs);
+    for (cs, 0..) |c, ci| try runCall(gpa, prog, c, ci, worst, check);
+    return cs.len;
+}
+
+/// One SILK call from the state before it, checked against the twin.
+fn runCall(gpa: std.mem.Allocator, prog: []const u32, c: twin.Call, ci: usize, worst: *u64, check: Check) !void {
     const s = try gpa.create(twin.Snap);
     defer gpa.destroy(s);
     const si = try gpa.create(twin.Silk);
     defer gpa.destroy(si);
-    for (cs, 0..) |c, ci| {
-        si.* = c.before;
-        var d = c.rd;
-        s.* = .{};
-        var out: [960]i16 = undefined;
-        _ = try twin.call(si, c.ctl, &d, &out, s);
-        var st: h.emu.State = .{};
-        defer st.deinit(gpa);
-        try player.stage(&st, gpa);
-        try ot.stageRange(&st, gpa, c.pkt, 1, c.rd);
-        try stageState(&st, gpa, &c.before, c.ctl);
-        const n = h.emu.runFrom(gpa, &st, prog, 0, 1 << 24) catch |e| {
-            std.debug.print("call {d}: {s} at pc {d}\n", .{ ci, @errorName(e), st.pc });
-            return e;
-        };
-        if (!st.halted) std.debug.print("call {d}: not halted at pc {d}\n", .{ ci, st.pc });
-        try testing.expect(st.halted);
-        worst.* = @max(worst.*, n);
-        errdefer std.debug.print("call {d}: lbrr frames {d}\n", .{ ci, s.lbrr_frames });
-        switch (check) {
-            .entropy => {
-                try expectEntropy(&st, s, si.ch[0].frame_length, si.ch[0].ps.nb_subfr);
-                try ot.expectRange(&st, s.rd_pulses);
-            },
-            .params => try expectParams(&st, s, si.ch[0].ps.nb_subfr, s.ps_idx.lpc_order),
-            .core => try expectCore(&st, s, si.ch[0].frame_length),
-            .out => {
-                try expectOut(&st, s, si.ch[0].frame_length);
-                try expectEq(@intCast(si.ch[0].n_frames_decoded), getY(&st, "SK_NFD", 0), "n_frames_decoded", 0);
-            },
-        }
+    si.* = c.before;
+    var d = c.rd;
+    s.* = .{};
+    var out: [960]i16 = undefined;
+    _ = try twin.call(si, c.ctl, &d, &out, s);
+    var st: h.emu.State = .{};
+    defer st.deinit(gpa);
+    try player.stage(&st, gpa);
+    try ot.stageRange(&st, gpa, c.pkt, 1, c.rd);
+    try stageState(&st, gpa, &c.before, c.ctl);
+    const n = h.emu.runFrom(gpa, &st, prog, 0, 1 << 24) catch |e| {
+        std.debug.print("call {d}: {s} at pc {d}\n", .{ ci, @errorName(e), st.pc });
+        return e;
+    };
+    if (!st.halted) std.debug.print("call {d}: not halted at pc {d}\n", .{ ci, st.pc });
+    try testing.expect(st.halted);
+    worst.* = @max(worst.*, n);
+    errdefer std.debug.print("call {d}: lbrr frames {d}\n", .{ ci, s.lbrr_frames });
+    switch (check) {
+        .entropy => {
+            try expectEntropy(&st, s, si.ch[0].frame_length, si.ch[0].ps.nb_subfr);
+            try ot.expectRange(&st, s.rd_pulses);
+        },
+        .params => try expectParams(&st, s, si.ch[0].ps.nb_subfr, s.ps_idx.lpc_order),
+        .core => try expectCore(&st, s, si.ch[0].frame_length),
+        .out => {
+            try expectOut(&st, s, si.ch[0].frame_length);
+            try expectEq(@intCast(si.ch[0].n_frames_decoded), getY(&st, "SK_NFD", 0), "n_frames_decoded", 0);
+        },
     }
-    return cs.len;
 }
 
 test "silk_entropy decodes the header, LBRR frames, indices and pulses as the twin" {
@@ -242,6 +245,29 @@ test "silk_params decodes gains, LPC filters, pitch lags and LTP filters as the 
     const base = try h.assemble(gpa, progSrc(""));
     defer gpa.free(base);
     std.debug.print("silk_params: {d} syllables over the bare program\n", .{prog.len - base.len});
+}
+
+test "silk_params calls a filter unstable from 0.99975 on, as the twin" {
+    // LPC_inverse_pred_gain's limit is 16773022 in Q24. These previous NLSFs, found by random
+    // search, interpolate with silk_wb.pkts' call 39 to a filter that is unstable only by a
+    // coefficient at most 256 above it: a limit that little too high lets it pass unexpanded.
+    const prev = [16]i16{ 1007, 3592, 6445, 9739, 10698, 14419, 17040, 17165, 17265, 17365, 18770, 22143, 23674, 25795, 28702, 29051 };
+    const gpa = testing.allocator;
+    const prog = try h.assemble(gpa, progSrc(
+        \\        silk_setup()
+        \\        silk_entropy()
+        \\        silk_params()
+        \\
+    ));
+    defer gpa.free(prog);
+    const pkts = try pk.split(gpa, @embedFile("silk_wb.pkts"));
+    defer gpa.free(pkts);
+    const cs = try twin.calls(gpa, pkts);
+    defer gpa.free(cs);
+    var worst: u64 = 0;
+    var c = cs[39];
+    c.before.ch[0].ps.prev_nlsf_q15 = prev;
+    try runCall(gpa, prog, c, 39, &worst, .params);
 }
 
 test "silk_core synthesizes the frame and keeps its state as the twin" {
