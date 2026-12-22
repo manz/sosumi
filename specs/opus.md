@@ -606,6 +606,10 @@ lanes 0 and 2 it has not failed. The wrong spectrum words (channel 1's coefficie
 lane 3) are not reproduced: copies of mdct_pre's `pr` and qd_band_sub's `qd_l` are clean. The
 full rule is **OPEN**, so no X goes on P's lanes; the map above has the same bundle counts in x17.
 
+With the map above (image c38b6696) the fault is gone: sax160k at divider 0, 60 runs of each image
+in turn, 0 runs wrong against 6 for 43f42681, all six in channel 1 (**MEASURED**, chikuma rig,
+2026-12-22). electro160k, chip160k, mono_10ms and shortframes are bit-exact at dividers 0 and 1.
+
 | | decoder pass syllables |
 |---|---|
 | podcast image (opus-slots) | 15,244 |
