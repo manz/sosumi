@@ -44,6 +44,15 @@
         alu s2, s11, s0, #OP_ADD ; n
 }
 
+; De-emphasis's sum with the word there (hybrid: SILK's samples), both saturated; music has none.
+.macro syn_oadd() {
+        ldy s4, e7
+        x18.and s4, s4, s7      ; o, or 0
+        alu s3, s8, s3, #ASRRS
+        alu s3, s6, s3, #ASR
+        alu s3, s3, s4, #OP_ADD
+}
+
 ; quant_all_bands' stereo steps (lib/opus_music.sm): none. quant_band's gain is Q15 one.
 .macro qb_g() {
         ldi s3, #32767

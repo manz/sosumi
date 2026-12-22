@@ -8,6 +8,9 @@
         x18.eagu e7, e7, #AGU_INC
 }
 
+.macro syn_oadd() {
+}
+
 ; CELT's stereo steps (RFC 6716 4.3; ref/opus/celt/decoder.zig, energy.zig, rate.zig with c
 ; = 2), on the frame's coded channels Y:CL_C (CL_C1 = 1 - C, CL_AF = C << 3; the music main
 ; sets them a packet). Channel 1's energies at X:EB_OLD + 21.

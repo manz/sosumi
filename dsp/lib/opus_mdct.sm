@@ -11,18 +11,30 @@
 ; points times tw[0] = 1 - 2^-23, exact below 2^22) and a radix kernel of adds and the fixed
 ; products. The FFT runs in FB; the post-rotation writes the block's output in decode_mem.
 
-; s10 = the OR of |X[A]| as A steps by R until it reaches R3: an even count of words (complex
-; points, or 960 and 120 coefficients), two a pass. Uses s1, s3.
+; s10 = the OR of |X[A]| as A steps by R until it reaches R3: a multiple of eight words (120 or
+; more), eight a pass, and one read past the end. Uses s1, s3.
 .macro orscan(A, R) {
         ldi s10, #0
         pkf(s1, A, s0, s0, s0, 0, s0, s0, 0, 0, 2, R)
         x18.una s3, s1, #7, R13, s0
-sc:     pkf(s1, A, s0, s0, s0, 10, s10, s3, 2, 31, 2, R) ; next; s10 |= |x|
+sc:     pkf(s1, A, s0, s0, s0, 10, s10, s3, 2, 31, 2, R)
+        x18.una s3, s1, #7, R13, s0
+        pkf(s1, A, s0, s0, s0, 10, s10, s3, 2, 31, 2, R)
+        x18.una s3, s1, #7, R13, s0
+        pkf(s1, A, s0, s0, s0, 10, s10, s3, 2, 31, 2, R)
+        x18.una s3, s1, #7, R13, s0
+        pkf(s1, A, s0, s0, s0, 10, s10, s3, 2, 31, 2, R)
+        x18.una s3, s1, #7, R13, s0
+        pkf(s1, A, s0, s0, s0, 10, s10, s3, 2, 31, 2, R)
+        x18.una s3, s1, #7, R13, s0
+        pkf(s1, A, s0, s0, s0, 10, s10, s3, 2, 31, 2, R)
+        x18.una s3, s1, #7, R13, s0
+        pkf(s1, A, s0, s0, s0, 10, s10, s3, 2, 31, 2, R)
         x18.una s3, s1, #7, R13, s0
         pcond p3, R3, A, #30    ; more: A != R3
         jmp #3, #3, sc
-        pkf(s1, A, s0, s0, s0, 10, s10, s3, 2, 31, 2, R) ; (delay slot)
-        x18.una s3, s1, #7, R13, s0 ; (delay slot)
+        pkf(s1, A, s0, s0, s0, 10, s10, s3, 2, 31, 2, R)
+        x18.una s3, s1, #7, R13, s0
 }
 
 ; s11 = 2^23 (0x800000: the macf's low word, unsigned). Uses s4.
@@ -85,16 +97,96 @@ pr:     pkf(s1, A9, s0, s0, s0, 12, s12, s14, 5, 0, 2, R1) ; x1; s12 -= 1
 
 ; The twiddle pass of a stage: for q < p, j < m (k = q m + j), each group i < n: the point at
 ; FB + 2 (i mm + k) = rnd(point >> sh) times tw[q j tws]. The twiddle walks from tw[0]'s im by
-; -1 (re), then + (2 q tws + 1) (the next j's im), R5.
+; -1 (re), then + (2 q tws + 1) (the next j's im), R5. q = 0's points (all of them when m = 1)
+; take tw[0], exact here (above), so they are only rounded down, or left alone when sh = 0; a
+; stage of one group (n = 1) runs its points in order (t1q).
 .macro mdct_tw() {
         yld(s9, SV_SH)
-        c23()
-        ldi s13, #0             ; zero for the taps' high word (fact 1214): no tap writes it
-        yr(R4, ST_E2)
-        rimm R6, #2
-        lda A8, #FB
+        yld(s15, ST_N)
+        yld(s8, ST_M)
+        alu s8, s14, s8, #ASR   ; two points a pass
+        alu s4, s8, s0, #OP_ADD
+        ptst p3, s0, #LE4, #PTST
+        jmp #IF_NOT, #3, tz0
+        alu s4, s9, s0, #OP_ADD ; (delay slot)
+        nop()                   ; (delay slot)
+        yld(s8, SZ_N4)          ; m = 1: every point's twiddle is tw[0]
+        alu s8, s14, s8, #ASR
+        ldi s15, #1
+tz0:    ptst p3, s0, #EQ4, #PTST ; no shift: tw[0]'s points stay
+        jmp #3, #3, tq0
+        lda A5, #FB             ; (delay slot)
+        lda A6, #FB             ; (delay slot)
+        yr(R4, ST_G)
+tz:     alu s12, s8, s0, #OP_ADD
+tzl:    pk(s1, A5, s0, s0, s0, 0, s0, s0, 0, 0)
+        pk(s2, A5, s0, s0, s0, 1, s9, s1, 0, 7)
+        pk(s3, A5, s0, s0, s0, 2, s9, s2, 0, 7)
+        pk(s4, A5, s0, s0, s0, 3, s9, s3, 0, 7)
+        alu s4, s9, s4, #ASRRS
+        pks(1, A6, 12, s12, s14, 5)
+        pks(2, A6, 0, s0, s0, 0)
+        ptst p3, s0, #LE12, #PTST
+        jmp #IF_NOT, #3, tzl
+        pks(3, A6, 0, s0, s0, 0) ; (delay slot)
+        pks(4, A6, 0, s0, s0, 0) ; (delay slot)
+        alu s15, s15, s14, #OP_SUB
+        alu s4, s15, s0, #OP_ADD
+        ptst p3, s0, #LE4, #PTST
+        jmp #IF_NOT, #3, tz
+        x02.aa A5, A5, R4, #2, A6, A0 ; (delay slot) the next group
+        nop()                   ; (delay slot)
+tq0:    yld(s15, ST_M)
+        alu s4, s15, s14, #OP_SUB
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, twd
+        ldi s13, #0             ; (delay slot) zero for the taps' high word (fact 1214)
+        ldi s8, #FB             ; (delay slot)
+        alu s8, s8, s15, #OP_ADD
+        alu s8, s8, s15, #OP_ADD
+        amy(A8, s8)             ; q = 1's first point
+        yld(s8, ST_TW)
+        alu s8, s8, s14, #OP_ADD
+        ldi s13, #0
         yld(s10, ST_MM)
-        ldi s8, #1
+        alu s10, s10, s15, #OP_SUB
+        yld(s4, ST_N)
+        alu s4, s4, s14, #OP_SUB
+        ptst p3, s0, #EQ4, #PTST
+        jmp #IF_NOT, #3, tgen
+        x03.agu A6, A8, #0, #0, A0 ; (delay slot)
+        nop()                   ; (delay slot)
+        ; one group: the points run on
+t1q:    alu s3, s8, s0, #OP_ADD
+        ys(SV_RT)
+        ldy.r s0, e6, R5
+        lda A7, #TWID + 1
+        yld(s12, ST_M)
+t1j:    pkf(s2, A7, s0, s0, s0, 0, s0, s0, 0, 0, 1, R0) ; sn
+        pkf(s1, A7, s0, s0, s0, 3, s0, s2, 5, 0, 2, R5) ; c; s3 = -sn
+        pk(s4, A8, s0, s0, s0, 12, s12, s14, 5, 0) ; re
+        pk(s5, A8, s0, s0, s0, 4, s9, s4, 0, 7) ; im; re >> sh
+        alu s5, s9, s5, #ASRRS
+        x18.macf s6, #5, s4, s1, s13, s13, s7
+        x18.mac s6, #5, s5, s3, s6, s7, s7
+        x18.macf s7, #5, s4, s2, s13, s13, s11
+        x18.mac s7, #5, s5, s1, s7, s11, s11
+        ptst p3, s0, #LE12, #PTST
+        jmp #IF_NOT, #3, t1j
+        pks(6, A6, 0, s0, s0, 0) ; (delay slot)
+        pks(7, A6, 0, s0, s0, 0) ; (delay slot)
+        alu s10, s10, s15, #OP_SUB
+        alu s4, s10, s0, #OP_ADD
+        yld(s3, ST_TW)
+        ptst p3, s0, #LE4, #PTST
+        jmp #IF_NOT, #3, t1q
+        alu s8, s8, s3, #OP_ADD ; (delay slot)
+        nop()                   ; (delay slot)
+        jmp #ALWAYS, #0, twd
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+tgen:   yr(R4, ST_E2)
+        rimm R6, #2
 twq:    alu s3, s8, s0, #OP_ADD
 twq1:   ys(SV_RT)
         ldy.r s0, e6, R5
@@ -213,6 +305,14 @@ twd:
         x18.macf H, #5, B, s12, H, s13, s13
 }
 
+; kdot with HI not s13.
+.macro kdoth(H, HI, A, CA, B, CB) {
+        dld s12, CA, s0, e15
+        x18.macf H, #5, A, s12, HI, s11, s13
+        dld s12, CB, s0, e15
+        x18.macf H, #5, B, s12, H, s13, s13
+}
+
 ; radix 5 (bfly5): the points through A5, A9..A12 (A15 = 2 m), the constants at A2 ya.r, A3
 ; yb.r, A4 ya.i, A7 yb.i, A8 -yb.i, A13 -ya.i. Loads leave each pointer on its point's re
 ; (+1, then -1); the stores step it on by 2.
@@ -241,11 +341,11 @@ twd:
         ; real parts: s6r = M1i ya.i + M2i yb.i; s12r = M2i ya.i - M1i yb.i
         kdot(s15, s13, s10, A4, s8, A7)
         kdot(s10, s13, s10, A8, s8, A4)
-        kdot(s8, s1, s3, A2, s5, A3) ; s5r
+        kdoth(s8, s1, s3, A2, s5, A3) ; s5r
         alu s13, s8, s15, #OP_SUB
         pks(13, A9, 13, s8, s15, 0) ; X1r; X4r
         pks(13, A12, 0, s0, s0, 0)
-        kdot(s8, s1, s3, A3, s5, A2) ; s11r
+        kdoth(s8, s1, s3, A3, s5, A2) ; s11r
         alu s13, s8, s10, #OP_ADD
         pks(13, A10, 13, s8, s10, 5) ; X2r; X3r
         pks(13, A11, 13, s3, s5, 0)
@@ -254,11 +354,11 @@ twd:
         ; imaginary parts: -s6i = M1r ya.i + M2r yb.i; s12i = M1r yb.i - M2r ya.i
         kdot(s15, s13, s9, A4, s7, A7)
         kdot(s9, s13, s9, A7, s7, A13)
-        kdot(s8, s2, s4, A2, s6, A3) ; s5i
+        kdoth(s8, s2, s4, A2, s6, A3) ; s5i
         alu s13, s8, s15, #OP_ADD
         pks(13, A9, 13, s8, s15, 5) ; X1i; X4i
         pks(13, A12, 0, s0, s0, 0)
-        kdot(s8, s2, s4, A3, s6, A2) ; s11i
+        kdoth(s8, s2, s4, A3, s6, A2) ; s11i
         alu s13, s8, s9, #OP_ADD
         pks(13, A10, 13, s8, s9, 5) ; X2i; X3i
         pks(13, A11, 13, s4, s6, 0)
@@ -353,9 +453,9 @@ stg1:   ycpy(SV_ST, s13, STW)
         rimm R2, #1
         yr(R3, SZ_FBE)
         orscan(A9, R2)
-        x01.norm s1, s10
+        x01.norm s5, s10
         yld(s2, ST_C)
-        alu s2, s2, s1, #OP_SUB
+        alu s2, s2, s5, #OP_SUB
         relu(s2)                ; the stage's shift
         alu s3, s2, s0, #OP_ADD
         ys(SV_SH)
@@ -434,7 +534,17 @@ r2:     kb2(r2)
         jmp #ALWAYS, #0, kt
         nop()                   ; (delay slot)
         nop()                   ; (delay slot)
-post:   mdct_post()
+post:   alu s4, s3, s2, #OP_SUB ; the points are below 2^(23 - norm) at the exponent X before the
+        alu s4, s4, s5, #OP_SUB ; shift, so the output and its mirror below 2^(18 + X - norm):
+        ldi s3, #4              ; under S when X - norm <= 4
+        alu s4, s4, s3, #OP_SUB
+        ptst p3, s0, #LE4, #PTST
+        jmp #3, #3, pnc
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        ldi s3, #3              ; clamp this call and the next two: the channel's next
+        ys(SV_CLC)
+pnc:    mdct_post()
         mdct_tdac()
 }
 
@@ -474,8 +584,16 @@ blk1:   ldy s13, e6
 }
 
 ; SIG_SAT: decode_mem[2048 - N, 2048) clamped to +-S, S = 4687500 (libopus's 300000000 in Q6),
-; as sig_s describes; opus_syn.sm's comb clamps the same way.
+; as sig_s describes; opus_syn.sm's comb clamps the same way. Only while Y:SV_CLC > 0: mdct_block
+; sets it to 3 when a block's bound does not keep its output within S. Three calls cover this
+; one and the channel's next (its overlap), one or two channels.
 .macro syn_clamp() {
+        yld(s4, SV_CLC)
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, cno
+        alu s3, s4, s14, #OP_SUB ; (delay slot)
+        nop()                   ; (delay slot)
+        ys(SV_CLC)
         yacp(A9, SV_A0)
         yacp(A10, SV_A0)
         yr(R3, SV_DME)
@@ -492,4 +610,5 @@ cl:     pk(s1, A9, s0, s0, s0, 0, s0, s0, 0, 0)
         jmp #3, #3, cl
         alu s1, s1, s3, #OP_ADD ; (delay slot)
         pks(1, A10, 0, s0, s0, 0) ; (delay slot)
+cno:
 }

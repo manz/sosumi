@@ -89,6 +89,7 @@ pub fn stage(st: *h.emu.State, gpa: std.mem.Allocator) !void {
     for (0..map.at("DM_LEN")) |k| try putx(st, gpa, "DM", k, 0);
     try putx(st, gpa, "SX_DEM", 0, 0);
     for (0..9) |k| try put(st, gpa, "PF", k, 0);
+    try put(st, gpa, "SV_CLC", 0, 0);
     // de-emphasis stores into the slot unless told to add; the channel is channel 0
     for (channel(0), 0..) |v, k| try put(st, gpa, "SV_OUT", k, v);
     try h.putAllX(st, gpa, map.at("TRIG1920"), &trig(1920));

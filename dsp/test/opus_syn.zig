@@ -158,6 +158,7 @@ test "syn_clamp saturates decode_mem as SIG_SAT" {
     const dm = map.at("DM") + 1088;
     try syn.stage(&st, gpa); // SIG_SAT's constants
     try h.putY(&st, gpa, map.at("CL_LM"), 3);
+    try h.putY(&st, gpa, map.at("SV_CLC"), 1); // armed: syn_clamp is a no-op at 0
     for (in, 0..) |v, k| try h.putX(&st, gpa, dm + @as(u32, @intCast(k)), @intCast(v));
     _ = try h.emu.runFrom(gpa, &st, prog, 0, 1 << 20);
     try testing.expect(st.halted);

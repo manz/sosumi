@@ -640,6 +640,21 @@ Engine time a packet, mean / worst:
 
 So on these clips every 20 ms packet decodes within 20 ms at divider 1 too, by 0.8 ms at the worst.
 
+Next image (branch opus-music-spike, 1fc707de, x17 only, not yet on the device): tw[0]'s points
+skip the twiddle product, SIG_SAT runs only when a block's exponent does not bound its output, music's
+de-emphasis adds nothing onto the slot, tighter copy, scale, rotation and merge loops. Bundles a
+packet, mean / worst, c38b6696 then this one:
+
+| clip | c38b6696 | 1fc707de |
+|---|---|---|
+| sax160k | 841,218 / 974,514 | 749,840 / 885,440 |
+| electro160k | 773,627 / 1,006,013 | 685,456 / 924,850 |
+| chip160k | 747,328 / 1,027,008 | 661,087 / 946,666 |
+| rock96k | 616,586 / 799,633 | 532,282 / 724,002 |
+
+`celt_stloud.pkts` (synthetic square waves, up to 2x full scale) tests the SIG_SAT rule: with it never
+armed, 68 of its 81 packets are wrong. Sizes: music 12,323 syllables, podcast 15,965 of 16,360.
+
 | | decoder pass syllables |
 |---|---|
 | podcast image (opus-slots) | 15,244 |
