@@ -192,7 +192,7 @@ cos_sub:
 ; 15), both pointers stepping +1 (s3 = 1) or -1 (s3 = -1). s8 = c, s9 = s (Q15). Each sum is
 ; two x18.macf taps, exact in 48 bits (handbook "Running MAC", 665, 668), of the shape times
 ; the constant shifted up by 8, from a low word of 2^23: hi is the rounded shift. One loop for
-; both directions, the pointers stepping by R6 = +-1. Uses s1..s13, A11, A12, e6, R6.
+; both directions, the pointers stepping by R6 = +-1; s12 counts. Uses s1..s13, A11, A12, e6, R6.
 rot_sub:
         ldi s2, #-8
         alu s8, s2, s8, #ASR    ; c << 8
@@ -209,20 +209,19 @@ rot_sub:
         ptst p3, s0, #LT4, #PTST
         jmp #3, #3, rt
         rimm R6, #-1            ; (delay slot) backward
-        ldi s12, #0             ; (delay slot) zero for the taps' high word (fact 1214)
+        alu s12, s6, s0, #OP_ADD ; (delay slot)
         rimm R6, #1             ; forward
-rt:     dld s1, A11, s0, e15
+rt:     ldi s6, #0              ; zero for the taps' high word (fact 1214)
+rt1:    dld s1, A11, s0, e15
         dld s2, A12, s0, e15
-        x18.macf s3, #5, s2, s8, s12, s5, s13
+        x18.macf s3, #5, s2, s8, s6, s5, s13
         x18.macf s3, #5, s1, s9, s3, s13, s13
-        pksf(3, A12, 0, s0, s0, 0, 2, R6)
-        x18.macf s7, #5, s1, s8, s12, s5, s13
-        x18.macf s7, #5, s2, s10, s7, s13, s13
-        alu s4, s6, s14, #OP_SUB
-        ptst p3, s0, #LE4, #PTST
-        jmp #IF_NOT, #3, rt
+        pksf(3, A12, 12, s12, s14, 5, 2, R6)
+        x18.macf s7, #5, s1, s8, s6, s5, s13
+        ptst p3, s0, #LE12, #PTST
+        jmp #IF_NOT, #3, rt1
+        x18.macf s7, #5, s2, s10, s7, s13, s13 ; (delay slot)
         pksf(7, A11, 0, s0, s0, 0, 2, R6) ; (delay slot)
-        alu s6, s4, s0, #OP_ADD ; (delay slot)
         retx()
         nop()                   ; (delay slot)
         nop()                   ; (delay slot)

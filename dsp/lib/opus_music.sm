@@ -1008,17 +1008,12 @@ n2l:    dld s1, A9, s0, e15
         ldi s3, #0
         ldi s5, #0
         ldi s6, #0
-ml:     dld s1, A10, s0, e15
-        dld s4, A9, s0, e15
-        x03.agu A9, A9, #1, #0, A0
-        x03.agu A10, A10, #1, #0, A0
-        x18.macf s2, #5, s1, s4, s2, s3, s3
-        x18.macf s5, #5, s1, s1, s5, s6, s6
-        alu s12, s12, s14, #OP_SUB
+ml:     pk(s1, A10, s0, s0, s0, 12, s12, s14, 5, 0)
+        pk(s4, A9, s0, s0, s0, 0, s0, s0, 0, 0)
         ptst p3, s0, #LE12, #PTST
         jmp #IF_NOT, #3, ml
-        nop()                   ; (delay slot)
-        nop()                   ; (delay slot)
+        x18.macf s2, #5, s1, s4, s2, s3, s3 ; (delay slot)
+        x18.macf s5, #5, s1, s1, s5, s6, s6 ; (delay slot)
         alu s7, s5, s0, #OP_ADD
         alu s8, s6, s0, #OP_ADD
         mg_pair()               ; xp
@@ -1093,20 +1088,16 @@ ml:     dld s1, A10, s0, e15
         ldi s2, #-8
         alu s8, s2, s8, #ASR
         yld(s12, QB_N)
-mlr:    dld s1, A9, s0, e15
-        dld s2, A10, s0, e15
+        x03.agu A11, A9, #0, #0, A0
+        x03.agu A12, A10, #0, #0, A0
+mlr:    pk(s1, A9, s0, s0, s0, 12, s12, s14, 5, 0)
+        pk(s2, A10, s0, s0, s0, 0, s0, s0, 0, 0)
         x16.mul s1, s1, s8, #5
         alu s3, s1, s2, #OP_SUB
-        alu s4, s1, s2, #OP_ADD
-        stx A9, s3
-        stx A10, s4
-        x03.agu A9, A9, #1, #0, A0
-        x03.agu A10, A10, #1, #0, A0
-        alu s12, s12, s14, #OP_SUB
         ptst p3, s0, #LE12, #PTST
         jmp #IF_NOT, #3, mlr
-        nop()                   ; (delay slot)
-        nop()                   ; (delay slot)
+        pks(3, A11, 4, s1, s2, 0) ; (delay slot)
+        pks(4, A12, 0, s0, s0, 0) ; (delay slot)
         yld(s6, YB_LO)
         yld(s8, YB_MF)
         yld(s9, YB_SF)

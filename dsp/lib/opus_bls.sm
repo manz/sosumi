@@ -104,12 +104,13 @@ qi_j:   pkf(s1, A11, s0, s0, s0, 0, s0, s0, 0, 0, 2, R8)
         lda A11, #XIY
         yld(s3, QB_SAVE)
         amy(A12, s3)
-        alu s12, s12, s14, #OP_SUB ; n0 stride - 1 more
+        ldi s3, #2              ; two words a pass: the stride is even
 qi_b:   pk(s1, A11, s0, s0, s0, 0, s0, s0, 0, 0)
+        pk(s2, A11, s0, s0, s0, 12, s12, s3, 5, 0)
         ptst p3, s0, #LE12, #PTST
         jmp #IF_NOT, #3, qi_b
         pks(1, A12, 0, s0, s0, 0) ; (delay slot)
-        alu s12, s12, s14, #OP_SUB ; (delay slot)
+        pks(2, A12, 0, s0, s0, 0) ; (delay slot)
         retx()
         nop()                   ; (delay slot)
         nop()                   ; (delay slot)
@@ -337,13 +338,13 @@ qb_scale_sub:
         ldi s2, #14
         alu s9, s9, s2, #OP_SUB
         alu s12, s10, s14, #OP_SUB ; s10 - 1 more
-qs_l:   dld s1, A11, s0, e15
-        alu s1, s9, s1, #ASR
-        x16.mul s1, s1, s8, #5
+        x03.agu A14, A11, #0, #0, A0
+qs_l:   pk(s1, A11, s0, s0, s0, 0, s0, s0, 0, 0)
+        alu s2, s9, s1, #ASR
         ptst p3, s0, #LE12, #PTST
         jmp #IF_NOT, #3, qs_l
-        pks(1, A11, 0, s0, s0, 0) ; (delay slot)
-        alu s12, s12, s14, #OP_SUB ; (delay slot)
+        x16.mul s2, s2, s8, #5  ; (delay slot)
+        pks(2, A14, 12, s12, s14, 5) ; (delay slot)
         retx()
         nop()                   ; (delay slot)
         nop()                   ; (delay slot)
@@ -450,13 +451,13 @@ qd_nz:  alu s4, s11, s0, #OP_ADD
         alu s8, s2, s8, #ASR    ; g << gs
         alu s11, s0, s11, #OP_SUB
         alu s12, s10, s14, #OP_SUB ; s10 - 1 more
-qd_l:   dld s1, A11, s0, e15
-        alu s1, s11, s1, #ASR
-        x16.mul s1, s1, s8, #5
+        x03.agu A14, A11, #0, #0, A0
+qd_l:   pk(s1, A11, s0, s0, s0, 0, s0, s0, 0, 0)
+        alu s2, s11, s1, #ASR
         ptst p3, s0, #LE12, #PTST
         jmp #IF_NOT, #3, qd_l
-        pks(1, A11, 0, s0, s0, 0) ; (delay slot)
-        alu s12, s12, s14, #OP_SUB ; (delay slot)
+        x16.mul s2, s2, s8, #5  ; (delay slot)
+        pks(2, A14, 12, s12, s14, 5) ; (delay slot)
         retx()
         nop()                   ; (delay slot)
         nop()                   ; (delay slot)

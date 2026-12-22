@@ -36,11 +36,9 @@
         ldi s8, #0              ; ryy
         ldi s9, #0              ; the mask
         ldi s10, #1             ; its next bit
-blk:    alu s6, s11, s0, #OP_ADD
+blk:    alu s4, s11, s0, #OP_ADD
         ldi s7, #0
-in:     pk(s1, A9, s0, s0, s0, 0, s0, s0, 0, 0)
-        alu s6, s6, s14, #OP_SUB
-        alu s4, s6, s0, #OP_ADD
+in:     pk(s1, A9, s0, s0, s0, 4, s4, s14, 5, 0)
         ptst p3, s0, #LE4, #PTST
         jmp #IF_NOT, #3, in
         x18.mpy s2, s3, s1, s1  ; (delay slot)
