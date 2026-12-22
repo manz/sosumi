@@ -2,11 +2,36 @@
 ; (after the program's last halt, beside lib/opus_rds.sm): called from CELT's main code like
 ; the range decoder's, never from another leaf. Needs lib/opus_rd.sm (callx, retx).
 
-; s1 = s1 / s2 (0 <= s1 < 2^23, 0 < s2), by restoring steps from k = bitlen(s1) - bitlen(s2)
-; down (x01.norm: 23 - bit length; r < d << (k + 1) there, so the quotient's higher bits are
-; 0). Uses s1..s5.
+; s1 = s1 / s2 (0 <= s1 < 2^23, 0 < s2). Up to s2 = 256 by the reciprocal floor(2^23 / s2) + 1
+; (Y:YT_RCP, as opus_rds.sm's rd_dec_sub), at most one too large, then corrected. Above, by
+; restoring steps from k = bitlen(s1) - bitlen(s2) down (x01.norm: 23 - bit length; r < d <<
+; (k + 1) there, so the quotient's higher bits are 0). Uses s1..s5, e6.
 cl_udiv_sub:
-        x01.norm s4, s1
+        ldi s4, #257
+        alu s4, s2, s4, #OP_SUB
+        ptst p3, s0, #LT4, #PTST
+        jmp #IF_NOT, #3, cud_l
+        alu s5, s2, s2, #OP_ADD ; (delay slot)
+        alu s4, s2, s14, #OP_SUB ; (delay slot)
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, cud_x       ; by 1
+        ldi s3, #YT_RCP - 1     ; (delay slot)
+        alu s5, s5, s3, #OP_ADD ; (delay slot)
+        ealu e6, s5, #1, #5
+        ldy s3, e6
+        x18.eagu e6, e6, #AGU_INC
+        ldy s4, e6
+        ldi s5, #-12
+        alu s3, s5, s3, #ASR
+        alu s3, s3, s4, #OP_ADD
+        x16.mul s4, s1, s3, #1  ; q
+        x18.mpy s3, s0, s4, s2
+        alu s3, s1, s3, #OP_SUB ; r
+        ldi s5, #23
+        retx()
+        alu s3, s5, s3, #ASR    ; (delay slot) -1 when q is one too large
+        alu s1, s4, s3, #OP_ADD ; (delay slot)
+cud_l:  x01.norm s4, s1
         x01.norm s5, s2
         alu s5, s5, s4, #OP_SUB ; k
         alu s3, s1, s0, #OP_ADD ; the remainder

@@ -320,8 +320,10 @@ rdf_d:  stx A18, s1
         rget(s1, A22)
         rd_ret()
 
-; ec_dec_bits(n): bits p .. p + n - 1 from the end, LSB first, from three bytes (0 past the
-; frame's start).
+; ec_dec_bits(n): bits p .. p + n - 1 from the end, LSB first. The byte E that holds bit p, and
+; the two before it, lie in the packet's word E >> 1 (big-endian) and the one before: both,
+; shifted right by p & 7, and 8 more when E is even. Within three bytes of the frame's start,
+; byte by byte instead (0 past it).
 rd_bits_sub:
         lda A3, #RS_EBIT
         rget(s9, A3)            ; p
@@ -338,9 +340,42 @@ rd_bits_sub:
         rget(s3, A3)
         alu s3, s3, s5, #OP_ADD
         alu s3, s3, s14, #OP_SUB ; FB + storage - 1
-        ldi s1, #0              ; the window
-        ldi s7, #0              ; -8 k
-        ldi s2, #3
+        alu s8, s5, s10, #OP_SUB
+        ldi s4, #3
+        alu s8, s8, s4, #OP_SUB
+        ptst p3, s0, #LT8, #PTST
+        jmp #3, #3, rdb_s
+        ldi s1, #0              ; (delay slot) rdb_s's window
+        ldi s7, #0              ; (delay slot) and its -8 k
+        alu s4, s3, s10, #OP_SUB ; E
+        alu s8, s14, s4, #ASR
+        alu s1, s8, s8, #OP_ADD
+        alu s1, s4, s1, #OP_SUB ; E & 1
+        ldi s2, #PKT - 2
+        alu s2, s2, s8, #OP_ADD
+        ealu e7, s2, #1, #5
+        ldy s2, e7              ; the word before
+        x18.eagu e7, e7, #AGU_INC
+        ldy s12, e7             ; the word, sign-extended
+        ldi s4, #7
+        x18.and s3, s9, s4
+        alu s1, s14, s1, #OP_SUB
+        ldi s4, #-3
+        alu s1, s4, s1, #ASR
+        alu s3, s3, s1, #OP_ADD ; the shift, 0..15
+        ldi s4, #23
+        alu s8, s4, s12, #ASR
+        ldi s4, #-16
+        alu s8, s4, s8, #ASR
+        alu s12, s12, s8, #OP_SUB ; 0..0xFFFF
+        alu s12, s3, s12, #ASR
+        alu s4, s4, s3, #OP_ADD
+        alu s4, s4, s14, #ASR   ; 2^(16 - shift)
+        x18.mpy s2, s3, s2, s4  ; mod 2^24: the bits above are masked off
+        jmp #ALWAYS, #0, rdb_m
+        alu s1, s2, s12, #OP_ADD ; (delay slot)
+        nop()                   ; (delay slot)
+rdb_s:  ldi s2, #3
 rdb_b:  alu s8, s10, s5, #OP_SUB ; j - storage
         ptst p3, s0, #LT8, #PTST
         jmp #IF_NOT, #3, rdb_p
@@ -359,7 +394,7 @@ rdb_p:  alu s12, s7, s12, #ASR
         ldi s3, #7
         x18.and s3, s9, s3      ; p & 7
         alu s1, s3, s1, #ASR
-        alu s6, s0, s6, #OP_SUB
+rdb_m:  alu s6, s0, s6, #OP_SUB
         alu s6, s6, s14, #ASR   ; 2^n
         alu s6, s6, s14, #OP_SUB
         x18.and s1, s1, s6
