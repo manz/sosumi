@@ -608,7 +608,20 @@ full rule is **OPEN**, so no X goes on P's lanes; the map above has the same bun
 
 With the map above (image c38b6696) the fault is gone: sax160k at divider 0, 60 runs of each image
 in turn, 0 runs wrong against 6 for 43f42681, all six in channel 1 (**MEASURED**, chikuma rig,
-2026-12-22). electro160k, chip160k, mono_10ms and shortframes are bit-exact at dividers 0 and 1.
+2026-12-22). All seven clips are bit-exact on it at dividers 0 and 1, over their full length.
+Engine time a packet, mean / worst:
+
+| clip | divider 0, ms | divider 1, ms |
+|---|---|---|
+| sax160k | 7.96 / 9.19 | 15.8 / 18.2 |
+| electro160k | 7.32 / 9.49 | 14.5 / 18.9 |
+| chip160k | 7.06 / 10.2 | 14.0 / 19.2 |
+| electro96k | 6.17 / 7.69 | 12.3 / 15.3 |
+| rock96k | 5.81 / 7.53 | 11.6 / 15.0 |
+| mono_10ms | 2.24 / 2.34 | 4.46 / 4.74 |
+| shortframes | 2.14 / 6.08 | 4.24 / 12.1 |
+
+So on these clips every 20 ms packet decodes within 20 ms at divider 1 too, by 0.8 ms at the worst.
 
 | | decoder pass syllables |
 |---|---|
