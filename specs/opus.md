@@ -598,13 +598,28 @@ there it came back wrong now and then at divider 0, on sax160k (240,000 samples 
 in channel 1 only (**MEASURED**, chikuma rig, 2026-12-22): 43f42681 in 8 of 58 runs, f562682d
 (lanes 0 to 2 only) in 1 of 20; bf43660a 0 of 23, 43f42681 at divider 1 0 of 21.
 
-One cause is reproduced outside the decoder (x17's copy of comb_run's cross-fade loop `sm`,
+Two loops reproduce it outside the decoder. First, comb_run's cross-fade loop `sm` (x17's copy,
 20,000 passes a run, divider 0): in place on lane 1 with its x load at q 6 mod 8, where the
 image has it, 45 bad passes in 3 runs; the other seven alignments none, one run each. With one
 nop after the load, or its stores in plain X, none in 2 runs each. On lane 3 it fails rarely, on
-lanes 0 and 2 it has not failed. The wrong spectrum words (channel 1's coefficients 768 to 799,
-lane 3) are not reproduced: copies of mdct_pre's `pr` and qd_band_sub's `qd_l` are clean. The
-full rule is **OPEN**, so no X goes on P's lanes; the map above has the same bundle counts in x17.
+lanes 0 and 2 it has not failed.
+
+The wrong spectrum words (channel 1's odd coefficients 768 to 799, lane 3) match a second
+loop, the stereo merge `mlr`, r and l + r in place on the lane (x17's copy, 20,000 passes a run,
+divider 0, **MEASURED**, chikuma rig, 2026-12-22). 43f42681 had it at q 7952, 0 mod 8, r on lane 3:
+
+| `mlr`'s start, q mod 8 | lane 3, bad passes a run | lane 1, bad passes a run |
+|---|---|---|
+| 0 | 909, 976, 1,024 (other data 1,451, 2,003) | 76 |
+| 4 | 493 | 3, 2, 0 |
+| the six others, one run each | 0 | 0 |
+
+In plain X it is clean in 3 runs. Every logged error is at an odd address, most a single bit. l - r,
+stored in plain X, is right, so the loads look right and the store to the lane is the likely
+fault; a bad read-back is not excluded (**INFERRED**). The decoder
+with only `mlr` moved was not run. The full rule is **OPEN**, and any edit can
+move a loop to a bad alignment, so no X goes on P's lanes; the map above has the same bundle
+counts in x17.
 
 With the map above (image c38b6696) the fault is gone: sax160k at divider 0, 60 runs of each image
 in turn, 0 runs wrong against 6 for 43f42681, all six in channel 1 (**MEASURED**, chikuma rig,
