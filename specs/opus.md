@@ -640,7 +640,7 @@ Engine time a packet, mean / worst:
 
 So on these clips every 20 ms packet decodes within 20 ms at divider 1 too, by 0.8 ms at the worst.
 
-Next image (branch opus-music-spike, 1fc707de, x17 only, not yet on the device): tw[0]'s points
+Faster image (branch opus-music-spike, 1fc707de): tw[0]'s points
 skip the twiddle product, SIG_SAT runs only when a block's exponent does not bound its output, music's
 de-emphasis adds nothing onto the slot, tighter copy, scale, rotation and merge loops. Bundles a
 packet, mean / worst, c38b6696 then this one:
@@ -654,6 +654,34 @@ packet, mean / worst, c38b6696 then this one:
 
 `celt_stloud.pkts` (synthetic square waves, up to 2x full scale) tests the SIG_SAT rule: with it never
 armed, 68 of its 81 packets are wrong. Sizes: music 12,323 syllables, podcast 15,965 of 16,360.
+
+On the device (chikuma rig, 2026-12-23) 1fc707de is bit-exact on the seven clips and celt_stloud at
+dividers 0 and 1, one run each, on 60 more runs of sax160k and 20 more of mono_10ms at divider 0
+(**MEASURED**; c38b6696 in turn with it, the same counts, also 0 wrong). Engine time a packet, mean / worst:
+
+| clip | divider 0, ms | divider 1, ms |
+|---|---|---|
+| sax160k | 7.08 / 8.36 | 14.07 / 16.53 |
+| electro160k | 6.46 / 8.70 | 12.85 / 17.27 |
+| chip160k | 6.23 / 8.91 | 12.36 / 17.76 |
+| electro96k | 5.33 / 6.91 | 10.59 / 13.73 |
+| rock96k | 5.01 / 6.80 | 9.94 / 13.52 |
+| mono_10ms (20 later runs) | 1.93 / 2.65 | 3.85 / 6.10 |
+| shortframes | 1.91 / 5.21 | 3.79 / 10.38 |
+| celt_stloud | 5.97 / 7.30 | 11.88 / 14.48 |
+
+Rare single packets take 48 to 69 ms on either image (sax160k: 3 of 60 runs each), output still
+right: a stall outside the image is likely (**INFERRED**), its cause is **OPEN**. One such packet, 66 ms, in
+mono_10ms's first run did not come back in 20.
+
+The podcast image with the same changes (76a09bc7) is bit-exact at divider 0 in 20 runs each of
+trigger20s (packets about 285 to 469), celt, hybrid and silk_wb: mean 2.82, 2.69, 4.19, 2.79 ms;
+the usual worst of a run about 8.9, 5.7, 5.6, 4.18 ms, as 0c8cf054 on the last two (**MEASURED**).
+
+**OPEN**: twice (2026-12-22 and 2026-12-23) the iPod's soft reboot after a long series of test loads
+(about 197 the second time, c38b6696, 1fc707de and 76a09bc7 mixed) failed at the same boot step,
+with no panic text. Twenty reboots after shorter use booted. The cause, and any part of these images in it, is
+unknown.
 
 | | decoder pass syllables |
 |---|---|
