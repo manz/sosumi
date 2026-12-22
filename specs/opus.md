@@ -689,7 +689,9 @@ in x17 on the whole clip and on 5 minutes of the episode (15,002 packets). On th
 divider 0 it equals the reference on the clip's packets 282 to 520 (3 captures) and on 8 captures
 over the 5 minutes (1,477 packets), and the shipped image's output on celt, hybrid and silk_wb, 20
 runs each of 352,800 samples. Engine time a packet there, mean / worst ms: celt 3.01 / 6.11, hybrid
-4.50 / 5.95, silk_wb 2.78 / 4.18. Its times at slower dividers are not measured (**OPEN**).
+4.50 / 5.95, silk_wb 2.78 / 4.18. Divider 0 is
+what chikuma's player asks for on an Opus track (chikuma, 2026-12-22); 3 runs a clip through that
+path are exact at the same times. Slower dividers are not measured on this image.
 
 Entry, `silk_decode()`: one 10 or 20 ms SILK frame.
 
