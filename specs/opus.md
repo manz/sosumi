@@ -670,6 +670,11 @@ dividers 0 and 1, one run each, on 60 more runs of sax160k and 20 more of mono_1
 | shortframes | 1.91 / 5.21 | 3.79 / 10.38 |
 | celt_stloud | 5.97 / 7.30 | 11.88 / 14.48 |
 
+All of these ran at CPU level 0 (USB attached). On battery with the backlight off playback settles at
+CPU level 1, where the divider 0 the player asks for gives about 18.5 ns a bundle (fact 1199; chikuma,
+2026-12-23): the divider 1 column is the estimate for real use, worst 17.76 of 20 ms (**INFERRED**; no
+Opus run at level 1 yet).
+
 Rare single packets take 48 to 69 ms on either image (sax160k: 3 of 60 runs each), output still
 right: a stall outside the image is likely (**INFERRED**), its cause is **OPEN**. One such packet, 66 ms, in
 mono_10ms's first run did not come back in 20.
