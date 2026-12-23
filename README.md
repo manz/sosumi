@@ -9,7 +9,8 @@ The firmware image carries its own sm1 codec programs. The decoders here are wri
 public specs and permissively licensed decoders (`NOTICE`), not from those programs, and checked
 against what the device measurably does. Claude read those programs to help build x17, in separate
 sessions. What was passed over is how the chip works, how a program exchanges data with the CPU,
-test results and timings. The first AAC and ALAC stages were written in an x17 session and
+test results and timings. Some of Apple's AAC program is also visible in x17's public source, which
+sosumi sessions partly read. The first AAC and ALAC stages were written in an x17 session and
 audited before they moved here (`docs/x17-import.md`). `docs/cleanroom.md` has the rules and where
 the line is blurry.
 

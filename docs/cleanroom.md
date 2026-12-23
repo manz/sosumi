@@ -11,8 +11,8 @@ copyleft or restricted decoder's source.
   (AC-3), Apple's ALAC package (Apache 2.0) for ALAC, and RFC 6716 with its update RFC 8251
   (Opus), and Xiph's Opus in ISO Base Media File Format (Opus in MP4).
 - `specs/` in this repository.
-- x17's ISA, assembler and emulator, except `src/isa.toml`'s `[tables.*]` sections, which name
-  the image's internal table layout.
+- x17's manual (`docs/sm1`, `ASSEMBLY.md`); its assembler and emulator as built tools, without
+  reading their source.
 - Books, papers, vendor DSP application notes, patents, and the ISO and RFC 8251 conformance
   bitstreams.
 - Permissively licensed decoders, readable and copyable: the OpenCORE AAC decoder (Apache 2.0),
