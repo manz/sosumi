@@ -59,8 +59,10 @@ mode 3's memory map.
     zig build test    reference models, twins, and the sm1 programs in x17's emulator
     zig build sm1     zig-out/sm1/{aac,mp3,alac,opus}.x17i, each with a .json source map
 
-Test fixtures live in `testdata/` (generated, not tracked; see `tools/compare/gen.sh` and
-`tools/alacdec/gen.sh`, `tools/opusdec/gen.sh` and `fixtures.sh`).
+The tests need no iPod. The default debug build is slow; `zig build test -Doptimize=ReleaseSafe`
+takes a few minutes. The packets the tests read are tracked in `testdata/`; the audio and PCM they
+came from are not (`tools/compare/gen.sh`, `tools/alacdec/gen.sh`, `tools/opusdec/gen.sh` and
+`fixtures.sh` generate them).
 
 Related repositories:
 
