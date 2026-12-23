@@ -5,9 +5,13 @@ Docs: https://chikuma.ringum.net/architecture/sm1/
 Audio decoders for the iPod Classic 6G's sm1 DSP, written in x17 assembly and loaded by
 the host firmware.
 
-The firmware image carries its own sm1 codec programs. They are an oracle for behaviour, not
-source: their provenance is unknown, and nothing here is transcribed from them. Each decoder is
-written from its format's public reference and checked against what the device measurably does.
+The firmware image carries its own sm1 codec programs. The decoders here are written from the
+public specs and permissively licensed decoders (`NOTICE`), not from those programs, and checked
+against what the device measurably does. Claude read those programs to help build x17, in separate
+sessions. What was passed over is how the chip works, how a program exchanges data with the CPU,
+test results and timings. The first AAC and ALAC stages were written in an x17 session and
+audited before they moved here (`docs/x17-import.md`). `docs/cleanroom.md` has the rules and where
+the line is blurry.
 
 ## Status
 

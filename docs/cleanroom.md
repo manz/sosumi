@@ -1,8 +1,9 @@
 # Clean room
 
 sosumi is the clean side of a clean-room implementation. The decoders here are written from
-public standards and from interface facts handed over in `specs/`, never from the firmware
-image's own codec programs or from another decoder's source.
+public standards, permissively licensed decoders (some are ports, see `NOTICE`) and interface
+facts handed over in `specs/`, never from the firmware image's own codec programs or from a
+copyleft or restricted decoder's source.
 
 ## Allowed sources
 
@@ -37,10 +38,22 @@ From the dirty side, only:
 
 - **interface facts**: ISA semantics, the memory map, the host's input and output contracts,
   configure order, the parameters the host passes;
-- **verdicts**: a fixture passes or fails against the device, and which stage diverges first.
+- **verdicts**: a fixture passes or fails against the device, and which stage diverges first;
+- **timings**: how long a program, the image's own included, takes per packet on the device.
 
 Never: table formats, fixed-point widths, stage order, constants or code taken from the image's
 program.
+
+## Where the line is blurry
+
+- x17's emulator was corrected by watching the firmware's programs run, and the decoders here are
+  written with it, for the same chip.
+- The first versions of the AAC and ALAC stages were written in an x17 session, on the dirty side
+  of the wall, from the formats and the models in `ref/dsp`. Each file was audited against its
+  model before it moved here (`x17-import.md`).
+- x17's public source and commit titles carry some instruction words, addresses and step order
+  from the image's AAC program. Sessions working on sosumi read parts of both. Since 2026-12-23
+  they read only x17's manual (`docs/sm1`, `ASSEMBLY.md`), and use the rest as a built tool.
 
 ## Provenance
 
