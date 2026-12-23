@@ -90,6 +90,10 @@ $F -i $T/music.wav -filter_complex \
   "[0]asplit[a][b];[a]volume=0:enable='gte(t,1.5)'[l];[b]volume=0:enable='lt(t,2)'[r];[l][r]join=inputs=2:channel_layout=stereo" $T/pan.wav
 $F -i $T/pan.wav -ac 2 -c:a libopus -b:a 96k -application audio -f mp4 $T/pan.m4a
 cut pan 40 $O/celt_stpan.pkts 90
+# square waves up to 6x full scale before the encoder: the decoder's SIG_SAT clamp
+$F -f lavfi -i "aevalsrc='(if(lt(mod(t,0.4),0.2),0.2,6))*(2*gt(sin(2*PI*(90+200*t)*t),0)-1)|(if(lt(mod(t,0.6),0.3),6,0.1))*(2*gt(sin(2*PI*330*t)+0.4*sin(2*PI*1370*t),0)-1)':s=48000:d=1.6" \
+  -sample_fmt flt -c:a libopus -b:a 96k -application audio -f mp4 $T/loud.m4a
+cut loud 0 $O/celt_stloud.pkts 81
 # SILK only: NB, MB, WB (with LBRR frames), WB at 10 and 60 ms
 enc nb voice -b:a 6k -application voip
 cut nb 100 $O/silk_nb.pkts 60
