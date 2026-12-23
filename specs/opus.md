@@ -558,7 +558,7 @@ Until it is chosen, builds and tests run in mode 3, mono, a frame a slot.
 
 A second image from the same source for music (`zig build sm1` makes `opus_music.x17i`;
 dsp/opus_player.zig `Variant.music`, its hooks in lib/opus_music.sm): CELT only. libopus's
-music encodes (`-application audio`, 64, 96 and 128 kbps stereo, a 6:31 track) are CELT
+music encodes (`-application audio`, 64, 96 and 128 kbps stereo, one track) are CELT
 throughout: fullband, 20 ms, one frame a packet, stereo (64 kbps: 31 of 19,564 packets
 super-wideband) (**MEASURED**, opusdec). A SILK or hybrid frame is silence of its length; the
 podcast image keeps every mode. The host picks the image per track (**OPEN**, chikuma).
@@ -640,7 +640,7 @@ Engine time a packet, mean / worst:
 
 So on these clips every 20 ms packet decodes within 20 ms at divider 1 too, by 0.8 ms at the worst.
 
-Faster image (branch opus-music-spike, 1fc707de): tw[0]'s points
+Faster image (1fc707de): tw[0]'s points
 skip the twiddle product, SIG_SAT runs only when a block's exponent does not bound its output, music's
 de-emphasis adds nothing onto the slot, tighter copy, scale, rotation and merge loops. Bundles a
 packet, mean / worst, c38b6696 then this one:

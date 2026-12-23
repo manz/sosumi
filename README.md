@@ -13,8 +13,10 @@ written from its format's public reference and checked against what the device m
 
 AAC-LC, MP3 (MPEG-1/2/2.5 Layer III), ALAC and mono Opus (CELT, SILK and hybrid) decode on sm1
 and play on the device in real time; the Opus image is bit-exact on the device. Opus takes
-single-frame packets of up to 20 ms, the shape of podcast streams; multi-frame packets and
-stereo are open (`specs/opus.md`). Each sm1 program is bit-exact against its Zig twin in `ref/dsp`, and the twins stay within one or
+single-frame packets of up to 20 ms, the shape of podcast streams; multi-frame packets are open.
+A second image, `opus_music`, decodes stereo CELT, what libopus makes of music at 64 kbps and up. It
+is bit-exact on the device and real time at sm1's faster clocks, but not yet timed on battery
+(`specs/opus.md`). Each sm1 program is bit-exact against its Zig twin in `ref/dsp`, and the twins stay within one or
 two LSB of ffmpeg and afconvert on the test fixtures.
 
 | codec | sm1 mode | real-time budget at 48 kHz          |
@@ -53,7 +55,7 @@ mode 3's memory map.
 ## Build
 
     zig build test    reference models, twins, and the sm1 programs in x17's emulator
-    zig build sm1     zig-out/sm1/{aac,mp3,alac,opus}.x17i, each with a .json source map
+    zig build sm1     zig-out/sm1/{aac,mp3,alac,opus,opus_music}.x17i, each with a .json source map
 
 Test fixtures live in `testdata/` (generated, not tracked; see `tools/compare/gen.sh` and
 `tools/alacdec/gen.sh`, `tools/opusdec/gen.sh` and `fixtures.sh`).
