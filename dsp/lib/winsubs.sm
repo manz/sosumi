@@ -9,6 +9,6 @@ wm_sf:  win_set(128, WIN_F, 0, 1)
 wm_fall: win_sub(1)
 gb_sub: getbits_sub()
 wo_sub: win_out(WIN_T)          ; window.sm's long shapes' output (ctl 5 returns)
-        x00.ctl #0, #5          ; ret
+        ret          ; ret
         nop()                   ; (delay slot)
         nop()                   ; (delay slot)

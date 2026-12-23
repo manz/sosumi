@@ -59,7 +59,7 @@ pub fn stageState(st: *h.emu.State, gpa: std.mem.Allocator, si: *const twin.Silk
         const ci: usize = 2 * @as(usize, @intFromBool(c.fs_khz == 8)) + @intFromBool(c.ps.nb_subfr == 4);
         for (0..4) |k| try putY(st, gpa, "SK_CONT", k, getY(st, "ST_CTAB", 4 * ci + k));
     }
-    try putY(st, gpa, "SK_PST", 0, @intFromEnum(c.ps.ec_prev_signal_type));
+    try putY(st, gpa, "SK_PST", 0, @backingInt(c.ps.ec_prev_signal_type));
     try putY(st, gpa, "SK_PLAG", 0, c.ps.ec_prev_lag_index);
     try putY(st, gpa, "SK_LGI", 0, c.ps.last_gain_index);
     try putY(st, gpa, "SK_FFAR", 0, @intFromBool(c.ps.first_frame_after_reset));
@@ -101,7 +101,7 @@ fn expectEq(want: i32, got: i32, what: []const u8, k: usize) !void {
 /// Checks the indices and pulses after the entropy stage.
 fn expectEntropy(st: *h.emu.State, s: *const twin.Snap, len: usize, nsub: usize) !void {
     const ix = s.ix;
-    try expectEq(@as(i32, @intFromEnum(ix.signal_type)) * 2 + ix.quant_offset_type, getY(st, "SK_TYPE", 0), "type", 0);
+    try expectEq(@as(i32, @backingInt(ix.signal_type)) * 2 + ix.quant_offset_type, getY(st, "SK_TYPE", 0), "type", 0);
     for (0..nsub) |k| try expectEq(ix.gains[k], getY(st, "SK_GI", k), "gains", k);
     try expectEq(ix.nlsf_interp_q2, getY(st, "SK_INTERP", 0), "interp", 0);
     for (0..17) |k| {
@@ -117,7 +117,7 @@ fn expectEntropy(st: *h.emu.State, s: *const twin.Snap, len: usize, nsub: usize)
     }
     try expectEq(ix.seed, getY(st, "SK_SEED", 0), "seed", 0);
     for (0..len) |k| try expectEq(s.pulses[k], getY(st, "SK_PUL", k), "pulse", k);
-    try expectEq(@intFromEnum(s.ps_par.ec_prev_signal_type), getY(st, "SK_PST", 0), "prev type", 0);
+    try expectEq(@backingInt(s.ps_par.ec_prev_signal_type), getY(st, "SK_PST", 0), "prev type", 0);
     try expectEq(s.ps_par.ec_prev_lag_index, getY(st, "SK_PLAG", 0), "prev lag", 0);
 }
 
@@ -283,7 +283,7 @@ test "silk_decode makes the twin's 48 kHz output and resampler state" {
     std.debug.print("silk_decode: {d} syllables over the bare program\n", .{prog.len - base.len});
 }
 
-// profile_on: the worst silk_decode call of the WB fixtures, its bundles by macro line. 
+// profile_on: the worst silk_decode call of the WB fixtures, its bundles by macro line.
 const profile_on = false;
 test "silk_decode profile" {
     if (!profile_on) return;

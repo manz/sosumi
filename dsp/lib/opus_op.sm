@@ -48,16 +48,17 @@
         lde e7, #PF
         ldi s12, #9
 crz:    alu s12, s12, s14, #OP_SUB
-        ptst p3, s0, #LE12, #PTST
-        jmp #IF_NOT, #3, crz
+crz1:   ptst p3, s0, #LE12, #PTST
+        jmp #IF_NOT, #3, crz1
         x17.styi e7, #3, #0, e7 ; (delay slot)
-        nop()                   ; (delay slot)
+        alu s12, s12, s14, #OP_SUB ; (delay slot) crz's first
 }
 
 
 
 ; transition = prev_mode set and ((CELT, prev not CELT, no prev redundancy) or (not CELT,
-; prev CELT)). The 5 ms it fades in from are libopus's PLC there, silence here.
+; prev CELT)). The 5 ms it fades in from are libopus's PLC there, silence here. prev_mode is
+; 0..2 past the first test (SILK, hybrid, CELT), prev_redundancy 0 or 1 (opus_main.sm's relu).
 .macro op_trans() {
         yld(s1, OP_MODE)
         yld(s2, OP_PM)
@@ -69,29 +70,18 @@ crz:    alu s12, s12, s14, #OP_SUB
         ptst p3, s0, #EQ4, #PTST
         jmp #3, #3, otn         ; no prev_mode
         alu s4, s7, s0, #OP_ADD ; (delay slot)
-        nop()                   ; (delay slot)
-        ptst p3, s0, #EQ4, #PTST
+        ptst p3, s0, #EQ4, #PTST ; (delay slot) CELT
         jmp #3, #3, otc
         alu s4, s8, s0, #OP_ADD ; (delay slot)
-        nop()                   ; (delay slot)
-        ptst p3, s0, #EQ4, #PTST ; not CELT: prev CELT
-        jmp #IF_NOT, #3, otn
-        nop()                   ; (delay slot)
-        nop()                   ; (delay slot)
-        jmp #ALWAYS, #0, otn
-        ldi s3, #1              ; (delay slot)
-        nop()                   ; (delay slot)
-otc:    ptst p3, s0, #EQ4, #PTST ; CELT: prev not CELT, no prev redundancy
-        jmp #3, #3, otn
-        nop()                   ; (delay slot)
-        nop()                   ; (delay slot)
-        yld(s4, OP_PRED)
-        ptst p3, s0, #EQ4, #PTST
-        jmp #IF_NOT, #3, otn
-        nop()                   ; (delay slot)
-        nop()                   ; (delay slot)
-        ldi s3, #1
-otn:    ys(OP_TR)
+        ptst p3, s0, #EQ4, #PTST ; (delay slot) otc's: prev CELT
+        jmp #ALWAYS, #0, otn1   ; not CELT: prev CELT, = prev_mode >> 1
+        alu s3, s14, s2, #ASR   ; (delay slot)
+        yat(OP_TR)              ; (delay slot) otn's first
+otc:    jmp #3, #3, otn         ; CELT: prev not CELT, no prev redundancy
+        yld(s4, OP_PRED)        ; (delay slots)
+        alu s3, s14, s4, #OP_SUB ; 1 - prev_redundancy
+otn:    yat(OP_TR)
+otn1:   stk e6, s3
 }
 
 
@@ -101,17 +91,16 @@ otn:    ys(OP_TR)
 ; they come off the frame's end and the decoder's storage.
 .macro op_redflag() {
         callx(rd_tell_sub)
-        nop()                   ; (delay slot)
-        nop()                   ; (delay slot)
-        yld(s4, OP_MODE)
+        yat(OP_MODE)            ; (delay slot) rd_tell keeps e6 and s5
+        ldi s5, #-3             ; (delay slot)
+        ldy s4, e6
         ptst p3, s0, #EQ4, #PTST
         jmp #3, #3, orh
         ldi s2, #17             ; (delay slot)
-        nop()                   ; (delay slot)
+        yat(OP_FLEN)            ; (delay slot)
         ldi s2, #37
 orh:    alu s1, s1, s2, #OP_ADD
-        yld(s7, OP_FLEN)
-        ldi s5, #-3
+        ldy s7, e6
         alu s7, s5, s7, #ASR    ; 8 len
         alu s4, s7, s1, #OP_SUB
         ptst p3, s0, #LT4, #PTST
@@ -125,42 +114,35 @@ orh:    alu s1, s1, s2, #OP_ADD
         ldi s6, #12             ; (delay slot)
         nop()                   ; (delay slot)
 orr:    alu s3, s1, s0, #OP_ADD
-        ys(OP_RED)
         alu s4, s3, s0, #OP_ADD
         ptst p3, s0, #EQ4, #PTST
         jmp #3, #3, ordone
-        nop()                   ; (delay slot)
-        nop()                   ; (delay slot)
+        ys(OP_RED)              ; (delay slots)
         callx(rd_logp_sub)
         ldi s6, #1              ; (delay slot)
         nop()                   ; (delay slot)
         alu s3, s1, s0, #OP_ADD
-        ys(OP_C2S)
         yld(s4, OP_MODE)
         ptst p3, s0, #EQ4, #PTST
         jmp #3, #3, ors
-        nop()                   ; (delay slot)
-        nop()                   ; (delay slot)
+        ys(OP_C2S)              ; (delay slots)
         callx(rd_uint_sub)
         ldi s6, #0              ; (delay slot)
         ldi s7, #255            ; (delay slot)
-        ldi s3, #2
         jmp #ALWAYS, #0, orb
+        ldi s3, #2              ; (delay slot)
         alu s3, s2, s3, #OP_ADD ; (delay slot)
-        nop()                   ; (delay slot)
 ors:    callx(rd_tell_sub)
-        nop()                   ; (delay slot)
+        yat(OP_FLEN)            ; (delay slot) rd_tell keeps e6
         nop()                   ; (delay slot)
         ldi s2, #7
         alu s1, s1, s2, #OP_ADD
         ldi s2, #3
         alu s1, s2, s1, #ASR
-        yld(s3, OP_FLEN)
+        ldy s3, e6
         alu s3, s3, s1, #OP_SUB ; len - ((tell + 7) >> 3)
-orb:    ys(OP_RB)
-        callx(rd_tell_sub)
-        nop()                   ; (delay slot)
-        nop()                   ; (delay slot)
+orb:    callx(rd_tell_sub)
+        ys(OP_RB)               ; (delay slots) rd_tell keeps memory
         yld(s7, OP_FLEN)
         yld(s3, OP_RB)
         alu s5, s7, s3, #OP_SUB ; len - rb
@@ -172,19 +154,17 @@ orb:    ys(OP_RB)
         alu s4, s6, s1, #OP_SUB
         ptst p3, s0, #LT4, #PTST ; below tell
         jmp #3, #3, orbad
-        nop()                   ; (delay slot)
-        nop()                   ; (delay slot)
-        alu s3, s5, s0, #OP_ADD
-        ys(OP_FLEN)
+        alu s3, s5, s0, #OP_ADD ; (delay slot)
+        yat(OP_FLEN)            ; (delay slot) both arms'
+        stk e6, s3
         ys(CL_LEN)
         yld(s3, OP_RB)
         xget(s1, RS_STOR)
-        alu s1, s1, s3, #OP_SUB
         jmp #ALWAYS, #0, ordone
+        alu s1, s1, s3, #OP_SUB ; (delay slot)
         stx A3, s1              ; (delay slot) storage -= rb
-        nop()                   ; (delay slot)
 orbad:  ldi s3, #0
-        ys(OP_FLEN)
+        stk e6, s3              ; OP_FLEN
         ys(CL_LEN)
         ys(OP_RB)
         ys(OP_RED)

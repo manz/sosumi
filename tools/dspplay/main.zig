@@ -179,7 +179,7 @@ const Profile = struct {
 };
 
 /// --check: every address the run and the staged tables hold, as ranges (gaps below 16 merged).
-fn footprint(gpa: std.mem.Allocator, name: []const u8, map: *const std.AutoHashMapUnmanaged(u32, u32)) !void {
+fn footprint(gpa: std.mem.Allocator, name: []const u8, map: *const dsp.emu.Mem) !void {
     var keys: std.ArrayList(u32) = .empty;
     defer keys.deinit(gpa);
     var it = map.keyIterator();

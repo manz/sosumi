@@ -133,14 +133,14 @@ done:
 ; win_mulr at T through its subroutine L, one of winsubs.sm's five shapes. Uses win_mulr's registers.
 .macro win_call(T, L) {
         ldi s9, #T
-        call(L)
+        subcall(L)
 }
 
 ; win_mulr's five shapes as subroutines: winsubs.sm, which the program includes once after its
 ; last halt (labels a macro defines stay local to its expansion), its entry marked dsp_entry.
 .macro win_sub(FALL) {
         win_mulr(FALL)
-        ret()
+        subret()
 }
 
 ; A shape's entry: win_mulr's parameters for COUNT words of the shape in Y:[SLOT], LONG 1 for
@@ -263,7 +263,7 @@ wo:     pk(s1, A8, s0, s0, s0, 8, s9, s3, 0, 7) ; oA; wB
         nop()
 slow:   win_call(T, wm_lr)
         win_call(T + 1024, wm_lf)
-        call(wo_sub)            ; win_out(WIN_T): T is WIN_T at every caller
+        subcall(wo_sub)            ; win_out(WIN_T): T is WIN_T at every caller
 done:
 }
 
@@ -365,7 +365,7 @@ loop:   win_pk(s2, A4, s5, s6, s1, 1, s5, s7, 0, 4, 5, 0) ; a; q' = rnd(xb rs); 
         win_quarter(448, T + 1024, T + 1024)
         win_call(T + 1472, wm_sf)
         win_zero(448, T + 1600)
-        call(wo_sub)            ; win_out(WIN_T): T is WIN_T at every caller
+        subcall(wo_sub)            ; win_out(WIN_T): T is WIN_T at every caller
 }
 
 ; long_stop: the previous short shape rising, the current long one falling.
@@ -374,7 +374,7 @@ loop:   win_pk(s2, A4, s5, s6, s1, 1, s5, s7, 0, 4, 5, 0) ; a; q' = rnd(xb rs); 
         win_call(T + 448, wm_sr)
         win_quarter(448, T + 576, T + 576)
         win_call(T + 1024, wm_lf)
-        call(wo_sub)            ; win_out(WIN_T): T is WIN_T at every caller
+        subcall(wo_sub)            ; win_out(WIN_T): T is WIN_T at every caller
 }
 
 ; eight_short, one window at a time (docs/aac-mode0.md "IMDCT in place"): win_sinit, then
@@ -433,5 +433,5 @@ sa:     pk(s6, A8, s0, s0, s0, 0, s0, s0, 0, 0)
 .macro win_send(B) {
         win_zero(448, B)
         win_zero(448, B + 1600)
-        call(wo_sub)
+        subcall(wo_sub)
 }

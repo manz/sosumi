@@ -76,4 +76,3 @@ pub fn makeTable(comptime codes: []const Code, comptime root: u4, comptime value
         break :blk .{ .words = &words, .root = root };
     };
 }
-

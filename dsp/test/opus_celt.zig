@@ -25,7 +25,7 @@ const prog_src =
     \\        ldi s14, #1
     \\        rd_pin()
     \\        cl_pin()
-    \\        call(rd_init_sub)
+    \\        subcall(rd_init_sub)
     \\        celt_front()
     \\        x17.halt
     \\.include "lib/opus_rds.sm"

@@ -96,7 +96,7 @@ pr:     pkf(s1, A9, s0, s0, s0, 12, s12, s14, 5, 0, 2, R1) ; x1; s12 -= 1
         yld(s10, ST_MM)
         ldi s8, #1
 twq:    alu s3, s8, s0, #OP_ADD
-        ys(SV_RT)
+twq1:   ys(SV_RT)
         ldy.r s0, e6, R5
         lda A7, #TWID + 1
         yld(s15, ST_M)
@@ -124,15 +124,12 @@ twi:    pk(s4, A5, s0, s0, s0, 12, s12, s14, 5, 0) ; re
         ptst p3, s0, #LE4, #PTST
         jmp #3, #3, twd
         alu s4, s15, s0, #OP_ADD ; (delay slot)
-        nop()                   ; (delay slot)
-        ptst p3, s0, #LE4, #PTST
+        ptst p3, s0, #LE4, #PTST ; (delay slot) p3 dead at twd
         jmp #IF_NOT, #3, twj
-        nop()                   ; (delay slot)
-        nop()                   ; (delay slot)
-        yld(s4, ST_TW)
-        jmp #ALWAYS, #0, twq
+        yld(s4, ST_TW)          ; (delay slot) both: e6, s4 dead at twj
+        jmp #ALWAYS, #0, twq1
         alu s8, s8, s4, #OP_ADD ; (delay slot)
-        nop()                   ; (delay slot)
+        alu s3, s8, s0, #OP_ADD ; (delay slot) twq's first
 twd:
 }
 
@@ -347,7 +344,7 @@ td:     dld s1, A10, s0, e15
         yld(s3, SZ_ST)
         ys(SV_SP)
 stg:    yld(s13, SV_SP)
-        ycpy(SV_ST, s13, STW)
+stg1:   ycpy(SV_ST, s13, STW)
         yld(s3, SV_SP)
         ldi s4, #STW
         alu s3, s3, s4, #OP_ADD
@@ -364,12 +361,10 @@ stg:    yld(s13, SV_SP)
         ys(SV_SH)
         yld(s1, SV_X)
         alu s3, s1, s2, #OP_ADD
-        ys(SV_X)
         yld(s4, ST_P)
         ptst p3, s0, #EQ4, #PTST
         jmp #3, #3, post
-        nop()                   ; (delay slot)
-        nop()                   ; (delay slot)
+        ys(SV_X)                ; (delay slot) both slots
         mdct_tw()
         ; the radix kernel's loops, one for every radix: groups i < n from FB, butterflies
         ; j < m (A5 loads, A6 stores, each body stepping both by 2), groups 2 mm apart. R1 =
@@ -395,7 +390,7 @@ stg:    yld(s13, SV_SP)
         alu s3, s3, s1, #OP_ADD
         ys(SV_GE)
 kgi:    yld(s1, SV_GE)
-        rset_k(R10, s1, 0)
+kgi1:   rset_k(R10, s1, 0)
         yld(s2, ST_2MM)
         alu s3, s1, s2, #OP_ADD
         ys(SV_GE)
@@ -421,12 +416,12 @@ r5:     kb5()
         nop()                   ; (delay slot)
 kt:     x02.aa A5, A5, R3, #2, A6, A0
         pcond p3, R9, A5, #30
-        jmp #3, #3, kgi
-        nop()                   ; (delay slot)
-        nop()                   ; (delay slot)
-        jmp #ALWAYS, #0, stg
-        nop()                   ; (delay slot)
-        nop()                   ; (delay slot)
+        jmp #3, #3, kgi1
+        yat(SV_GE)              ; (delay slot) kgi's first two: e6, s1 dead at stg
+        ldy s1, e6              ; (delay slot)
+        jmp #ALWAYS, #0, stg1
+        yat(SV_SP)              ; (delay slot) stg's first two
+        ldy s13, e6             ; (delay slot)
 r4:     kb4(r4)
         jmp #ALWAYS, #0, kt
         nop()                   ; (delay slot)
@@ -461,7 +456,8 @@ post:   mdct_post()
         ycpy(SV_SZ, s1, SZW)
         yld(s3, SZ_NB)
         ys(SV_NB)
-blk:    yld(s13, SV_BP)
+blk:    yat(SV_BP)
+blk1:   ldy s13, e6
         ycpy(SV_BK, s13, BKW)
         mdct_block()
         yld(s3, SV_BP)
@@ -470,12 +466,11 @@ blk:    yld(s13, SV_BP)
         ys(SV_BP)
         yld(s3, SV_NB)
         alu s3, s3, s14, #OP_SUB
-        stk e6, s3
         alu s4, s3, s0, #OP_ADD
         ptst p3, s0, #LE4, #PTST
-        jmp #IF_NOT, #3, blk
-        nop()                   ; (delay slot)
-        nop()                   ; (delay slot)
+        jmp #IF_NOT, #3, blk1
+        stk e6, s3              ; (delay slot)
+        yat(SV_BP)              ; (delay slot) blk's first: e6 dead past the loop
 }
 
 ; SIG_SAT: decode_mem[2048 - N, 2048) clamped to +-S, S = 4687500 (libopus's 300000000 in Q6),

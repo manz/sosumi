@@ -92,7 +92,7 @@ need:   alu s12, s10, s11, #OP_SUB ; sh = avail - k
         refill_body()
         jmp #ALWAYS, #0, need
         refill_end()            ; (delay slots)
-have:   x00.ctl #0, #5          ; ret
+have:   ret          ; ret
         alu s9, s9, s6, #OP_SUB ; (delay slot) the cache keeps the low sh bits
         alu s10, s12, s0, #OP_ADD ; (delay slot) avail = sh
 }
@@ -100,7 +100,7 @@ have:   x00.ctl #0, #5          ; ret
 ; getbits by the shared subroutine gb_sub (winsubs.sm): smaller, four bundles slower. Not inside
 ; a subroutine, x03.rep or a jump's delay window.
 .macro getbitc(dst, k) {
-        x00.ctl #(gb_sub - dsp_entry), #4
+        call gb_sub
         ldi s11, #k             ; (delay slot)
         nop()                   ; (delay slot)
         alu dst, s13, s0, #OP_ADD
@@ -109,21 +109,21 @@ have:   x00.ctl #0, #5          ; ret
 ; getbitc with k from a register (getbitr: s11 = src in the call's delay slot), from Y:[A]
 ; (getbity: loaded in both delay slots) or already in s11 (getbitk). The same limits as getbitc.
 .macro getbitr(dst, src) {
-        x00.ctl #(gb_sub - dsp_entry), #4
+        call gb_sub
         alu s11, src, s0, #OP_ADD ; (delay slot)
         nop()                   ; (delay slot)
         alu dst, s13, s0, #OP_ADD
 }
 
 .macro getbity(dst, A) {
-        x00.ctl #(gb_sub - dsp_entry), #4
+        call gb_sub
         lde e6, #A              ; (delay slot)
         ldy s11, e6             ; (delay slot)
         alu dst, s13, s0, #OP_ADD
 }
 
 .macro getbitk(dst) {
-        x00.ctl #(gb_sub - dsp_entry), #4
+        call gb_sub
         nop()                   ; (delay slot)
         nop()                   ; (delay slot)
         alu dst, s13, s0, #OP_ADD

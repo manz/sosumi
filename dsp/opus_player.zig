@@ -178,12 +178,10 @@ const unset_y = [_][2]u32{ .{ 0x0021, 0x0021 }, .{ 0x0080, 0x043F }, .{ 0x0BBC, 
 
 fn zeroUnset(st: *h.emu.State, gpa: std.mem.Allocator) !void {
     for (unset_x) |r| for (r[0]..r[1] + 1) |a| {
-        const g = try st.x_mem.getOrPut(gpa, @intCast(a));
-        if (!g.found_existing) g.value_ptr.* = 0;
+        if (!st.x_mem.contains(@intCast(a))) try st.x_mem.put(gpa, @intCast(a), 0);
     };
     for (unset_y) |r| for (r[0]..r[1] + 1) |a| {
-        const g = try st.y_mem.getOrPut(gpa, @intCast(a));
-        if (!g.found_existing) g.value_ptr.* = 0;
+        if (!st.y_mem.contains(@intCast(a))) try st.y_mem.put(gpa, @intCast(a), 0);
     };
 }
 

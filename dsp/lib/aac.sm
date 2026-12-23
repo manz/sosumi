@@ -121,7 +121,7 @@
 .macro ak_ycopy(DST, SRC, N) {
         lde e8, #SRC
         lde e7, #DST
-        x00.ctl #(yc_sub - dsp_entry), #4
+        call yc_sub
         ldi s4, #N / 4          ; (delay slot)
         nop()                   ; (delay slot)
 }
@@ -151,12 +151,12 @@ nt:
         alu s5, s2, s3, #ASR    ; floor((R_NB + 4) / 4) passes: R_NB + 1 words or more
         lde e8, #SRC + R_BOOK
         lde e7, #DST + R_BOOK
-        x00.ctl #(yc_sub - dsp_entry), #4
+        call yc_sub
         alu s4, s5, s0, #OP_ADD ; (delay slot)
         nop()                   ; (delay slot)
         lde e8, #SRC + R_SF
         lde e7, #DST + R_SF
-        x00.ctl #(yc_sub - dsp_entry), #4
+        call yc_sub
         alu s4, s5, s0, #OP_ADD ; (delay slot)
         nop()                   ; (delay slot)
 }

@@ -78,7 +78,7 @@ test "mp3_header and mp3_sideinfo read every fixture frame as ref/mp3 does" {
     try testing.expect(checked > 500);
 }
 
-test "mp3_granules decodes each granule to subband samples through the reservoir as ref/mp3's Parser does" {
+fn granules(file: []const u8) !void {
     const gpa = testing.allocator;
     const prog = try h.assemble(gpa,
         \\.include "lib/ybits.sm"
@@ -116,7 +116,7 @@ test "mp3_granules decodes each granule to subband samples through the reservoir
     var worst: usize = 0;
     var msf: usize = 0;
     var big: usize = 0;
-    for (fixtures) |file| {
+    {
         const fr = try tables.frames(gpa, file);
         defer gpa.free(fr);
         var state = h.emu.State{};
@@ -171,7 +171,7 @@ test "mp3_granules decodes each granule to subband samples through the reservoir
                         nz += @intFromBool(p.is[gr][ch][c] != 0);
                         big += @intFromBool(@abs(p.is[gr][ch][c]) > 15);
                         if (got != want[ch][c]) {
-                            std.debug.print("frame {d} k {d} coef {d}: q {d} want {d} got {d} mode {d} ext {d}\n", .{ decoded + skipped, k, c, p.is[gr][ch][c], want[ch][c], got, @intFromEnum(hd.mode), hd.mode_ext });
+                            std.debug.print("frame {d} k {d} coef {d}: q {d} want {d} got {d} mode {d} ext {d}\n", .{ decoded + skipped, k, c, p.is[gr][ch][c], want[ch][c], got, @backingInt(hd.mode), hd.mode_ext });
                             return error.TestExpectedEqual;
                         }
                     }
@@ -181,7 +181,27 @@ test "mp3_granules decodes each granule to subband samples through the reservoir
         }
     }
     std.debug.print("mp3 sf: {d} frames decoded, {d} skipped, {d} illegal, {d} preflag; {d} non-zero lines, {d} past 15; {d} syllables, worst frame {d} bundles; {d} M/S frames\n", .{ decoded, skipped, ill, pre, nz, big, prog.len, worst, msf });
-    try testing.expect(decoded > 500);
+    try testing.expect(2 * decoded > decoded + skipped); // most frames decode, not just skip
+}
+
+test "mp3_granules decodes each granule to subband samples through the reservoir as ref/mp3's Parser does: clicks.vbr" {
+    try granules(fixtures[0]);
+}
+
+test "mp3_granules decodes each granule to subband samples through the reservoir as ref/mp3's Parser does: mono.cbr" {
+    try granules(fixtures[1]);
+}
+
+test "mp3_granules decodes each granule to subband samples through the reservoir as ref/mp3's Parser does: clicks.m2" {
+    try granules(fixtures[2]);
+}
+
+test "mp3_granules decodes each granule to subband samples through the reservoir as ref/mp3's Parser does: clicks.m25_8k" {
+    try granules(fixtures[3]);
+}
+
+test "mp3_granules decodes each granule to subband samples through the reservoir as ref/mp3's Parser does: heavy.cbr" {
+    try granules(fixtures[4]);
 }
 
 test "mp3_stereo's intensity matches ref/dsp/mp3/stereo.zig on random granules" {
@@ -340,7 +360,6 @@ test "mp3_hybrid matches ref/dsp/mp3/hybrid.zig over random granules" {
     std.debug.print("mp3 hybrid: {any} granules (long, start/stop, short, mixed), worst {d} bundles\n", .{ cases, worst });
 }
 
-
 test "mp3_synth matches ref/dsp/mp3/synth.zig over random granules" {
     const gpa = testing.allocator;
     const prog = try h.assemble(gpa,
@@ -427,7 +446,7 @@ test "mp3_synth matches ref/dsp/mp3/synth.zig over random granules" {
     try testing.expect(clipped > 0);
 }
 
-test "mp3_packet decodes every fixture frame into the ring as ref/dsp/mp3's Decoder does" {
+fn packets(file: []const u8) !void {
     const gpa = testing.allocator;
     const prog = try h.assemble(gpa,
         \\.include "lib/ybits.sm"
@@ -446,7 +465,7 @@ test "mp3_packet decodes every fixture frame into the ring as ref/dsp/mp3's Deco
     var frames: usize = 0;
     var worst: usize = 0;
     var total: usize = 0;
-    for (fixtures) |file| {
+    {
         const fr = try tables.frames(gpa, file);
         defer gpa.free(fr);
         var state = h.emu.State{};
@@ -487,4 +506,24 @@ test "mp3_packet decodes every fixture frame into the ring as ref/dsp/mp3's Deco
         }
     }
     std.debug.print("mp3 packet: {d} frames bit-exact, {d} syllables, worst frame {d} bundles, mean {d}\n", .{ frames, prog.len, worst, total / frames });
+}
+
+test "mp3_packet decodes every fixture frame into the ring as ref/dsp/mp3's Decoder does: clicks.vbr" {
+    try packets(fixtures[0]);
+}
+
+test "mp3_packet decodes every fixture frame into the ring as ref/dsp/mp3's Decoder does: mono.cbr" {
+    try packets(fixtures[1]);
+}
+
+test "mp3_packet decodes every fixture frame into the ring as ref/dsp/mp3's Decoder does: clicks.m2" {
+    try packets(fixtures[2]);
+}
+
+test "mp3_packet decodes every fixture frame into the ring as ref/dsp/mp3's Decoder does: clicks.m25_8k" {
+    try packets(fixtures[3]);
+}
+
+test "mp3_packet decodes every fixture frame into the ring as ref/dsp/mp3's Decoder does: heavy.cbr" {
+    try packets(fixtures[4]);
 }

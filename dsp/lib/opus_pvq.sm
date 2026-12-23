@@ -19,9 +19,14 @@
 
 ; i -= U, the low half back to 0..0x7FFF. Uses s4, s5.
 .macro pv_sub() {
+        ldi s5, #15
+        pv_sub5()
+}
+
+; pv_sub after its ldi s5, #15 (in a jump's delay slot).
+.macro pv_sub5() {
         alu s9, s9, s2, #OP_SUB
         alu s8, s8, s1, #OP_SUB
-        ldi s5, #15
         alu s4, s5, s9, #ASR    ; the borrow, -1 or 0
         alu s8, s8, s4, #OP_ADD
         ldi s5, #-15
@@ -39,10 +44,9 @@
 ; X:[A9 ..] = the n pulses of k (s10 = k >= 1, s11 = n >= 2), A9 stepped past them. Uses
 ; s1..s13, s15, e6, R7, A14, Y:PV_K, PV_N, and the range decoder's leaves.
 .macro pvq_cwrs() {
-        alu s6, s10, s0, #OP_ADD
         callx(pu_sub)
+        alu s6, s10, s0, #OP_ADD ; (delay slot)
         alu s7, s11, s0, #OP_ADD ; (delay slot)
-        nop()                   ; (delay slot)
         alu s8, s1, s0, #OP_ADD
         callx(pu_sub)           ; U(k + 1, n)
         alu s9, s2, s0, #OP_ADD ; (delay slot)
@@ -54,10 +58,9 @@
         alu s4, s5, s7, #ASR
         alu s6, s6, s4, #OP_ADD
         ldi s5, #-15
-        alu s4, s5, s4, #ASR
         callx(rd_uint_sub)
+        alu s4, s5, s4, #ASR    ; (delay slot)
         alu s7, s7, s4, #OP_SUB ; (delay slot)
-        nop()                   ; (delay slot)
         alu s8, s1, s0, #OP_ADD
         alu s9, s2, s0, #OP_ADD
         lde e6, #PV_K
@@ -76,9 +79,9 @@ pl:     ldi s4, #2
         pv_lt()
         ptst p3, s0, #LT4, #PTST
         jmp #3, #3, nn
+        ldi s5, #15             ; (delay slot) pv_sub's: s5 dead at nn
         nop()                   ; (delay slot)
-        nop()                   ; (delay slot)
-        pv_sub()
+        pv_sub5()
         ldi s15, #1
 nn:     alu s4, s10, s11, #OP_SUB
         ptst p3, s0, #LT4, #PTST
@@ -101,9 +104,9 @@ srch:   callx(pu_sub)
         ptst p3, s0, #LT4, #PTST ; U(kk, n) > i: one lower
         jmp #3, #3, srch
         alu s12, s12, s14, #OP_SUB ; (delay slot)
-        nop()                   ; (delay slot)
+        ldi s5, #15             ; (delay slot) pv_sub's: pu_sub sets s5 first
         alu s12, s12, s14, #OP_ADD
-        pv_sub()
+        pv_sub5()
         alu s3, s10, s12, #OP_SUB
         pv_neg(s15)
         pks(3, A9, 0, s0, s0, 0)

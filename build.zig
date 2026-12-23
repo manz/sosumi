@@ -2,7 +2,9 @@ const std = @import("std");
 
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
-    const optimize = b.standardOptimizeOption(.{});
+    // ReleaseSafe by default: the tests spend their time in x17's emulator, and std builds in the
+    // root module's mode, so a Debug test binary runs the emulator's std calls in Debug
+    const optimize = b.option(std.builtin.Optimize, "optimize", "Prioritize performance, safety, or binary size (default safe)") orelse .safe;
 
     const ref_mod = b.addModule("ref", .{
         .root_source_file = b.path("ref/root.zig"),
@@ -26,7 +28,7 @@ pub fn build(b: *std.Build) void {
     // the stage libraries in dsp/lib, run in x17's emulator against ref/dsp
     const x17 = b.dependency("x17", .{ .target = target, .optimize = optimize });
     const filter = b.option([]const u8, "test-filter", "Run only the dsp tests whose name contains this");
-    const dsp_t = b.addTest(.{ .filters = if (filter) |f| b.dupeStrings(&.{f}) else &.{}, .root_module = b.createModule(.{
+    const dsp_t = b.addTest(.{ .filters = if (filter) |f| b.dupeStrings(&.{f}) else &.{}, .test_runner = .{ .path = b.path("dsp/test_runner.zig"), .mode = .simple }, .root_module = b.createModule(.{
         .root_source_file = b.path("dsp/tests.zig"),
         .target = target,
         .optimize = optimize,
@@ -37,6 +39,7 @@ pub fn build(b: *std.Build) void {
             .{ .name = "emu", .module = x17.module("emu") },
             .{ .name = "host", .module = x17.module("host") },
             .{ .name = "image", .module = x17.module("image") },
+            .{ .name = "play", .module = x17.module("play") },
         },
     }) });
     // the access units aacdec dumped, for aac_packet's test
@@ -57,7 +60,15 @@ pub fn build(b: *std.Build) void {
     for ([_][]const u8{ "modes.pkts", "celt_lm0.pkts", "celt_lm1.pkts", "celt_lm2.pkts", "silk_nb.pkts", "silk_mb.pkts", "silk_wb.pkts", "silk_wb10.pkts", "silk_wb60.pkts", "silk_dc.pkts" }) |file| {
         dsp_t.root_module.addAnonymousImport(file, .{ .root_source_file = b.path(b.fmt("testdata/opus/{s}", .{file})) });
     }
-    test_step.dependOn(&b.addRunArtifact(dsp_t).step);
+    // one binary, run as shards side by side: the tests are emulator-bound and single-threaded.
+    // Round-robin over 16: the whole-stream MP3 tests are one test per fixture, so they spread.
+    const shards = 16;
+    for (0..shards) |k| {
+        const run = b.addRunArtifact(dsp_t);
+        run.addArg(b.fmt("--shard={d}/{d}", .{ k, shards }));
+        run.expectExitCode(0); // checked stdio, not inherited: inherit takes a global lock
+        test_step.dependOn(&run.step);
+    }
 
     // ALAC on sm1, played through x17's host model
     const dspplay = b.addExecutable(.{

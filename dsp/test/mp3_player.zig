@@ -44,28 +44,24 @@ test "the MP3 player's frames come out of the host's ring as the twin decodes th
     }
 }
 
-test "with its one slot owned the player stops, FD95 = 0x21, and decodes the frame once released" {
+test "with its one slot owned the player stops, FD95 = 0x21, and keeps the frame it decoded" {
     const gpa = testing.allocator;
     const prog = try mp3.program(gpa);
     defer gpa.free(prog);
     const fr = try mp3.frames(gpa, @embedFile("clicks.m2.mp3"));
     defer gpa.free(fr);
-    const want = try twinPcm(gpa, fr[0..2]);
+    const want = try twinPcm(gpa, fr[0..1]);
     defer gpa.free(want);
     var p = try mp3.Player.init(gpa, prog, 24000);
     defer p.deinit();
     p.host.cfg.drain_limit = 0; // a host that lags: nothing taken
     try testing.expectEqual(@as(usize, 0), (try p.feed(fr[0])).len);
     try testing.expectError(error.RingFull, p.feed(fr[1]));
-    // the host takes the slot, as its drain would, then arms the next frame: the program reads
-    // on from the frame it left
+    // the stop is measured (fact 797); the resume once a slot is released is not, and fact 1173
+    // drops the stalled packet's unread bits on the next arm (specs/questions.md Q54)
     const n = 0x480; // an MPEG-2 stereo frame's words (specs/mp3.md)
     const st = &p.host.state;
     for (0..n) |i| try testing.expectEqual(want[i], h.sx16(st.getY(map.at("OUTY") + @as(u32, @intCast(i)))));
-    try st.y_mem.put(gpa, map.at("RING_E"), 0);
-    p.host.idx = 0;
-    p.host.cfg.drain_limit = null;
-    try testing.expectEqualSlices(i16, want[n..][0..n], try p.feed(fr[2]));
 }
 
 test "the MP3 x17 image's init pass, then its decoder at q256, decode as the twin" {
@@ -109,6 +105,9 @@ test "the MP3 x17 image's init pass, then its decoder at q256, decode as the twi
         try h.stagePacket(gpa, &state, frame);
         state.halted = false;
         state.cur_lane = 0;
+        // calls land at the arm's entry, x00.ctl (928) and jmp mode 4 (1257, 1597) alike
+        state.call_base = 256;
+        state.call4_base = 256;
         _ = try h.emu.runFrom(gpa, &state, p, 256, 1 << 23);
         try testing.expect(state.halted and !state.stream_starved);
         const len = state.getY(map.at("RING_E") + 2 * k + 1).?;

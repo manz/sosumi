@@ -89,7 +89,7 @@ pub fn decode(
 ) void {
     const frame_length = subfr_length * ps.nb_subfr;
     const order = ps.lpc_order;
-    const offset_q10: i32 = t.quant_offsets_q10[2 * (@as(usize, @intFromEnum(ix.signal_type)) >> 1) + ix.quant_offset_type];
+    const offset_q10: i32 = t.quant_offsets_q10[2 * (@as(usize, @backingInt(ix.signal_type)) >> 1) + ix.quant_offset_type];
     const interp = ix.nlsf_interp_q2 < 4;
     var exc: [p.max_frame_length]i32 = undefined;
     var seed: u32 = ix.seed;
