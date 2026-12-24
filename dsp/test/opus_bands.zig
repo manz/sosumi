@@ -9,6 +9,7 @@ const player = @import("../opus_player.zig");
 const pk = @import("opus_pkts.zig");
 const twin = @import("opus_twin.zig");
 const side = @import("opus_side.zig");
+const report = @import("stats.zig").report;
 
 const testing = std.testing;
 
@@ -111,7 +112,7 @@ test "celt_bands decodes the shapes as the twin" {
         try testing.expectEqual(s.seed, seed);
         try twin.expectRange(&st, s.rd_bands);
     }
-    std.debug.print("celt_bands: {d} frames, worst {d} bundles, {d} syllables with its leaves\n", .{ fs.len, worst, prog.len - bare.len });
+    report("celt_bands: {d} frames, worst {d} bundles, {d} syllables with its leaves\n", .{ fs.len, worst, prog.len - bare.len });
 }
 
 fn synthSrc(comptime body: []const u8) []const u8 {
@@ -191,5 +192,5 @@ test "celt_ac and celt_dnm make the coefficients as the twin" {
             if (k == 1) try testing.expectEqual(sw(s.freq_e), st.readX(map.at("XD_E")).?);
         }
     }
-    std.debug.print("celt_ac, celt_dnm: worst {d}, {d} bundles\n", .{ worst[0], worst[1] });
+    report("celt_ac, celt_dnm: worst {d}, {d} bundles\n", .{ worst[0], worst[1] });
 }

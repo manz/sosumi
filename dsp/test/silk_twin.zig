@@ -6,6 +6,7 @@
 const std = @import("std");
 const opus = @import("opus");
 const pk = @import("opus_pkts.zig");
+const report = @import("stats.zig").report;
 
 pub const range = opus.range;
 pub const fx = opus.fx;
@@ -271,6 +272,6 @@ test "the twin restates the oracle's SILK call" {
     const gpa = std.testing.allocator;
     inline for (.{ "modes.pkts", "silk_nb.pkts", "silk_mb.pkts", "silk_wb.pkts", "silk_wb10.pkts", "silk_wb60.pkts" }) |f| {
         const n = try check(gpa, @embedFile(f));
-        std.debug.print("silk twin {s}: {d} calls\n", .{ f, n });
+        report("silk twin {s}: {d} calls\n", .{ f, n });
     }
 }

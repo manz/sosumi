@@ -57,7 +57,8 @@ mode 3's memory map.
 
 ## Build
 
-    zig build test    reference models, twins, and the sm1 programs in x17's emulator
+    zig build test    reference models, twins, and the sm1 programs in x17's emulator;
+                      silent when they pass, -Dstats prints the sizes and speeds measured
     zig build sm1     zig-out/sm1/{aac,mp3,alac,opus}.x17i, each with a .json source map
 
 The tests need no iPod. The packets they read are tracked in `testdata/`; the audio and PCM those

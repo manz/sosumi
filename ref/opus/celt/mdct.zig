@@ -380,8 +380,10 @@ test "fft matches a direct DFT at every size" {
             err += dr * dr + di * di;
             pow += re * re + im * im;
         }
-        std.debug.print("fft {d}: snr {d:.1} dB\n", .{ nfft, 10 * std.math.log10(pow / err) });
-        if (pow / err < 1e6) bad += 1;
+        if (pow / err < 1e6) {
+            std.debug.print("fft {d}: snr {d:.1} dB\n", .{ nfft, 10 * std.math.log10(pow / err) });
+            bad += 1;
+        }
     }
     try testing.expectEqual(@as(usize, 0), bad);
 }
