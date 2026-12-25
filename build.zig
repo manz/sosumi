@@ -100,6 +100,22 @@ pub fn build(b: *std.Build) void {
     });
     b.installArtifact(dspplay);
 
+    // an Opus image's bundles a packet, its libraries read at run time
+    const opusbench = b.addExecutable(.{
+        .name = "opusbench",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("tools/opusbench/main.zig"),
+            .target = target,
+            .optimize = .ReleaseFast,
+            .imports = &.{
+                .{ .name = "opus", .module = opus_mod },
+                .{ .name = "asm", .module = x17.module("asm") },
+                .{ .name = "dsp", .module = dspplay.root_module.import_table.get("dsp").? },
+            },
+        }),
+    });
+    b.installArtifact(opusbench);
+
     // the decoders as x17 images: tools/sm1image writes each source, x17 image assembles it
     const sm1image = b.addExecutable(.{
         .name = "sm1image",
