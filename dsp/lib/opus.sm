@@ -57,8 +57,7 @@ drop1:  ptst p3, s0, #LE4, #PTST
         alu s2, s2, s14, #OP_SUB ; (delay slot)
         alu s4, s5, s0, #OP_ADD ; (delay slot) drop's first
 fits:   ldi s6, #-8
-pair:   alu s4, s5, s0, #OP_ADD
-        ptst p3, s0, #LE4, #PTST
+pair:   alup(p3, 0, 0, s4, s5, s0)
         jmp #3, #3, odd
         alu s5, s5, s14, #OP_SUB ; (delay slot) s5 dead at odd
         nop()                   ; (delay slot)

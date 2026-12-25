@@ -51,8 +51,7 @@ sc:     pkf(s1, A, s0, s0, s0, 10, s10, s3, 2, 31, 2, R)
         lde e7, #DST
         ldi s4, #N
 cy:     ldy s3, e8
-        alu s4, s4, s14, #OP_SUB
-        ptst p3, s0, #LE4, #PTST
+        alup(p3, 0, 5, s4, s4, s14)
         jmp #IF_NOT, #3, cy
         x18.eagu e8, e8, #AGU_INC ; (delay slot)
         x17.styi e7, #3, #0, e7 ; (delay slot)
@@ -76,7 +75,7 @@ cy:     ldy s3, e8
 pg:     x03.acp A13, A0, e7, #1 ; the group's first point (s7 clobbered)
         x18.eagu e7, e7, #AGU_INC
         ldi s12, #5
-pr:     pkf(s1, A9, s0, s0, s0, 12, s12, s14, 5, 0, 2, R1) ; x1; s12 -= 1
+pr:     pkp(p3, 0, s1, A9, s0, s0, s0, s12, s12, s14, 5, 2, R1) ; x1; s12 -= 1
         pkf(s2, A10, s0, s0, s0, 1, s9, s1, 0, 6, 3, R1) ; x2; s1 >>= s9 (code 6, 627)
         alu s2, s9, s2, #ASR
         pk(s3, A11, s0, s0, s0, 4, s0, s2, 5, 0) ; t1; s4 = -x2
@@ -85,7 +84,6 @@ pr:     pkf(s1, A9, s0, s0, s0, 12, s12, s14, 5, 0, 2, R1) ; x1; s12 -= 1
         x18.macf s6, #5, s1, s5, s6, s8, s8 ; yr
         x18.macf s8, #5, s1, s3, s13, s11, s7
         x18.macf s8, #5, s4, s5, s8, s7, s7 ; yi
-        ptst p3, s0, #LE12, #PTST
         jmp #IF_NOT, #3, pr
         pks(8, A13, 0, s0, s0, 0) ; (delay slot)
         pksf(6, A13, 0, s0, s0, 0, 2, R2) ; (delay slot) the next point: + 2 m0
@@ -123,15 +121,13 @@ tzl:    pk(s1, A5, s0, s0, s0, 0, s0, s0, 0, 0)
         pk(s3, A5, s0, s0, s0, 2, s9, s2, 0, 7)
         pk(s4, A5, s0, s0, s0, 3, s9, s3, 0, 7)
         alu s4, s9, s4, #ASRRS
-        pks(1, A6, 12, s12, s14, 5)
+        psp(p3, 0, s1, A6, s12, s12, s14, 5, 0, R0)
         pks(2, A6, 0, s0, s0, 0)
-        ptst p3, s0, #LE12, #PTST
         jmp #IF_NOT, #3, tzl
         pks(3, A6, 0, s0, s0, 0) ; (delay slot)
         pks(4, A6, 0, s0, s0, 0) ; (delay slot)
         alu s15, s15, s14, #OP_SUB
-        alu s4, s15, s0, #OP_ADD
-        ptst p3, s0, #LE4, #PTST
+        alup(p3, 0, 0, s4, s15, s0)
         jmp #IF_NOT, #3, tz
         x02.aa A5, A5, R4, #2, A6, A0 ; (delay slot) the next group
         nop()                   ; (delay slot)
@@ -162,21 +158,19 @@ t1q:    alu s3, s8, s0, #OP_ADD
         yld(s12, ST_M)
 t1j:    pkf(s2, A7, s0, s0, s0, 0, s0, s0, 0, 0, 1, R0) ; sn
         pkf(s1, A7, s0, s0, s0, 3, s0, s2, 5, 0, 2, R5) ; c; s3 = -sn
-        pk(s4, A8, s0, s0, s0, 12, s12, s14, 5, 0) ; re
+        pkp(p3, 0, s4, A8, s0, s0, s0, s12, s12, s14, 5, 0, R0) ; re
         pk(s5, A8, s0, s0, s0, 4, s9, s4, 0, 7) ; im; re >> sh
         alu s5, s9, s5, #ASRRS
         x18.macf s6, #5, s4, s1, s13, s13, s7
         x18.mac s6, #5, s5, s3, s6, s7, s7
         x18.macf s7, #5, s4, s2, s13, s13, s11
         x18.mac s7, #5, s5, s1, s7, s11, s11
-        ptst p3, s0, #LE12, #PTST
         jmp #IF_NOT, #3, t1j
         pks(6, A6, 0, s0, s0, 0) ; (delay slot)
         pks(7, A6, 0, s0, s0, 0) ; (delay slot)
         alu s10, s10, s15, #OP_SUB
-        alu s4, s10, s0, #OP_ADD
+        alup(p3, 0, 0, s4, s10, s0)
         yld(s3, ST_TW)
-        ptst p3, s0, #LE4, #PTST
         jmp #IF_NOT, #3, t1q
         alu s8, s8, s3, #OP_ADD ; (delay slot)
         nop()                   ; (delay slot)
@@ -195,7 +189,7 @@ twj:    pkf(s2, A7, s0, s0, s0, 0, s0, s0, 0, 0, 1, R0) ; sn
         x02.aa A5, A8, R0, #2, A6, A0
         x02.aa A8, A8, R6, #2, A0, A0
         yld(s12, ST_N)
-twi:    pk(s4, A5, s0, s0, s0, 12, s12, s14, 5, 0) ; re
+twi:    pkp(p3, 0, s4, A5, s0, s0, s0, s12, s12, s14, 5, 0, R0) ; re
         pkf(s5, A5, s0, s0, s0, 4, s9, s4, 0, 7, 2, R4) ; im; re >> sh
         alu s5, s9, s5, #ASRRS
         ; each pair rounds in its x18.mac (fact 1217: hi = sat(acc + 2^23) >> 24; the block's
@@ -204,14 +198,12 @@ twi:    pk(s4, A5, s0, s0, s0, 12, s12, s14, 5, 0) ; re
         x18.mac s6, #5, s5, s3, s6, s7, s7
         x18.macf s7, #5, s4, s2, s13, s13, s11
         x18.mac s7, #5, s5, s1, s7, s11, s11
-        ptst p3, s0, #LE12, #PTST
         jmp #IF_NOT, #3, twi
         pks(6, A6, 0, s0, s0, 0) ; (delay slot)
         pksf(7, A6, 0, s0, s0, 0, 2, R4) ; (delay slot)
         alu s15, s15, s14, #OP_SUB
         alu s10, s10, s14, #OP_SUB
-        alu s4, s10, s0, #OP_ADD
-        ptst p3, s0, #LE4, #PTST
+        alup(p3, 0, 0, s4, s10, s0)
         jmp #3, #3, twd
         alu s4, s15, s0, #OP_ADD ; (delay slot)
         ptst p3, s0, #LE4, #PTST ; (delay slot) p3 dead at twd
@@ -486,14 +478,13 @@ stg1:   ycpy(SV_ST, s13, STW)
         alu s3, s3, s1, #OP_ADD
         ys(SV_GE)
 kgi:    yld(s1, SV_GE)
-kgi1:   rset_k(R10, s1, 0)
+kgi1:   rmv(R10, s1, s0, OP_ADD)
         yld(s2, ST_2MM)
         alue(e6, SV_GE, OP_ADD, s3, s1, s2)
         stk e6, s3
 kgj:    yld(s4, ST_P)
         ldi s5, #4
-        alu s4, s4, s5, #OP_SUB
-        ptst p3, s0, #EQ4, #PTST
+        alup(p3, 5, 5, s4, s4, s5)
         jmp #3, #3, r4
         alu s4, s4, s14, #OP_ADD ; (delay slot) p - 3
         lda A2, #SX_K + 6       ; (delay slot) epi3

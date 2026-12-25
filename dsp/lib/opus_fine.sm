@@ -71,17 +71,15 @@ fi:     yld(s4, CL_BL)
         st_bl()
         ptst p3, s0, #LE4, #PTST ; fewer than C bits left
         jmp #3, #3, pn
-        ldi s13, #CB_FQ - 1     ; (delay slot)
-        alu s13, s15, s13, #OP_ADD ; (delay slot)
-        ealu e6, s13, #1, #5
+        ldi s13, #CB_FQ     ; (delay slot)
+        emv(e6, s15, s13, OP_ADD) ; (delay slot)
         ldy s6, e6
         ldi s4, #8
         alu s4, s6, s4, #OP_SUB
         ptst p3, s0, #LT4, #PTST ; fine_quant < 8
         jmp #IF_NOT, #3, fsk
-        ldi s13, #CB_FP - 1     ; (delay slot) cb_at(CB_FP): s13 dead at fsk
-        alu s13, s15, s13, #OP_ADD ; (delay slot)
-        ealu e6, s13, #1, #5
+        ldi s13, #CB_FP     ; (delay slot) cb_at(CB_FP): s13 dead at fsk
+        emv(e6, s15, s13, OP_ADD) ; (delay slot)
         ldy s5, e6
         yld(s4, CL_PRIO)
         alu s4, s5, s4, #OP_SUB

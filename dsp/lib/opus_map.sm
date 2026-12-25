@@ -112,7 +112,6 @@
 .const RU_UL   = 0x0024
 .const RL_FS   = 0x0025         ; rd_lap: fs, decay
 .const RL_DEC  = 0x0026
-.const YAM     = 0x0027         ; amy's word
 ; the frame's coded channels (staged 1; the music image's main sets them a packet)
 .const CL_C    = 0x0028         ; C: 1 or 2
 .const CL_CH   = 0x0029         ; the energy loops' channel
@@ -168,7 +167,7 @@
 .const YT_LOGN = YT2 + 468      ; logN (21)
 .const YT2_END = YT2 + 489
 .const YT3     = 0x0F70
-.const YT_PVQR = YT3            ; PVQ U's rows 3..14: X:PVQU - 2 + 2 (pvq_u_row[a] - 525), at a
+.const YT_PVQR = YT3            ; PVQ U's rows 3..14: X:PVQU + 2 (pvq_u_row[a] - 525), at a
 .const CB_CM   = CB + 0x140     ; the collapse masks
 ; quant_all_bands' scalars (opus_bands.sm), Y
 .const QB      = 0x0F80
@@ -301,14 +300,9 @@
         stk e6, s3
 }
 
-; A<an> = the value in `src` through Y:YAM (stk, then x03.acp, fact 193: A from a Y word, which
-; also loads s7): nine syllables where mem.sm's amov takes seventeen. Uses e6, s7. The bundle
-; before x03.acp has no head immediate: after one, silicon's A0 is that immediate (fact 1206).
+; A<an> = the value in `src`, in one bundle.
 .macro amy(an, src) {
-        lde e6, #YAM
-        stk e6, src             ; no post-modify: e6 stays YAM
-        nop()                   ; fact 1206
-        x03.acp an, A0, e6, #1
+        amv(s0, an, src, s0, OP_ADD)
 }
 
 ; X:[A9 ..], s12 (>= 1) words = s3: three bundles a word, the count in the store's third slot

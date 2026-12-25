@@ -36,19 +36,16 @@
         ldi s9, #0              ; the mask
         ldi s10, #1             ; its next bit
 blk:    alui(s7, 0, OP_ADD, s4, s11, s0)
-in:     pk(s1, A9, s0, s0, s0, 4, s4, s14, 5, 0)
-        ptst p3, s0, #LE4, #PTST
+in:     pkp(p3, 0, s1, A9, s0, s0, s0, s4, s4, s14, 5, 0, R0)
         jmp #IF_NOT, #3, in
         x18.mpy s2, s3, s1, s1  ; (delay slot)
         alu s7, s7, s2, #OP_ADD ; (delay slot)
-        alu s4, s7, s0, #OP_ADD
-        ptst p3, s0, #EQ4, #PTST ; no pulse in the block
+        alup(p3, 5, 0, s4, s7, s0) ; no pulse in the block
         jmp #3, #3, nb
         alu s8, s8, s7, #OP_ADD ; (delay slot)
         alu s12, s12, s14, #OP_SUB ; (delay slot)
         alu s9, s9, s10, #OP_ADD
-nb:     alu s4, s12, s0, #OP_ADD
-        ptst p3, s0, #LE4, #PTST
+nb:     alup(p3, 0, 0, s4, s12, s0)
         jmp #IF_NOT, #3, blk
         alu s10, s10, s10, #OP_ADD ; (delay slot)
         lde e6, #PV_CM          ; (delay slot) for the store after the loop; e6 is free in it
@@ -146,8 +143,7 @@ done:
         yld(s1, PV_K)
         yld(s2, PV_N)
         alue(e6, PV_SPR, OP_ADD, s4, s1, s1)
-        alu s4, s4, s2, #OP_SUB
-        ptst p3, s0, #LT4, #PTST ; 2k < n
+        alup(p3, 8, 5, s4, s4, s2) ; 2k < n
         jmp #IF_NOT, #3, out
         ldy s3, e6              ; (delay slot) spread
         alu s4, s3, s0, #OP_ADD ; (delay slot)

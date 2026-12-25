@@ -25,9 +25,8 @@
 
 ; Y:eBands[s] (s an index register) into d. Uses s13, e6.
 .macro al_eb(d, s) {
-        ldi s13, #YT_EB - 1
-        alu s13, s, s13, #OP_ADD
-        ealu e6, s13, #1, #5
+        ldi s13, #YT_EB
+        emv(e6, s, s13, OP_ADD)
         ldy d, e6
 }
 
@@ -87,9 +86,8 @@ apn:    alu s13, s15, s13, #OP_ADD
         smax(s12, s4)
         ptst p3, s0, #EQ12, #PTST
         jmp #3, #3, nd
-        ldi s13, #CB_CAP - 1    ; (delay slot)
-        alu s13, s15, s13, #OP_ADD ; (delay slot)
-        ealu e6, s13, #1, #5
+        ldi s13, #CB_CAP    ; (delay slot)
+        emv(e6, s15, s13, OP_ADD) ; (delay slot)
         ldy s4, e6
         alu s3, s4, s3, #OP_SUB ; smn(s3, s4)
         relu(s3)
@@ -426,9 +424,8 @@ fn:     cb_w0()
         alu s4, s11, s14, #OP_SUB
         ptst p3, s0, #LE4, #PTST ; n == 1
         jmp #3, #3, fn1
-        ldi s13, #CB_CAP - 1    ; (delay slot)
-        alu s13, s15, s13, #OP_ADD ; (delay slot)
-        ealu e6, s13, #1, #5
+        ldi s13, #CB_CAP    ; (delay slot)
+        emv(e6, s15, s13, OP_ADD) ; (delay slot)
         ldy s4, e6
         alu s10, s3, s4, #OP_SUB
         relu(s10)               ; excess

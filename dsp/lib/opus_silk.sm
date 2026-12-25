@@ -174,8 +174,7 @@
 ; Loop tail: back to L while s15 - 1 is positive. Uses s4. The caller's two delay slots follow,
 ; one of them s15 -= 1.
 .macro sk_next(L) {
-        alu s4, s15, s14, #OP_SUB
-        ptst p3, s0, #LE4, #PTST
+        alup(p3, 0, 5, s4, s15, s14)
         jmp #IF_NOT, #3, L
 }
 
@@ -183,8 +182,7 @@
 .macro sk_ycopy(E) {
 lp:     yidx(s3, s2)
         alu s15, s15, s14, #OP_SUB
-        alu s4, s15, s0, #OP_ADD
-        ptst p3, s0, #LE4, #PTST
+        alup(p3, 0, 0, s4, s15, s0)
         jmp #IF_NOT, #3, lp
         x17.styi E, #3, #0, E   ; (delay slot)
         alu s2, s2, s14, #OP_ADD ; (delay slot)
@@ -654,8 +652,7 @@ skp_nz: yget(s2, SK_T)
         alu s3, s3, s2, #OP_ADD
         ealu e7, s3, #1, #5     ; TI + 2n
         x17.styi e7, #1, #0, e7
-        alu s12, s15, s14, #OP_SUB ; sk_next on s12: s4 is the store's
-        ptst p3, s0, #LE12, #PTST
+        alup(p3, 0, 5, s12, s15, s14) ; sk_next on s12: s4 is the store's
         jmp #IF_NOT, #3, skp_n
         stk e7, s4              ; (delay slot)
         alu s15, s15, s14, #OP_SUB ; (delay slot)
@@ -697,8 +694,7 @@ skp_ln: alue(e6, SK_B, OP_ADD, s15, s15, s14)
         ldy s1, e6
         ldi s2, #-4
         alu s1, s2, s1, #ASR
-        alu s4, s15, s1, #OP_SUB
-        ptst p3, s0, #LT4, #PTST
+        alup(p3, 8, 5, s4, s15, s1)
         jmp #3, #3, skp_l2
         ldi s1, #4              ; (delay slot)
         alu s1, s1, s15, #ASR   ; (delay slot)
@@ -729,8 +725,7 @@ skp_s2:
         yidx(s3, s2)
         yput(SK_STAB, s3)
         icdf_k(SK_STAB)
-        alu s4, s1, s0, #OP_ADD
-        ptst p3, s0, #EQ4, #PTST
+        alup(p3, 5, 0, s4, s1, s0)
         jmp #IF_NOT, #3, skp_sn
         ldi s2, #SK_PUL - 1     ; (delay slots)
         alu s2, s2, s15, #OP_ADD
@@ -741,8 +736,7 @@ skp_sn: alue(e6, SK_B, OP_ADD, s15, s15, s14)
         ldy s1, e6
         ldi s2, #-4
         alu s1, s2, s1, #ASR
-        alu s4, s15, s1, #OP_SUB
-        ptst p3, s0, #LT4, #PTST
+        alup(p3, 8, 5, s4, s15, s1)
         jmp #3, #3, skp_s2
         ldi s2, #SK_PUL - 1     ; (delay slot)
         alu s2, s2, s15, #OP_ADD ; (delay slot)
@@ -1724,8 +1718,7 @@ skz_ql: alu s6, s6, s5, #OP_ADD
         ldi s4, #100
         x18.mpy s3, s4, s3, s4
         alui(s4, 10, OP_ADD, s3, s3, s2)
-        alu s4, s3, s4, #OP_SUB
-        ptst p3, s0, #EQ4, #PTST
+        alup(p3, 5, 5, s4, s3, s4)
         jmp #IF_NOT, #3, skz_qn
         ldi s3, #11             ; (delay slot)
         alu s2, s3, s1, #ASR    ; (delay slot)
@@ -1735,8 +1728,7 @@ skz_ql: alu s6, s6, s5, #OP_ADD
         st2(s6, s2, s3, s7)
 skz_qn: alue(e6, SK_ORD, OP_ADD, s15, s15, s14)
         ldy s2, e6
-        alu s4, s15, s2, #OP_SUB
-        ptst p3, s0, #LT4, #PTST
+        alup(p3, 8, 5, s4, s15, s2)
         jmp #3, #3, skz_ql
         alu s5, s15, s15, #OP_ADD ; (delay slot)
         ldi s6, #SK_A32 - 1     ; (delay slot)
@@ -1761,8 +1753,7 @@ skt_a:  ldy s2, e7
         x18.eagu e7, e7, #AGU_INC
         alu s8, s8, s2, #OP_ADD
         alu s3, s5, s2, #ASR
-        alu s4, s4, s14, #OP_SUB
-        ptst p3, s0, #LE4, #PTST
+        alup(p3, 0, 5, s4, s4, s14)
         jmp #IF_NOT, #3, skt_a
         pks(3, A9, 0, s0, s0, 0) ; (delay slot)
         x17.styi e13, #6, #0, e13 ; (delay slot)
@@ -1844,9 +1835,8 @@ skt_k:  yput(SK_N, s15)         ; k
         alui(s7, 16, OP_SUB, s2, s2, s7)
         alu s2, s7, s2, #ASR
         alu s8, s1, s14, #OP_SUB
-        alu s8, s8, s2, #OP_ADD
+        alup(p3, 8, 0, s8, s8, s2)
         lde e6, #SK_N
-        ptst p3, s0, #LT8, #PTST
         jmp #3, #3, skt_no2
         ldi s3, #0              ; (delay slot)
         ldy s4, e6              ; (delay slot)
@@ -2010,8 +2000,7 @@ skb_l:  alui(s6, SK_A32 - 1, OP_ADD, s5, s15, s15)
         st2(s6, s1, s2, s7)
         alue(e6, SK_ORD, OP_ADD, s15, s15, s14)
         ldy s3, e6
-        alu s4, s15, s3, #OP_SUB
-        ptst p3, s0, #EQ4, #PTST
+        alup(p3, 5, 5, s4, s15, s3)
         jmp #3, #3, skb_d
         yget(s1, SK_CHIRP)      ; (delay slots)
         ldi s7, #-32768
@@ -2211,8 +2200,7 @@ skc_k:  ; a_q12 (pred_coef_q12[k >> 1]) reversed into XCA, negated into XCN
         x16.aset #3, #XCN       ; A7
 skc_a:  yget(s5, SK_ORD)
         alu s4, s15, s5, #OP_SUB
-        alu s4, s4, s14, #OP_SUB ; j - order, j = s15 - 1
-        ptst p3, s0, #LT4, #PTST
+        alup(p3, 8, 5, s4, s4, s14) ; j - order, j = s15 - 1
         jmp #3, #3, skc_a1
         yidx(s3, s2)            ; (delay slots)
         ldi s3, #0
@@ -2593,8 +2581,7 @@ skc_s:  ; seed = rand(seed): 907633515 + seed 196314165 mod 2^32, in 16-bit halv
         alu s9, s9, s10, #OP_ADD
         norm2(s8, s9, s12)
         ldi s12, #-32768
-        alu s12, s11, s12, #OP_ADD
-        ptst p3, s0, #LT12, #PTST
+        alup(p3, 8, 0, s12, s11, s12)
         jmp #3, #3, skc_ep
         alu s6, s6, s1, #OP_ADD ; (delay slot) seed += pulse
         ldi s12, #16            ; (delay slot)
@@ -2829,13 +2816,13 @@ lp:     alu s3, s12, s3, #ASR
         jmp #3, #3, rsi_n
         ldi s2, #XIN            ; (delay slot)
         alu s2, s2, s1, #OP_ADD ; (delay slot)
-        rset_k(R6, s2, 0)
+        rmv(R6, s2, s0, OP_ADD)
         ldi s2, #SK_RDB - 1
         rs_in()
 rsi_n:  yget(s2, SK_LEN)
         ldi s3, #XIN
         alu s3, s3, s2, #OP_ADD
-        rset_k(R6, s3, 0)
+        rmv(R6, s3, s0, OP_ADD)
         ldi s2, #SK_XQ
         rs_in()
         ; delay_buf[d .. fs] = in[0 .. fs - d] (libopus keeps it), [0 .. d] = in[L - d ..];
@@ -2987,7 +2974,7 @@ rsx_w:  alu s4, s1, s2, #OP_SUB
         yget(s1, SK_LEN)
         alui(s2, XB, OP_ADD, s1, s1, s1)
         alu s1, s1, s2, #OP_ADD
-        rset_k(R6, s1, 0)
+        rmv(R6, s1, s0, OP_ADD)
         yget(s1, SK_OUTA)
         alu s1, s1, s14, #OP_SUB
         ealu e11, s1, #1, #5
@@ -3006,8 +2993,7 @@ rsx_g2: ldi s4, #0
         ldi s11, #0
         ldi s12, #8
 rsx_t:  ; data words 0 .. 7 of the window, each into the three sums (s12 counts)
-        pk(s1, A5, s0, s0, s0, 12, s12, s14, 5, 0)
-        ptst p3, s0, #LE12, #PTST
+        pkp(p3, 0, s1, A5, s0, s0, s0, s12, s12, s14, 5, 0, R0)
         x03.tapjrc s2, #7, s1, s3, s4, p3, #0, rsx_t, p0, e0 ; (facts 682, 1216)
         x03.tap s2, #7, s1, s5, s6 ; (delay slot)
         x03.tap s2, #7, s1, s10, s11 ; (delay slot)

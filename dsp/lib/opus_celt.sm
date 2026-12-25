@@ -22,11 +22,10 @@
         lda A4, #XC_TOTB
 }
 
-; e6 = Y:base + s15 (ealu #1, #5 adds 1: s13 = base - 1 + s15). Uses s13.
+; e6 = Y:base + s15 (s13 = base). Uses s13.
 .macro cb_at(base) {
-        ldi s13, #base - 1
-        alu s13, s15, s13, #OP_ADD
-        ealu e6, s13, #1, #5
+        ldi s13, #base
+        emv(e6, s15, s13, OP_ADD)
 }
 
 ; s15 += 1; back to L while s15 < CL_END. Uses s4.
@@ -43,8 +42,7 @@
 .macro cb_nextx(L) {
         ldy s4, e10
         alu s15, s15, s14, #OP_ADD
-        alu s4, s15, s4, #OP_SUB
-        ptst p3, s0, #LT4, #PTST
+        alup(p3, 8, 5, s4, s15, s4)
         jmp #3, #3, L
 }
 
@@ -213,8 +211,7 @@ band:   ldi s7, #-3
         rget(s6, A3)            ; (delay slot)
         alu s2, s7, s6, #ASR
         alui(s4, 15, OP_SUB, s2, s2, s1) ; budget - tell
-        alu s4, s2, s4, #OP_SUB
-        ptst p3, s0, #LT4, #PTST
+        alup(p3, 8, 5, s4, s2, s4)
         jmp #3, #3, small
         alu s1, s15, s15, #OP_ADD ; (delay slot)
         lde e6, #CL_PB          ; (delay slot)

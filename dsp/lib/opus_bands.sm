@@ -94,10 +94,9 @@ n:
 
 ; s3 = pulses2bits: s1 = q, s2 = the cache row - 1: q ? c[q] + 1 : 0. Uses s3, s4, e6.
 .macro p2b() {
-        alu s4, s1, s0, #OP_ADD
+        alup(p3, 5, 0, s4, s1, s0)
         alu s3, s2, s1, #OP_ADD
         ealu e6, s3, #1, #5
-        ptst p3, s0, #EQ4, #PTST
         jmp #IF_NOT, #3, nz
         ldy s3, e6              ; (delay slot)
         alu s3, s3, s14, #OP_ADD ; (delay slot)
@@ -134,8 +133,7 @@ nz:
         ldi s3, #64
         smn(s1, s3)            ; qb
         ldi s3, #4
-        alu s4, s1, s3, #OP_SUB
-        ptst p3, s0, #LT4, #PTST
+        alup(p3, 8, 5, s4, s1, s3)
         jmp #3, #3, qn1
         ldi s2, #7              ; (delay slot)
         x18.and s2, s1, s2      ; (delay slot) qb & 7
@@ -156,8 +154,7 @@ qnd:    st_thqn()
         xput(XQ_TT, s1)
         ldi s3, #0
         yld(s7, QT_QN)
-        alu s4, s7, s14, #OP_SUB
-        ptst p3, s0, #EQ4, #PTST ; qn = 1: no angle
+        alup(p3, 5, 5, s4, s7, s14) ; qn = 1: no angle
         jmp #3, #3, thd
         ys(QT_ITH)              ; (delay slots)
         st_thpdf(scl)
@@ -245,8 +242,7 @@ thd:    st_thinv()
         alu s9, s2, s14, #OP_SUB ; lowmask
         fget(s10, F_FILL)
         yld(s6, QT_ITH)
-        alu s4, s6, s0, #OP_ADD
-        ptst p3, s0, #EQ4, #PTST
+        alup(p3, 5, 0, s4, s6, s0)
         jmp #IF_NOT, #3, t1
         ldi s1, #32767          ; (delay slot)
         ldi s2, #0              ; (delay slot)
@@ -254,8 +250,7 @@ thd:    st_thinv()
         x18.and s10, s10, s9    ; (delay slot)
         ldi s3, #-16384         ; (delay slot)
 t1:     ldi s4, #16384
-        alu s4, s6, s4, #OP_SUB
-        ptst p3, s0, #EQ4, #PTST
+        alup(p3, 5, 5, s4, s6, s4)
         jmp #IF_NOT, #3, t2
         ldi s1, #0              ; (delay slot)
         ldi s2, #32767          ; (delay slot)
@@ -338,8 +333,7 @@ lb2:    stk e7, s2
         jmp #3, #3, dd
         fget(s7, F_LM2)         ; (delay slots) s7 is dead at dd
         ldi s3, #8192
-        alu s4, s6, s3, #OP_SUB
-        ptst p3, s0, #LE4, #PTST
+        alup(p3, 0, 5, s4, s6, s3)
         jmp #3, #3, dlo
         ldi s3, #4              ; (delay slot)
         alu s3, s3, s7, #OP_SUB ; (delay slot) 4 - LM
@@ -420,8 +414,7 @@ lq2:    ptst p3, s0, #LT4, #PTST
         alu s5, s5, s3, #OP_SUB ; (delay slot) lq's two
         alu s4, s5, s0, #OP_ADD ; (delay slot)
 lqd:    xput(XQ_REM, s5)
-        alu s4, s1, s0, #OP_ADD
-        ptst p3, s0, #EQ4, #PTST
+        alup(p3, 5, 0, s4, s1, s0)
         jmp #3, #3, noq
         ldi s2, #8              ; (delay slot)
         alu s4, s1, s2, #OP_SUB ; (delay slot)
@@ -474,7 +467,8 @@ noq:    ; no pulses: fill &= (1 << B) - 1
 some:   yld(s4, QP_LB)
         ptst p3, s0, #LT4, #PTST
         jmp #3, #3, noise
-        amy(A10, s4)            ; (delay slots: lde, stk to YAM, both dead at noise)
+        amy(A10, s4)            ; (delay slot: dead at noise)
+        nop()                   ; (delay slot)
 fold:   callx(qb_lcg_sub)
         alu s12, s12, s14, #OP_SUB ; (delay slot) qb_lcg_sub keeps s12
         nop()                   ; (delay slot)
@@ -532,19 +526,16 @@ pin:    callx(qb_cache_sub)
         alue(e6, QP_CROW, OP_ADD, s3, s1, s0)
         stk e6, s3
         yld(s4, QP_LM)
-        alu s4, s4, s14, #OP_ADD
-        ptst p3, s0, #EQ4, #PTST ; LM = -1
+        alup(p3, 5, 0, s4, s4, s14) ; LM = -1
         jmp #3, #3, leaf
         yld(s5, QP_BITS)        ; (delay slots)
         ldi s3, #12
         alu s2, s2, s3, #OP_ADD
-        alu s4, s2, s5, #OP_SUB
-        ptst p3, s0, #LT4, #PTST ; b > cache max + 12
+        alup(p3, 8, 5, s4, s2, s5) ; b > cache max + 12
         jmp #IF_NOT, #3, leaf
         yld(s4, QP_N)           ; (delay slots)
         ldi s3, #2
-        alu s4, s4, s3, #OP_SUB
-        ptst p3, s0, #LE4, #PTST ; n > 2
+        alup(p3, 0, 5, s4, s4, s3) ; n > 2
         jmp #3, #3, leaf
         qb_split()              ; (delay slots: its first two, dead in the leaf)
         jmp #3, #3, aside2
@@ -704,10 +695,7 @@ n1s1:   alui(s3, 16384, ASR, s2, s2, s1)
         ptst p3, s0, #LT4, #PTST
         jmp #3, #3, n1o
         stx A9, s3              ; (delay slot)
-        lde e6, #YAM            ; (delay slot) amy(A9, s4): e6 dead at n1o
-        stk e6, s4
-        nop()                   ; fact 1206
-        x03.acp A9, A0, e6, #1
+        amy(A9, s4)             ; (delay slot) dead at n1o
         ldi s5, #4
         alu s3, s5, s3, #ASR
         stx A9, s3
@@ -759,8 +747,7 @@ cp:     yld(s1, QB_LB)          ; (delay slots: dead at nocp)
         yld(s1, QB_SCR)
         amy(A10, s1)
         yld(s12, QB_N)
-cpl:    pk(s1, A9, s0, s0, s0, 12, s12, s14, 5, 0) ; s12 -= 1
-        ptst p3, s0, #LE12, #PTST
+cpl:    pkp(p3, 0, s1, A9, s0, s0, s0, s12, s12, s14, 5, 0, R0) ; s12 -= 1
         jmp #IF_NOT, #3, cpl
         pks(1, A10, 0, s0, s0, 0) ; (delay slot)
         nop()                   ; (delay slot)
@@ -771,8 +758,7 @@ nocp:   ; recombine: haar1 the lowband at 1 << k, the fill through bit_interleav
         ys(QT_FS)
 rk:     yld(s5, QT_FS)
         yld(s4, QB_RECO)
-        alu s4, s5, s4, #OP_SUB
-        ptst p3, s0, #LT4, #PTST
+        alup(p3, 8, 5, s4, s5, s4)
         jmp #IF_NOT, #3, rkd
         ytst(QB_LB, 0)          ; (delay slots: dead at rkd)
         ptst p3, s0, #LT4, #PTST
@@ -880,8 +866,7 @@ noil:   yld(s3, QB_NB0)
         ; undo the time division: cm |= cm >> B, haar1 at B
 tdu:    yld(s4, QB_TD)          ; ytst(QB_TD, 0)
 tdu1:   ldi s13, #0
-        alu s4, s4, s13, #OP_SUB
-        ptst p3, s0, #LE4, #PTST
+        alup(p3, 0, 5, s4, s4, s13)
         jmp #3, #3, tud
         alu s3, s4, s14, #OP_SUB ; (delay slots: this and ys's lde, dead at tud)
         ys(QB_TD)
@@ -906,8 +891,7 @@ tud:    ; undo the recombination: cm through bit_deinterleave, haar1 at 1 << k
         ys(QT_FS)
 rku:    yld(s5, QT_FS)
         yld(s4, QB_RECO)
-        alu s4, s5, s4, #OP_SUB
-        ptst p3, s0, #LT4, #PTST
+        alup(p3, 8, 5, s4, s5, s4)
         jmp #IF_NOT, #3, rkud
         yld(s1, QB_CM)          ; (delay slots: dead at rkud)
         ldi s2, #YT_BDL - 1
@@ -945,8 +929,7 @@ rkud:   yld(s1, QB_RECO)
         amy(A10, s1)
         yld(s12, QB_N)
 ol:     pk(s1, A9, s0, s0, s0, 0, s0, s0, 0, 0)
-        alu s12, s12, s14, #OP_SUB
-        ptst p3, s0, #LE12, #PTST
+        alup(p3, 0, 5, s12, s12, s14)
         jmp #IF_NOT, #3, ol
         x16.mul s1, s1, s8, #1  ; (delay slot)
         pks(1, A10, 0, s0, s0, 0) ; (delay slot)
@@ -1148,8 +1131,7 @@ fs1:    alu s9, s9, s14, #OP_SUB
         alu s13, s13, s9, #OP_ADD
         ealu e6, s13, #1, #5
         ldy s1, e6
-        alu s4, s1, s10, #OP_SUB
-        ptst p3, s0, #LE4, #PTST
+        alup(p3, 0, 5, s4, s1, s10)
         jmp #IF_NOT, #3, fs1
         lde e6, #CL_EBM         ; (delay slot) fs's two
         ldy s13, e6             ; (delay slot)
@@ -1175,8 +1157,7 @@ fo1:    ealu e6, s1, #1, #5
         ldy s1, e6
         x18.or s3, s3, s1
         alu s9, s9, s14, #OP_ADD
-        alu s4, s9, s12, #OP_SUB
-        ptst p3, s0, #LT4, #PTST
+        alup(p3, 8, 5, s4, s9, s12)
         jmp #3, #3, fo1
         ldi s1, #CB_CM - 1      ; (delay slot) fo's two
         alu s1, s1, s9, #OP_ADD ; (delay slot)
@@ -1225,9 +1206,8 @@ up1:    stk e6, s3
 
 ; dst = eBands[idx] (no LM; idx a register, not s13). Uses s13, e6.
 .macro eb(dst, idx) {
-        ldi s13, #YT_EB - 1
-        alu s13, s13, idx, #OP_ADD
-        ealu e6, s13, #1, #5
+        ldi s13, #YT_EB
+        emv(e6, s13, idx, OP_ADD)
         ldy dst, e6
 }
 
@@ -1340,7 +1320,7 @@ r1:     yld(s2, QA_TH)
         ldy s3, e3
         alu s3, s0, s3, #OP_SUB
         alu s3, s3, s14, #ASR   ; M
-        rset_k(R8, s3, 0)
+        rmv(R8, s3, s0, OP_ADD)
 ak:     ch_cm(s13)              ; cb_at(CB_CM)
         alu s13, s15, s13, #OP_ADD
 ak2:    ealu e6, s13, #1, #5
@@ -1439,8 +1419,7 @@ dg:     ; lg = clamp(E + eMeans << 6), shift = 16 - (lg >> 10), g = exp2_frac(lg
         alui(s2, 1023, OP_SUB, s5, s2, s5) ; shift
         x18.and s6, s6, s2
         ldi s2, #31
-        alu s4, s5, s2, #OP_SUB
-        ptst p3, s0, #LE4, #PTST
+        alup(p3, 0, 5, s4, s5, s2)
         jmp #3, #3, dgg
         ldi s1, #0              ; (delay slot)
         alu s3, s5, s0, #OP_ADD ; (delay slot) dgg's (s3 is dead at dgs)
@@ -1451,8 +1430,7 @@ dgg:    callx(qa_e2f_sub)
         ys(QB_SAVE)             ; (delay slot)
         yld(s5, QB_SAVE)
         ldi s2, #-2
-        alu s4, s5, s2, #OP_SUB
-        ptst p3, s0, #LE4, #PTST
+        alup(p3, 0, 5, s4, s5, s2)
         jmp #IF_NOT, #3, dgs2
         ldi s13, #CB_DSH - 1    ; (delay slot) dgs's two
         alu s13, s15, s13, #OP_ADD ; (delay slot)
@@ -1582,8 +1560,7 @@ pcd:    ldi s1, #EB_OLD
         nop()                   ; (delay slot)
 pl:     pk(s2, A9, s0, s0, s0, 0, s0, s0, 0, 0)
         dld s1, A10, s0, e15
-        pks(1, A11, 12, s12, s14, 5) ; oldLogE2 = oldLogE; s12 -= 1
-        ptst p3, s0, #LE12, #PTST
+        psp(p3, 0, s1, A11, s12, s12, s14, 5, 0, R0) ; oldLogE2 = oldLogE; s12 -= 1
         jmp #IF_NOT, #3, pl
         pks(2, A10, 0, s0, s0, 0) ; (delay slot) oldLogE = E
         nop()                   ; (delay slot)
@@ -1602,8 +1579,7 @@ pt:     pk(s2, A9, s0, s0, s0, 0, s0, s0, 0, 0)
 pr:     ldi s15, #0
 pb:     lde e6, #CL_START       ; yld(s4, CL_START)
 pb1:    ldy s4, e6
-pb2:    alu s4, s15, s4, #OP_SUB
-        ptst p3, s0, #LT4, #PTST
+pb2:    alup(p3, 8, 5, s4, s15, s4)
         jmp #3, #3, pz
         yld(s4, CL_END)         ; (delay slots: dead at pz)
         alu s4, s15, s4, #OP_SUB
@@ -1619,8 +1595,7 @@ pz:     ldi s12, #-28           ; (delay slots: this and the next, dead at pn)
         xput_at(EB_LOGE2, s15, s12)
         xput_at(EB_LOGE2 + 21, s15, s12)
 pn:     alui(s4, 21, OP_ADD, s15, s15, s14)
-        alu s4, s15, s4, #OP_SUB
-        ptst p3, s0, #LT4, #PTST
+        alup(p3, 8, 5, s4, s15, s4)
         jmp #3, #3, pb2
         lde e6, #CL_START       ; (delay slot) pb's two
         ldy s4, e6              ; (delay slot)

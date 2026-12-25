@@ -106,8 +106,7 @@ rd_dec_sub:
         rd_load()
         stx A22, s6             ; ft
         ldi s4, #257
-        alu s4, s6, s4, #OP_SUB
-        ptst p3, s0, #LT4, #PTST
+        alup(p3, 8, 5, s4, s6, s4)
         jmp #IF_NOT, #3, rdd_s
         ldi s4, #YT_RCP - 1     ; (delay slot) (ealu adds 1)
         alu s4, s4, s6, #OP_ADD ; (delay slot)
@@ -216,8 +215,7 @@ rdq_o:  rget(s6, A22)
 ; ec_dec_update(fl, fh, ft): s = ext (ft - fh); val -= s; rng = fl > 0 ? ext (fh - fl) : rng - s.
 rd_upd_sub:
         rd_load()
-        alu s4, s6, s0, #OP_ADD
-        ptst p5, s0, #LE4, #PTST ; fl == 0
+        alup(p5, 0, 0, s4, s6, s0) ; fl == 0
         alu s8, s8, s7, #OP_SUB ; ft - fh
         alua(A3, RS_EH, OP_SUB, s7, s7, s6) ; fh - fl
         rget(s9, A3)
@@ -244,8 +242,7 @@ rdf_t:
         alui(s6, -8, OP_SUB, s12, s2, s14)
         alu s12, s11, s12, #ASR ; -1 when rng's low half is 0
         alu s12, s12, s1, #OP_ADD
-        alu s12, s12, s10, #OP_SUB ; <= 0: rng <= 2^23
-        ptst p3, s0, #LE12, #PTST
+        alup(p3, 0, 5, s12, s12, s10) ; <= 0: rng <= 2^23
         jmp #IF_NOT, #3, rdf_d
         alu s4, s7, s2, #ASR    ; (delay slot) rl >> 7
         alu s8, s7, s5, #ASR    ; (delay slot) vl >> 7
@@ -265,8 +262,7 @@ rdf_t:
         ; rem = the next front byte while offs < storage, else 0
         rget(s4, A3)            ; offs
         xget(s8, RS_STOR)
-        alu s8, s4, s8, #OP_SUB
-        ptst p3, s0, #LT8, #PTST
+        alup(p3, 8, 5, s8, s4, s8)
         jmp #IF_NOT, #3, rdf_n
         ldi s12, #0             ; (delay slot)
         lda A3, #RS_FB     ; (delay slot)
@@ -320,8 +316,7 @@ rd_bits_sub:
         alu s3, s3, s5, #OP_ADD
         alu s3, s3, s14, #OP_SUB ; FB + storage - 1
         alui(s4, 3, OP_SUB, s8, s5, s10)
-        alu s8, s8, s4, #OP_SUB
-        ptst p3, s0, #LT8, #PTST
+        alup(p3, 8, 5, s8, s8, s4)
         jmp #3, #3, rdb_s
         ldi s1, #0              ; (delay slot) rdb_s's window
         ldi s7, #0              ; (delay slot) and its -8 k
@@ -457,8 +452,7 @@ rd_lap_sub:
 
 ; The chains' next stage, s4 = RS_K.
 rd_cont:
-        alu s4, s4, s14, #OP_SUB
-        ptst p3, s0, #EQ4, #PTST
+        alup(p3, 5, 5, s4, s4, s14)
         jmp #3, #3, rk_1
         alu s4, s4, s14, #OP_SUB ; (delay slot)
         ldi s11, #15            ; (delay slot)
@@ -483,8 +477,7 @@ rd_cont:
         ldy s7, e6              ; decay
         alu s7, s10, s7, #ASR   ; decay << 8: (a 2) (b << 8) >> 24 = a b >> 15, b < 2^15
         alu s2, s1, s0, #OP_ADD ; fm
-        alu s4, s2, s3, #OP_SUB
-        ptst p3, s0, #LT4, #PTST ; fm < fs: 0
+        alup(p3, 8, 5, s4, s2, s3) ; fm < fs: 0
         jmp #3, #3, rk5_u
         ldi s5, #0              ; (delay slot) fl
         ldi s9, #0              ; (delay slot) val
@@ -496,13 +489,11 @@ rd_cont:
         alu s8, s8, s7, #OP_SUB ; (16384 - decay) << 8
         x18.mpy s12, s3, s4, s8 ; hi = (32736 - fs) (16384 - decay) >> 15
         alu s3, s3, s14, #OP_ADD ; fs
-rk5_g:  alu s4, s3, s14, #OP_SUB
-        ptst p3, s0, #LE4, #PTST ; fs <= minp
+rk5_g:  alup(p3, 0, 5, s4, s3, s14) ; fs <= minp
         jmp #3, #3, rk5_t
         alu s8, s5, s3, #OP_ADD ; (delay slot)
         alu s8, s8, s3, #OP_ADD ; (delay slot) fl + 2 fs
-        alu s8, s2, s8, #OP_SUB
-        ptst p3, s0, #LT8, #PTST ; fm < fl + 2 fs
+        alup(p3, 8, 5, s8, s2, s8) ; fm < fl + 2 fs
         jmp #3, #3, rk5_s
         alu s3, s3, s3, #OP_ADD ; (delay slot) fs *= 2, undone below when taken
         ldi s4, #2              ; (delay slot) (s4 is dead at rk5_s)

@@ -154,9 +154,9 @@ put:    alu s3, s1, s0, #OP_ADD
         st_caps_row()
         ldy s15, e9
 cap:    cb_width()
-        cb_at(YT_CAPS)
+        ldi s13, #YT_CAPS
         alui(s4, 64, OP_ADD, s1, s9, s13)
-        ealu e6, s1, #1, #5
+        emv(e6, s1, s15, OP_ADD)
         ldy s5, e6
         alu s5, s5, s4, #OP_ADD
         x18.mpy s5, s4, s5, s2
@@ -204,9 +204,8 @@ bit:    ocall(rd_tellf_sub)
         alu s4, s4, s2, #OP_SUB ; tellf + (logp << 3) - total: < 0 to go on
         ptst p3, s0, #LT4, #PTST
         jmp #IF_NOT, #3, bdone
-        ldi s13, #CB_CAP - 1    ; (delay slot)
-        alu s13, s15, s13, #OP_ADD ; (delay slot)
-        ealu e6, s13, #1, #5
+        ldi s13, #CB_CAP    ; (delay slot)
+        emv(e6, s15, s13, OP_ADD) ; (delay slot)
         ldy s5, e6
         ldy s4, e14
         alu s4, s4, s5, #OP_SUB

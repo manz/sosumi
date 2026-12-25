@@ -112,8 +112,7 @@ skd_s:  alu s6, s11, s2, #ASR   ; -1 when W's top bit is set
         alu s1, s1, s1, #OP_ADD
         alu s1, s1, s14, #OP_ADD
         alu s1, s1, s8, #OP_ADD
-        alu s12, s12, s14, #OP_SUB
-        ptst p3, s0, #LE12, #PTST
+        alup(p3, 0, 5, s12, s12, s14)
         jmp #IF_NOT, #3, skd_s
         x18.and s8, s8, s4      ; (delay slot)
         alu s5, s6, s8, #OP_ADD ; (delay slot)

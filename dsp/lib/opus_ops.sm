@@ -53,8 +53,7 @@ ofl:    ldy s1, e6              ; in1
         alui(s11, 0, OP_SUB, s5, s9, s4) ; zero: no s0 in a MAC accumulator slot (fact 1214)
         x18.macf s3, #5, s4, s2, s11, s11, s11
         x18.macf s3, #5, s5, s1, s3, s11, s11
-        alu s12, s12, s14, #OP_SUB
-        ptst p3, s0, #LE12, #PTST
+        alup(p3, 0, 5, s12, s12, s14)
         jmp #IF_NOT, #3, ofl
         x17.styi e7, #3, #0, e7 ; (delay slot)
         x18.eagu e8, e8, #AGU_INC ; (delay slot)

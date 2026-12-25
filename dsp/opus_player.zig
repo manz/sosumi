@@ -215,10 +215,10 @@ pub fn stageFor(st: *h.emu.State, gpa: std.mem.Allocator, variant: Variant) !voi
         try h.putX(st, gpa, x + 1, @intCast(v & 0x7FFF));
     }
     std.debug.assert(2 * (ct.pvq_u_data.len - ct.pvq_u_row[3]) == map.at("PVQU_LEN"));
-    for (3..15) |a| try h.putY(st, gpa, map.at("YT_PVQR") + @as(u32, @intCast(a)), @intCast(map.at("PVQU") - 2 + 2 * (@as(u32, ct.pvq_u_row[a]) - ct.pvq_u_row[3])));
+    for (3..15) |a| try h.putY(st, gpa, map.at("YT_PVQR") + @as(u32, @intCast(a)), @intCast(map.at("PVQU") + 2 * (@as(u32, ct.pvq_u_row[a]) - ct.pvq_u_row[3])));
     // the walk down the rows at one column (opus_pvq.sm); rows under 3 are not read, only stepped
     // over by delay slots, so they stand on row 3
-    try h.putY(st, gpa, map.at("YT_PVQR") + 2, @intCast(map.at("PVQU") - 2));
+    try h.putY(st, gpa, map.at("YT_PVQR") + 2, @intCast(map.at("PVQU")));
     for (2..15) |a| {
         const step: i32 = if (a > 3) 2 * (@as(i32, @intCast(ct.pvq_u_row[a - 1])) - @as(i32, @intCast(ct.pvq_u_row[a]))) else 0;
         try h.putY(st, gpa, map.at("YT_PVQD") + 14 - @as(u32, @intCast(a)), step - 1);
