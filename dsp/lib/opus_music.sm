@@ -507,9 +507,7 @@ sbj:    ; jointly: fill = x_cm | y_cm
         jmp #ALWAYS, #0, sbx
         ys(YB_JOB)              ; (delay slots)
 sbt:    ; compute_theta on a frame at YQS: n = N, B = B0, LM, uniform for N = 2
-        ldi s3, #YQS
-        ys(QP_SP)
-        alu s12, s3, s0, #OP_ADD
+        rimm R12, #YQS
         yld(s1, QB_N)
         fput(F_N2, s1)
         yld(s1, QB_B0)
@@ -623,7 +621,6 @@ sbg:    ; mbits = max(0, min(b, (b - delta) / 2)), sbits = b - mbits
         stx A3, s1
         alu s3, s1, s0, #OP_ADD
         ys(YB_RB)
-        yld(s12, QP_SP)
         fget(s1, F_FILL)
         alu s3, s1, s0, #OP_ADD
         ys(YB_MF)
