@@ -80,7 +80,7 @@ n:
 }
 ; D = Y:[E] unsigned, E += 1 (AGU10 function 2; p15 as opus_bands.sm's fla).
 .macro ldyi(D, E) {
-        x17.0 { put D, #6 | agu E, R0, E, R0, #2, #0 | alu s0, s0, s0, #OP_ADD | dec e0, e0, #0 | flag p15, #1 }
+        x17.0 { put D, #6 | agu E, R0, E, R0, #2, #0 | alu s0, s0, s0, #OP_ADD | dec e0, e0, #1 | flag p15, #1 }
 }
 .macro alujmp(M, P, L, OP, D, A, B) {
         x16.4 { alu D, A, B, #OP | imm e0, R0, #0, #1 | jmp #M, L, P }

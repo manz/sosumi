@@ -61,15 +61,15 @@ n:
 ; LD = Y:[EX] unsigned; E (and RD) = R12 + K; D = A op B. The count into p15, which nothing reads,
 ; keeps the halt deadline unarmed (1874).
 .macro fla(LD, EX, E, RD, K, OP, D, A, B) {
-        x17.0 { put LD, #6 | agu E, RD, EX, R12, #10, #K | alu D, A, B, #OP | dec e0, e0, #0 | flag p15, #1 }
+        x17.0 { put LD, #6 | agu E, RD, EX, R12, #10, #K | alu D, A, B, #OP | dec e0, e0, #1 | flag p15, #1 }
 }
 ; LD = Y:[EX] unsigned; E = #K; D = A op B.
 .macro fli(LD, EX, E, K, OP, D, A, B) {
-        x17.0 { put LD, #6 | agu E, R0, EX, R0, #8, #K | alu D, A, B, #OP | dec e0, e0, #0 | flag p15, #1 }
+        x17.0 { put LD, #6 | agu E, R0, EX, R0, #8, #K | alu D, A, B, #OP | dec e0, e0, #1 | flag p15, #1 }
 }
 ; S = R12 + K.
 .macro fsr(S, K) {
-        x17.0 { put S, #2 | agu e0, R0, e0, R12, #10, #K | alu s0, s0, s0, #OP_ADD | dec e0, e0, #0 | flag p15, #1 }
+        x17.0 { put S, #2 | agu e0, R0, e0, R12, #10, #K | alu s0, s0, s0, #OP_ADD | dec e0, e0, #1 | flag p15, #1 }
 }
 ; dst = Y:[R12 + k], Y:[R12 + k] = src. Uses e6.
 .macro fget(dst, k) {
