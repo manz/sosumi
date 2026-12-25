@@ -72,8 +72,8 @@ qi_i1:  ptst p3, s0, #EQ4, #PTST
         ealu e6, s1, #1, #5
         ldy s2, e6              ; ordery_table[stride - 2 + i]
 qi_p:   x18.mpy s2, s0, s2, s5  ; d n0
-        yld(s3, QB_SAVE)
-        alu s4, s10, s0, #OP_ADD
+        lde e6, #QB_SAVE
+        aluy(s3, e6, OP_ADD, s4, s10, s0)
         ptst p3, s0, #EQ4, #PTST
         jmp #IF_NOT, #3, qi_in
         ldi s1, #XIY            ; (delay slot)
@@ -141,9 +141,9 @@ qb_lcg_sub:
         alu s3, s3, s8, #OP_ADD
         alu s3, s3, s10, #OP_ADD
         alui(s6, 15470, OP_ADD, s3, s3, s11) ; c's high half 0x3C6E
-        alu s3, s3, s6, #OP_ADD
+        alua(A3, XQ_SL, OP_ADD, s3, s3, s6)
         x18.and s2, s3, s5      ; the new high half
-        xput(XQ_SL, s1)
+        stx A3, s1
         retx()
         lda A3, #XQ_SH          ; (delay slot)
         stx A3, s2              ; (delay slot)

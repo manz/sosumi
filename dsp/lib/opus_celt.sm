@@ -31,8 +31,7 @@
 
 ; s15 += 1; back to L while s15 < CL_END. Uses s4.
 .macro cb_next(L) {
-        ldy s4, e10
-        alu s15, s15, s14, #OP_ADD
+        aluy(s4, e10, OP_ADD, s15, s15, s14)
         alu s4, s15, s4, #OP_SUB
         ptst p3, s0, #LT4, #PTST
         jmp #3, #3, L

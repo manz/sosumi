@@ -393,9 +393,8 @@ po:     pk(s1, A9, s0, s0, s0, 0, s0, s0, 0, 0) ; im
         x18.macf s8, #5, s2, s4, s13, s11, s7
         x18.macf s8, #5, s5, s3, s8, s7, s7
         alu s6, s10, s6, #ASRRS
-        alu s8, s10, s8, #ASRRS
         pcond p3, R3, A9, #30
-        jmp #3, #3, po
+        alujmp(3, p3, po, ASRRS, s8, s10, s8)
         pksf(6, A13, 0, s0, s0, 0, 2, R2) ; (delay slot)
         pksf(8, A10, 0, s0, s0, 0, 3, R2) ; (delay slot)
 }
@@ -489,8 +488,8 @@ stg1:   ycpy(SV_ST, s13, STW)
 kgi:    yld(s1, SV_GE)
 kgi1:   rset_k(R10, s1, 0)
         yld(s2, ST_2MM)
-        alu s3, s1, s2, #OP_ADD
-        ys(SV_GE)
+        alue(e6, SV_GE, OP_ADD, s3, s1, s2)
+        stk e6, s3
 kgj:    yld(s4, ST_P)
         ldi s5, #4
         alu s4, s4, s5, #OP_SUB

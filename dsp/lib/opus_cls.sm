@@ -20,9 +20,8 @@ cl_udiv_sub:
         ealu e6, s5, #1, #5
         ldy s3, e6
         x18.eagu e6, e6, #AGU_INC
-        ldy s4, e6
         ldi s5, #-12
-        alu s3, s5, s3, #ASR
+        aluy(s4, e6, ASR, s3, s5, s3)
         alu s3, s3, s4, #OP_ADD
         x16.mul s4, s1, s3, #1  ; q
         x18.mpy s3, s0, s4, s2

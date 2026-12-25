@@ -46,6 +46,25 @@
         x0e H, #IMM, #OP, D, A, B, #0, #1, #1
 }
 
+; An ALU op beside a constant into an e or an A register, or beside a Y store (x17 handbook 1894:
+; 0x16 class 111; its S1[18] keeps the halt deadline unarmed, 1902), or in a jump's own bundle
+; (class 100, 1007, 1869): all read before any writes.
+.macro alue(E, IMM, OP, D, A, B) {
+        x16.7 { alu D, A, B, #OP | agu E, e0, #0, #1 | imm A0, #IMM, #1 }
+}
+.macro alua(AD, IMM, OP, D, A, B) {
+        x16.7 { alu D, A, B, #OP | imm AD, #IMM, #1 }
+}
+.macro alust(E, SR, OP, D, A, B) {
+        x16.7 { alu D, A, B, #OP | agu e0, E, #0, #0 | y SR, #1, #1 }
+}
+.macro aluy(DY, E, OP, D, A, B) {
+        x17.7 { alu D, e0, R0, A, B, #OP | y #1, E | put DY, #1 }
+}
+.macro alujmp(M, P, L, OP, D, A, B) {
+        x16.4 { alu D, A, B, #OP | imm e0, R0, #0, #1 | jmp #M, L, P }
+}
+
 .macro nop() {
         alu s0, s0, s0, #0
 }

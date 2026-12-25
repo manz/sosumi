@@ -64,8 +64,7 @@ pair:   alu s4, s5, s0, #OP_ADD
         nop()                   ; (delay slot)
         sbyte(s2)
         sbyte(s3)
-        alu s2, s6, s2, #ASR
-        jmp #ALWAYS, #0, pair
+        alujmp(ALWAYS, p0, pair, ASR, s2, s6, s2)
         alu s3, s2, s3, #OP_ADD ; (delay slot)
         x17.styi e7, #3, #0, e7 ; (delay slot)
 odd:    alu s4, s14, s1, #ASR

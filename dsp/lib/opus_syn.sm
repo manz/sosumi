@@ -170,8 +170,7 @@ de:     syn_ostep()             ; the variant's (opus_podcast.sm, opus_music.sm)
         alu s3, s9, s2, #ASRRS
         syn_oadd()
         pcond p3, R3, A9, #30
-        alu s3, s8, s3, #ASRRS
-        jmp #3, #3, de
+        alujmp(3, p3, de, ASRRS, s3, s8, s3)
         alu s3, s6, s3, #ASR    ; (delay slot)
         x17.styi e7, #3, #0, e7 ; (delay slot)
         yacp(A10, SV_DEM)

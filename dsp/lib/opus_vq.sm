@@ -52,11 +52,10 @@ nb:     alu s4, s12, s0, #OP_ADD
         jmp #IF_NOT, #3, blk
         alu s10, s10, s10, #OP_ADD ; (delay slot)
         lde e6, #PV_CM          ; (delay slot) for the store after the loop; e6 is free in it
-        stk e6, s9
         ; k = ilog2(ryy) >> 1 (22 - norm), the energy to [2^14, 2^16) by 2 (k - 7)
         x01.norm s1, s8
         ldi s2, #22
-        alu s2, s2, s1, #OP_SUB
+        alust(e6, s9, OP_SUB, s2, s2, s1)
         alui(s3, 7, ASR, s12, s14, s2)
         alu s3, s12, s3, #OP_SUB
         alu s3, s3, s3, #OP_ADD
@@ -66,15 +65,13 @@ nb:     alu s4, s12, s0, #OP_ADD
         lde e6, #PV_G
         ldy s2, e6
         ldi s3, #-8
-        alu s2, s3, s2, #ASR
+        alue(e6, PV_XA, ASR, s2, s3, s2)
         x16.mul s10, s1, s2, #5 ; g = MULT16_16_P15(rsqrt, gain)
-        lde e6, #PV_XA
         ldy s3, e6
         amy(A10, s3)
-        lda A9, #XIY
         lde e6, #PV_N
         ldy s4, e6
-        alu s4, s4, s14, #OP_SUB ; n - 1: the words left after this one
+        alua(A9, XIY, OP_SUB, s4, s4, s14) ; n - 1: the words left after this one
 xl:     pk(s1, A9, s0, s0, s0, 0, s0, s0, 0, 0)
         x18.mpy s2, s3, s1, s10
         ptst p3, s0, #LE4, #PTST
@@ -148,8 +145,7 @@ done:
 .macro pvq_rot() {
         yld(s1, PV_K)
         yld(s2, PV_N)
-        lde e6, #PV_SPR
-        alu s4, s1, s1, #OP_ADD
+        alue(e6, PV_SPR, OP_ADD, s4, s1, s1)
         alu s4, s4, s2, #OP_SUB
         ptst p3, s0, #LT4, #PTST ; 2k < n
         jmp #IF_NOT, #3, out

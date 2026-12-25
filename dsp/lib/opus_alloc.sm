@@ -106,8 +106,7 @@ acc:
 
 ; j = CL_END - 1 down to CL_START (s15). Uses s4.
 .macro al_down(L) {
-        ldy s4, e9
-        alu s15, s15, s14, #OP_SUB
+        aluy(s4, e9, OP_SUB, s15, s15, s14)
         alu s4, s15, s4, #OP_SUB
         ptst p3, s0, #LT4, #PTST
         jmp #IF_NOT, #3, L

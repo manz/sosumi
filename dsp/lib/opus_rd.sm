@@ -91,8 +91,7 @@
         alui(T2, PKT - 1, ASR, T1, s14, idx) ; idx >> 1; ealu adds 1
         alu T2, T2, T1, #OP_ADD
         ealu e7, T2, #1, #5
-        ldy dst, e7             ; the pair, sign-extended
-        alu T1, T1, T1, #OP_ADD
+        aluy(dst, e7, OP_ADD, T1, T1, T1) ; the pair, sign-extended
         alui(T2, -3, OP_SUB, T1, idx, T1) ; idx & 1
         alui(T2, 8, ASR, T1, T2, T1) ; 8 (idx & 1)
         alu T1, T2, T1, #OP_SUB ; 8 - 8 (idx & 1)
