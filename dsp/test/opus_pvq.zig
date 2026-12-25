@@ -9,6 +9,7 @@ const player = @import("../opus_player.zig");
 const pk = @import("opus_pkts.zig");
 const twin = @import("opus_twin.zig");
 const cwrs = @import("opus").celt.cwrs;
+const report = @import("stats.zig").report;
 const t = twin.t;
 
 const testing = std.testing;
@@ -91,5 +92,5 @@ test "pvq_cwrs decodes codewords as the oracle" {
             if (d.tell() + 64 > 8 * @as(i32, @intCast(p.len - 1))) break;
         }
     }
-    std.debug.print("pvq_cwrs: {d} codewords, worst {d} bundles\n", .{ cases, worst });
+    report("pvq_cwrs: {d} codewords, worst {d} bundles\n", .{ cases, worst });
 }

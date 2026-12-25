@@ -8,6 +8,7 @@ const map = @import("../map.zig");
 const player = @import("../opus_player.zig");
 const pk = @import("opus_pkts.zig");
 const twin = @import("opus_twin.zig");
+const report = @import("stats.zig").report;
 
 const testing = std.testing;
 const nb = 21;
@@ -90,5 +91,5 @@ test "celt_side decodes tf, spread, boosts and trim as the twin" {
         try testing.expectEqual(@as(u32, @as(u24, @bitCast(@as(i24, @intCast(s.alloc_bits))))), st.readX(map.at("XC_BITS")).?);
         try twin.expectRange(&st, s.rd_trim);
     }
-    std.debug.print("celt_side: {d} frames, {d} boosted bands, worst {d} bundles\n", .{ fs.len, boosted, worst });
+    report("celt_side: {d} frames, {d} boosted bands, worst {d} bundles\n", .{ fs.len, boosted, worst });
 }

@@ -9,6 +9,7 @@ const opus = @import("opus");
 const h = @import("../harness.zig");
 const map = @import("../map.zig");
 const pk = @import("opus_pkts.zig");
+const report = @import("stats.zig").report;
 
 pub const range = opus.range;
 pub const fx = opus.fx;
@@ -423,5 +424,5 @@ test "the twin restates the oracle's CELT frame" {
         if (s.transient) transients[f.lm] += 1;
         if (s.anti_collapse_on) anti[f.lm] += 1;
     }
-    std.debug.print("opus twin: frames by LM {any}, transient {any}, anti-collapse {any}\n", .{ per, transients, anti });
+    report("opus twin: frames by LM {any}, transient {any}, anti-collapse {any}\n", .{ per, transients, anti });
 }
