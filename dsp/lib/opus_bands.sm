@@ -58,12 +58,12 @@ n:
         x17.3 { agu e0, R12, EX, R12, #10, #K | alu s0, s0, s0, #OP_ADD | y #3, SR, #2 | jmp #0, n }
 n:
 }
-; LD = Y:[EX] unsigned; E (and RD) = R12 + K; D = A op B. The count into p15, which nothing reads,
+; LD = Y:[EX], signed on silicon; E (and RD) = R12 + K; D = A op B. The count into p15, which nothing reads,
 ; keeps the halt deadline unarmed (1874).
 .macro fla(LD, EX, E, RD, K, OP, D, A, B) {
         x17.0 { put LD, #6 | agu E, RD, EX, R12, #10, #K | alu D, A, B, #OP | dec e0, e0, #1 | flag p15, #1 }
 }
-; LD = Y:[EX] unsigned; E = #K; D = A op B.
+; LD = Y:[EX], signed on silicon; E = #K; D = A op B.
 .macro fli(LD, EX, E, K, OP, D, A, B) {
         x17.0 { put LD, #6 | agu E, R0, EX, R0, #8, #K | alu D, A, B, #OP | dec e0, e0, #1 | flag p15, #1 }
 }
@@ -385,7 +385,8 @@ dm:     ldi s3, #8
         fla(s2, e6, e7, R0, F_GS, OP_ADD, s0, s0, s0)
         x16.mul s2, s2, s1, #5
         fsa(e7, s2, e7, F_ST, OP_ADD, s0, s0, s0)
-        stk e7, s0
+        ldi s3, #0              ; never store s0: a store of it writes the last word read, not 0
+        stk e7, s3
 }
 
 ; quant_partition without a split: bits2pulses, the bits taken back while remaining_bits is
