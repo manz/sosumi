@@ -271,6 +271,33 @@ test "silk_params calls a filter unstable from 0.99975 on, as the twin" {
     try runCall(gpa, prog, c, 39, &worst, .params);
 }
 
+test "silk_params expands random filters until stable, as the twin" {
+    // Random previous NLSFs interpolate with silk_wb.pkts' call 39 to filters that leave
+    // LPC_inverse_pred_gain by each of its exits, the gain's at any order among them.
+    const gpa = testing.allocator;
+    const prog = try h.assemble(gpa, progSrc(
+        \\        silk_setup()
+        \\        silk_entropy()
+        \\        silk_params()
+        \\
+    ));
+    defer gpa.free(prog);
+    const pkts = try pk.split(gpa, @embedFile("silk_wb.pkts"));
+    defer gpa.free(pkts);
+    const cs = try twin.calls(gpa, pkts);
+    defer gpa.free(cs);
+    var worst: u64 = 0;
+    var c = cs[39];
+    var prng = std.Random.DefaultPrng.init(3);
+    for (0..200) |ci| {
+        var prev: [16]i16 = undefined;
+        for (&prev) |*v| v.* = prng.random().intRangeAtMost(i16, 600, 32000);
+        std.mem.sort(i16, &prev, {}, std.sort.asc(i16));
+        c.before.ch[0].ps.prev_nlsf_q15 = prev;
+        try runCall(gpa, prog, c, ci, &worst, .params);
+    }
+}
+
 test "silk_core synthesizes the frame and keeps its state as the twin" {
     const gpa = testing.allocator;
     const prog = try h.assemble(gpa, progSrc(
