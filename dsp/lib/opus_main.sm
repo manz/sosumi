@@ -180,8 +180,7 @@ om_ocgo: yld(s1, OPK_FS)         ; LM = log2(fs / 120): v = fs >> 7 (0, 1, 3, 7)
         ldi s2, #7              ; LM = (v + 1) >> 1 - (v >> 2)
         alu s1, s2, s1, #ASR
         alu s3, s1, s14, #OP_ADD
-        alu s3, s14, s3, #ASR
-        ldi s2, #2
+        alui(s2, 2, ASR, s3, s14, s3)
         alu s1, s2, s1, #ASR
         alu s3, s3, s1, #OP_SUB
         jmp #ALWAYS, #0, om_go
@@ -195,8 +194,7 @@ om_jsil:
         jmp #IF_NOT, #3, om_j2n
         yld(s1, OP_C2S)         ; (delay slots)
         yld(s2, OP_PRED)
-        alu s4, s1, s2, #OP_ADD
-        ldi s5, #2
+        alui(s5, 2, OP_ADD, s4, s1, s2)
         alu s4, s4, s5, #OP_SUB
         ptst p3, s0, #EQ4, #PTST
         jmp #3, #3, om_j2n
@@ -271,8 +269,7 @@ om_gn:  alu s4, s3, s5, #OP_SUB
         ; after the redundant frame after: the frame's last 2.5 ms fade into its second 2.5 ms
         ldy s1, e6
         yld(s2, OPK_FS)
-        alu s8, s1, s2, #OP_ADD
-        ldi s7, #120
+        alui(s7, 120, OP_ADD, s8, s1, s2)
         alu s8, s8, s7, #OP_SUB
         jmp #ALWAYS, #0, om_fade
         alu s6, s8, s0, #OP_ADD ; (delay slot)
@@ -315,8 +312,7 @@ om_ftr: yld(s4, OP_RED)
         jmp #IF_NOT, #3, om_fz
         alu s8, s1, s2, #OP_ADD ; (delay slot) the fade's
         alu s6, s1, s0, #OP_ADD ; (delay slot) the silence's
-        ldi s6, #OP_RBUF        ; 2.5 ms: the silence aside, the fade over the frame
-        alu s8, s1, s0, #OP_ADD
+        alui(s6, OP_RBUF, OP_ADD, s8, s1, s0) ; 2.5 ms: the silence aside, the fade over the frame
 om_fz:  callx(op_zero_sub)
         ldi s7, #120            ; (delay slot)
         nop()                   ; (delay slot)

@@ -95,8 +95,7 @@ ebm:
 ; celt_caps: cache_caps' row 21 (2 lm + C - 1) in s9. Uses s2, s4, s5.
 .macro st_caps_row() {
         yld(s2, CL_C)
-        alu s2, s2, s14, #OP_SUB
-        ldi s4, #21
+        alui(s4, 21, OP_SUB, s2, s2, s14)
         x18.mpy s2, s5, s2, s4
         alu s9, s9, s2, #OP_ADD
 }
@@ -145,8 +144,7 @@ ebm:
         jmp #3, #3, rsvd        ; mono
         ldy s5, e10             ; (delay slot)
         ldy s6, e9              ; (delay slot)
-        alu s5, s5, s6, #OP_SUB
-        ldi s6, #YM_L2F - 1
+        alui(s6, YM_L2F - 1, OP_SUB, s5, s5, s6)
         alu s5, s5, s6, #OP_ADD
         ealu e6, s5, #1, #5
         ldy s5, e6
@@ -214,9 +212,8 @@ ino:    ldy s5, e9
         nop()                   ; (delay slot)
         yld(s3, CL_DRSV)
         xget(s4, XC_TOTAL)
-        alu s4, s4, s3, #OP_ADD
+        alui(s3, 0, OP_ADD, s4, s4, s3)
         stx A3, s4
-        ldi s3, #0
         ys(CL_DRSV)
 idk:    ldi s3, #0
         yld(s4, CL_DRSV)
@@ -331,8 +328,7 @@ tq:
         alu s3, s1, s0, #OP_ADD ; x
         ys(YB_T2)
         alu s6, s3, s3, #OP_ADD
-        alu s6, s6, s3, #OP_ADD ; fl = 3x
-        ldi s7, #3
+        alui(s7, 3, OP_ADD, s6, s6, s3) ; fl = 3x
         jmp #ALWAYS, #0, tpu
         alu s7, s6, s7, #OP_ADD ; (delay slot) fh
         nop()                   ; (delay slot)
@@ -559,8 +555,7 @@ sbq:    qb_theta()
         nop()                   ; (delay slot)
         ; N = 2: sbits = 8 unless itheta is 0 or 16384, mbits = b - sbits
         yld(s6, YB_ITH)
-        ldi s5, #0
-        alu s4, s6, s0, #OP_ADD
+        alui(s5, 0, OP_ADD, s4, s6, s0)
         ptst p3, s0, #EQ4, #PTST
         jmp #3, #3, n2s
         ldi s3, #16384          ; (delay slot)
@@ -576,9 +571,8 @@ n2s:    yld(s1, QP_BITS)
         xget(s2, XQ_REM)        ; remaining_bits -= qalloc + sbits
         yld(s3, QT_QAL)
         alu s2, s2, s3, #OP_SUB
-        alu s2, s2, s5, #OP_SUB
+        alui(s3, 8192, OP_SUB, s2, s2, s5) ; c = itheta > 8192
         stx A3, s2
-        ldi s3, #8192           ; c = itheta > 8192
         alu s4, s6, s3, #OP_SUB
         ptst p3, s0, #LE4, #PTST
         jmp #3, #3, n2o
@@ -586,8 +580,7 @@ n2s:    yld(s1, QP_BITS)
         nop()                   ; (delay slot)
         ldi s3, #1
 n2o:    ys(YB_ORD)
-        ldi s1, #0              ; the sign bit when sbits
-        alu s4, s5, s0, #OP_ADD
+        alui(s1, 0, OP_ADD, s4, s5, s0) ; the sign bit when sbits
         ptst p3, s0, #EQ4, #PTST
         jmp #3, #3, n2g
         nop()                   ; (delay slot)
@@ -614,8 +607,7 @@ n2x:    ldi s3, #3
 sbg:    ; mbits = max(0, min(b, (b - delta) / 2)), sbits = b - mbits
         yld(s2, QP_BITS)
         yld(s1, QT_DLT)
-        alu s3, s2, s1, #OP_SUB
-        ldi s4, #23
+        alui(s4, 23, OP_SUB, s3, s2, s1)
         alu s4, s4, s3, #ASR
         alu s3, s3, s4, #OP_SUB
         alu s3, s14, s3, #ASR   ; trunc (b - delta) / 2
@@ -756,14 +748,11 @@ j4:     ; mid done: sbits += rebalance - 24 when > 0 and itheta != 0
         ys(YB_CM1)
         yld(s1, YB_RB)
         xget(s2, XQ_REM)
-        alu s1, s1, s2, #OP_SUB
-        ldi s2, #-8             ; from 16 bits: Y kept remaining_bits mod 2^16
-        alu s1, s2, s1, #ASR
-        ldi s2, #8
+        alui(s2, -8, OP_SUB, s1, s1, s2) ; from 16 bits: Y kept remaining_bits mod 2^16
+        alui(s2, 8, ASR, s1, s2, s1)
         alu s1, s2, s1, #ASR
         yld(s2, YB_MB)
-        alu s1, s2, s1, #OP_SUB
-        ldi s2, #24
+        alui(s2, 24, OP_SUB, s1, s2, s1)
         alu s1, s1, s2, #OP_SUB
         yld(s3, YB_SB)
         alu s4, s1, s0, #OP_ADD
@@ -784,14 +773,11 @@ j5:     ; side done: mbits += rebalance - 24 when > 0 and itheta != 16384
         ys(YB_CM1)
         yld(s1, YB_RB)
         xget(s2, XQ_REM)
-        alu s1, s1, s2, #OP_SUB
-        ldi s2, #-8             ; from 16 bits: Y kept remaining_bits mod 2^16
-        alu s1, s2, s1, #ASR
-        ldi s2, #8
+        alui(s2, -8, OP_SUB, s1, s1, s2) ; from 16 bits: Y kept remaining_bits mod 2^16
+        alui(s2, 8, ASR, s1, s2, s1)
         alu s1, s2, s1, #ASR
         yld(s2, YB_SB)
-        alu s1, s2, s1, #OP_SUB
-        ldi s2, #24
+        alui(s2, 24, OP_SUB, s1, s2, s1)
         alu s1, s1, s2, #OP_SUB
         yld(s3, YB_MB)
         alu s4, s1, s0, #OP_ADD
@@ -914,8 +900,7 @@ n2p:    stx A10, s3
         ldi s2, #-8
         alu s8, s2, s8, #ASR
         yld(s9, YB_SIDE)
-        alu s9, s2, s9, #ASR
-        ldi s12, #2
+        alui(s12, 2, ASR, s9, s2, s9)
 n2l:    dld s1, A9, s0, e15
         dld s2, A10, s0, e15
         x16.mul s1, s1, s8, #1
@@ -938,14 +923,11 @@ n2l:    dld s1, A9, s0, e15
 .macro mg_pair() {
         ldi s10, #-1
         alu s10, s14, s10, #LSR ; 0x7FFFFF
-        alu s3, s14, s3, #ASR
+        alui(s4, -8, ASR, s3, s14, s3)
         x18.and s3, s3, s10     ; the low 23 bits
-        ldi s4, #-8
-        alu s1, s4, s2, #ASR    ; hi << 8
-        ldi s4, #15
+        alui(s4, 15, ASR, s1, s4, s2) ; hi << 8
         alu s4, s4, s3, #ASR
-        alu s1, s1, s4, #OP_ADD
-        ldi s4, #32767
+        alui(s4, 32767, OP_ADD, s1, s1, s4)
         x18.and s2, s3, s4
 }
 
@@ -953,21 +935,18 @@ n2l:    dld s1, A9, s0, e15
 .macro mg_norm() {
         ldi s4, #15
         alu s4, s4, s2, #ASR
-        alu s1, s1, s4, #OP_ADD
-        ldi s4, #32767
+        alui(s4, 32767, OP_ADD, s1, s1, s4)
         x18.and s2, s2, s4
 }
 
 ; s1 = rsqrt_norm(e >> 2 (k - 7)), s9 = max(k, 7), k = ilog2(e) >> 1, e = (s1, s2) >= 2^17;
 ; or s9 = -1 when e < 161061. Uses s1..s9, s13.
 .macro mg_gain(L) {
-        ldi s4, #5
-        alu s5, s1, s0, #OP_ADD
+        alui(s4, 5, OP_ADD, s5, s1, s0)
         smn(s5, s4)
         ldi s4, #-15
         alu s5, s4, s5, #ASR
-        alu s5, s5, s2, #OP_ADD
-        ldi s4, #29989
+        alui(s4, 29989, OP_ADD, s5, s5, s2)
         ldi s3, #-17
         alu s3, s3, s14, #ASR   ; 131072
         alu s4, s4, s3, #OP_ADD ; 161061
@@ -980,10 +959,8 @@ n2l:    dld s1, A9, s0, e15
         ldi s4, #37
         alu s3, s4, s3, #OP_SUB ; ilog2(e)
         alu s9, s14, s3, #ASR   ; k
-        alu s5, s9, s9, #OP_ADD
-        ldi s4, #14
-        alu s5, s5, s4, #OP_SUB ; s = 2 (k - 7)
-        ldi s4, #15
+        alui(s4, 14, OP_ADD, s5, s9, s9)
+        alui(s4, 15, OP_SUB, s5, s5, s4) ; s = 2 (k - 7)
         alu s4, s4, s5, #OP_SUB
         alu s4, s0, s4, #OP_SUB
         alu s1, s4, s1, #ASR    ; hi << (15 - s)
@@ -1031,12 +1008,10 @@ ml:     pk(s1, A10, s0, s0, s0, 12, s12, s14, 5, 0)
         alu s12, s2, s0, #OP_ADD
         ; + (mid / 2)^2
         yld(s5, YB_MID)
-        alu s5, s14, s5, #ASR
-        ldi s4, #-8
-        alu s6, s4, s5, #ASR
+        alui(s4, -8, ASR, s5, s14, s5)
+        alui(s4, 32767, ASR, s6, s4, s5)
         x16.mul s1, s6, s5, #1
         x18.mpy s2, s0, s5, s5
-        ldi s4, #32767
         x18.and s2, s2, s4
         alu s11, s11, s1, #OP_ADD
         alu s12, s12, s2, #OP_ADD ; E = (s11, s12)
@@ -1244,10 +1219,8 @@ mdd:    celt_post()
         nop()                   ; (delay slot)
         nop()                   ; (delay slot)
         ldy s1, e3              ; cl_pin's CL_LM
-        alu s1, s0, s1, #OP_SUB
-        ldi s3, #120
-        alu s3, s1, s3, #ASR    ; N
-        ldi s1, #XS + 2
+        alui(s3, 120, OP_SUB, s1, s0, s1)
+        alui(s1, XS + 2, ASR, s3, s1, s3) ; N
         alu s3, s3, s1, #OP_ADD
         ys(YM_T)
         yr(R4, YM_T)
@@ -1264,8 +1237,7 @@ mch:    ys(YM_CH)
         stk e6, s1
         ldi s2, #-3
         alu s1, s2, s3, #ASR
-        alu s1, s1, s3, #OP_SUB ; 7 ch
-        ldi s2, #YM_CHT - 1
+        alui(s2, YM_CHT - 1, OP_SUB, s1, s1, s3) ; 7 ch
         alu s1, s1, s2, #OP_ADD
         ycpy(SV_OUT, s1, 7)
         syn_size()

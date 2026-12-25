@@ -111,8 +111,7 @@ pr:     pkf(s1, A9, s0, s0, s0, 12, s12, s14, 5, 0, 2, R1) ; x1; s12 -= 1
         alu s4, s9, s0, #OP_ADD ; (delay slot)
         nop()                   ; (delay slot)
         yld(s8, SZ_N4)          ; m = 1: every point's twiddle is tw[0]
-        alu s8, s14, s8, #ASR
-        ldi s15, #1
+        alui(s15, 1, ASR, s8, s14, s8)
 tz0:    ptst p3, s0, #EQ4, #PTST ; no shift: tw[0]'s points stay
         jmp #3, #3, tq0
         lda A5, #FB             ; (delay slot)
@@ -146,8 +145,7 @@ tq0:    yld(s15, ST_M)
         alu s8, s8, s15, #OP_ADD
         amy(A8, s8)             ; q = 1's first point
         yld(s8, ST_TW)
-        alu s8, s8, s14, #OP_ADD
-        ldi s13, #0
+        alui(s13, 0, OP_ADD, s8, s8, s14)
         yld(s10, ST_MM)
         alu s10, s10, s15, #OP_SUB
         yld(s4, ST_N)
@@ -373,8 +371,7 @@ twd:
         yld(s9, SV_SH)
         yld(s10, SV_X)
         ldi s4, #6
-        alu s10, s4, s10, #OP_SUB
-        ldi s4, #24
+        alui(s4, 24, OP_SUB, s10, s4, s10)
         smn(s10, s4)
         ldi s4, #-24
         smax(s10, s4)
@@ -535,8 +532,7 @@ r2:     kb2(r2)
         nop()                   ; (delay slot)
         nop()                   ; (delay slot)
 post:   alu s4, s3, s2, #OP_SUB ; the points are below 2^(23 - norm) at the exponent X before the
-        alu s4, s4, s5, #OP_SUB ; shift, so the output and its mirror below 2^(18 + X - norm):
-        ldi s3, #4              ; under S when X - norm <= 4
+        alui(s3, 4, OP_SUB, s4, s4, s5) ; shift, so the output and its mirror below 2^(18 + X - norm):; under S when X - norm <= 4
         alu s4, s4, s3, #OP_SUB
         ptst p3, s0, #LE4, #PTST
         jmp #3, #3, pnc
@@ -557,10 +553,9 @@ pnc:    mdct_post()
         alu s1, s1, s1, #OP_ADD
         alu s1, s1, s2, #OP_ADD
         yld(s2, SV_SZI)         ; the channel's YS_SZI - 1
-        alu s1, s1, s2, #OP_ADD
+        alui(s2, SZW, OP_ADD, s1, s1, s2)
         ealu e6, s1, #1, #5
         ldy s1, e6              ; the record - 1
-        ldi s2, #SZW
         alu s3, s1, s2, #OP_ADD
         ys(SV_BP)
         ycpy(SV_SZ, s1, SZW)

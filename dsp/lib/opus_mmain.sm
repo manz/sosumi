@@ -80,8 +80,7 @@ mm_valid:
         ldi s2, #7              ; LM = (v + 1) >> 1 - (v >> 2)
         alu s1, s2, s1, #ASR
         alu s3, s1, s14, #OP_ADD
-        alu s3, s14, s3, #ASR
-        ldi s2, #2
+        alui(s2, 2, ASR, s3, s14, s3)
         alu s1, s2, s1, #ASR
         alu s3, s3, s1, #OP_SUB
         ys(CL_LM)
@@ -93,8 +92,7 @@ mm_noc:
         yld(s5, OPK_FS)
         yld(s6, OPK_NF)
         x18.mpy s7, s4, s5, s6
-        alu s7, s7, s7, #OP_ADD
-        ldi s4, #OUT_LEN
+        alui(s4, OUT_LEN, OP_ADD, s7, s7, s7)
         alu s4, s4, s7, #OP_SUB
         ptst p3, s0, #LT4, #PTST
         jmp #IF_NOT, #3, mm_out

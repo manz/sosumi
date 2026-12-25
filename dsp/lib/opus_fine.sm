@@ -29,8 +29,7 @@ fc:     ocall(rd_bits_sub)       ; q2
         cb_at(CB_FQ - 1)        ; s15 is one on
         ldy s6, e6
         ldi s4, #-10
-        alu s1, s4, s1, #ASR
-        ldi s5, #512
+        alui(s5, 512, ASR, s1, s4, s1)
         alu s1, s1, s5, #OP_ADD
         alu s1, s6, s1, #ASR
         alu s1, s1, s5, #OP_SUB
@@ -95,10 +94,8 @@ fq1:    callx(rd_bits_sub)
         nop()                   ; (delay slot)
         cb_at(CB_FQ)
         ldy s6, e6
-        alu s6, s6, s14, #OP_ADD
-        ldi s4, #-10
-        alu s1, s4, s1, #ASR
-        ldi s5, #512
+        alui(s4, -10, OP_ADD, s6, s6, s14)
+        alui(s5, 512, ASR, s1, s4, s1)
         alu s1, s1, s5, #OP_SUB
         alu s1, s6, s1, #ASR
         dld s2, A7, s0, e15

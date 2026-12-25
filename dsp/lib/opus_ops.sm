@@ -41,19 +41,16 @@ op_fade_sub:
         ealu e6, s3, #1, #5
         alu s3, s7, s14, #OP_SUB
         ealu e8, s3, #1, #5
-        alu s3, s8, s14, #OP_SUB
+        alui(s9, 32767, OP_SUB, s3, s8, s14)
         ealu e7, s3, #1, #5
         lda A2, #XF
-        ldi s9, #32767
         ldi s4, #-8
-        alu s9, s4, s9, #ASR    ; 32767 << 8
-        ldi s12, #120
+        alui(s12, 120, ASR, s9, s4, s9) ; 32767 << 8
 ofl:    ldy s1, e6              ; in1
         x18.eagu e6, e6, #AGU_INC
         ldy s2, e8              ; in2
         pk(s4, A2, s0, s0, s0, 0, s0, s0, 0, 0) ; w << 8
-        alu s5, s9, s4, #OP_SUB
-        ldi s11, #0 ; zero: no s0 in a MAC accumulator slot (fact 1214)
+        alui(s11, 0, OP_SUB, s5, s9, s4) ; zero: no s0 in a MAC accumulator slot (fact 1214)
         x18.macf s3, #5, s4, s2, s11, s11, s11
         x18.macf s3, #5, s5, s1, s3, s11, s11
         alu s12, s12, s14, #OP_SUB

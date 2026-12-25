@@ -51,21 +51,18 @@
         alu s6, s10, s14, #OP_ADD ; (delay slot)
         alu s7, s9, s2, #OP_ADD
         alu s7, s7, s14, #OP_SUB ; V(n, k) - 1, the low half in -1..2^16
-        alu s6, s8, s1, #OP_ADD
-        ldi s5, #15
+        alui(s5, 15, OP_ADD, s6, s8, s1)
         alu s4, s5, s7, #ASR
-        alu s6, s6, s4, #OP_ADD
-        ldi s5, #-15
+        alui(s5, -15, OP_ADD, s6, s6, s4)
         callx(rd_uint_sub)
         alu s4, s5, s4, #ASR    ; (delay slot)
         alu s7, s7, s4, #OP_SUB ; (delay slot)
         alu s8, s1, s0, #OP_ADD
-        alu s9, s2, s0, #OP_ADD
+        alui(s5, 15, OP_ADD, s9, s2, s0)
         lde e6, #PV_K
         ldy s10, e6
         lde e6, #PV_N
         ldy s11, e6
-        ldi s5, #15
         ldi s7, #0x7FFF
 pl:     ldi s4, #2
         alu s4, s10, s4, #OP_SUB
@@ -143,8 +140,7 @@ pcol:   ; k >= n: row n, columns k + 1, k, ..; U(n, n) (s12, s13) says whether k
         pv_at(s4)
         pk(s12, A14, s0, s0, s0, 0, s0, s0, 0, 0)
         pk(s13, A14, s0, s0, s0, 4, s6, s10, 0, 0)
-        alu s4, s4, s10, #OP_ADD
-        ldi s1, #3
+        alui(s1, 3, OP_ADD, s4, s4, s10)
         alu s4, s4, s1, #OP_ADD
         pv_at(s4)               ; U(n, k + 1)'s low half: backward from here
         pkf(s2, A14, s0, s0, s0, 0, s0, s0, 0, 0, 1, R0)
@@ -155,8 +151,7 @@ pcol:   ; k >= n: row n, columns k + 1, k, ..; U(n, n) (s12, s13) says whether k
         alu s1, s9, s13, #OP_SUB ; (delay slot) i - U(n, n)
         alu s6, s8, s12, #OP_SUB ; (delay slot)
         pv_take()
-        ldi s15, #-1
-        alu s1, s9, s13, #OP_SUB
+        alui(s15, -1, OP_SUB, s1, s9, s13)
         alu s6, s8, s12, #OP_SUB
 pcs:    alu s1, s5, s1, #ASR
         alu s4, s1, s6, #OP_ADD
@@ -183,8 +178,7 @@ pcr:    ; rows n - 1, .. at column n
         alu s4, s4, s11, #OP_ADD
         pv_at(s4)
         ldi s13, #YT_PVQD + 14
-        alu s13, s13, s11, #OP_SUB
-        ldi s12, #-4
+        alui(s12, -4, OP_SUB, s13, s13, s11)
         jmp #ALWAYS, #0, prow
         ealu e7, s13, #1, #5    ; (delay slot)
         alu s12, s11, s12, #OP_ADD ; (delay slot)
@@ -198,8 +192,7 @@ pfin:   alu s3, s10, s13, #OP_SUB
         alu s10, s13, s0, #OP_ADD ; (delay slot)
         alu s11, s11, s14, #OP_SUB ; (delay slot)
 plow:   ; k = 0: zeros; k = 1: the pulse at min(i, 2 n - 1 - i), negative in the second half
-        ldi s3, #0
-        alu s12, s11, s0, #OP_ADD
+        alui(s3, 0, OP_ADD, s12, s11, s0)
         alu s4, s10, s0, #OP_ADD
         ptst p5, s0, #LE4, #PTST
         alu s4, s11, s11, #OP_ADD
@@ -222,8 +215,7 @@ plow:   ; k = 0: zeros; k = 1: the pulse at min(i, 2 n - 1 - i), negative in the
 pv2:    ; n = 2: i < V(2, k) = 4k fits the low half
         alu s4, s10, s10, #OP_ADD
         alu s4, s4, s14, #OP_ADD ; 2k + 1
-        alu s5, s9, s4, #OP_SUB
-        ldi s6, #23
+        alui(s6, 23, OP_SUB, s5, s9, s4)
         alu s6, s6, s5, #ASR
         alu s15, s6, s14, #OP_ADD ; neg = i >= 2k + 1
         x18.mpy s4, s5, s4, s15
@@ -238,8 +230,7 @@ pv2:    ; n = 2: i < V(2, k) = 4k fits the low half
         pv_neg(s15)
         pks(3, A9, 4, s9, s0, 0) ; s4 = s9
         relu(s4)
-        alu s15, s4, s0, #OP_ADD
-        ldi s4, #1
+        alui(s4, 1, OP_ADD, s15, s4, s0)
         smn(s15, s4)           ; i != 0
         alu s3, s12, s0, #OP_ADD
         pv_neg(s15)
