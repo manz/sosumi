@@ -9,6 +9,7 @@ const player = @import("../opus_player.zig");
 const pk = @import("opus_pkts.zig");
 const twin = @import("opus_twin.zig");
 const pvq = @import("opus_pvq.zig");
+const report = @import("stats.zig").report;
 
 const testing = std.testing;
 
@@ -86,5 +87,5 @@ test "pvq_unquant shapes a band as the oracle" {
             if (d.tell() + 64 > 8 * @as(i32, @intCast(p.len - 1))) break;
         }
     }
-    std.debug.print("pvq_unquant: {d} bands, worst {d} bundles\n", .{ cases, worst });
+    report("pvq_unquant: {d} bands, worst {d} bundles\n", .{ cases, worst });
 }

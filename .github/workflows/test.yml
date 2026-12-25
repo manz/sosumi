@@ -14,4 +14,12 @@ jobs:
         with:
           version: 0.17.0
       - run: zig build test -Doptimize=ReleaseSafe
+  # beside the tests, not after them: the two share little of their compile
+  sm1:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.0
       - run: zig build sm1

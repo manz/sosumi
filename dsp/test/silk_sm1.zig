@@ -10,6 +10,7 @@ const player = @import("../opus_player.zig");
 const pk = @import("opus_pkts.zig");
 const ot = @import("opus_twin.zig");
 const twin = @import("silk_twin.zig");
+const report = @import("stats.zig").report;
 
 const testing = std.testing;
 
@@ -222,9 +223,9 @@ test "silk_entropy decodes the header, LBRR frames, indices and pulses as the tw
     var worst: u64 = 0;
     inline for (.{ "modes.pkts", "silk_wb.pkts", "silk_wb10.pkts", "silk_wb60.pkts", "silk_nb.pkts", "silk_mb.pkts", "silk_dc.pkts" }) |f| {
         const n = try runFile(gpa, prog, @embedFile(f), &worst, .entropy);
-        std.debug.print("silk_entropy {s}: {d} calls\n", .{ f, n });
+        report("silk_entropy {s}: {d} calls\n", .{ f, n });
     }
-    std.debug.print("silk_entropy: worst {d} bundles\n", .{worst});
+    report("silk_entropy: worst {d} bundles\n", .{worst});
 }
 
 test "silk_params decodes gains, LPC filters, pitch lags and LTP filters as the twin" {
@@ -239,12 +240,12 @@ test "silk_params decodes gains, LPC filters, pitch lags and LTP filters as the 
     var worst: u64 = 0;
     inline for (.{ "silk_wb.pkts", "silk_wb10.pkts", "silk_wb60.pkts", "modes.pkts", "silk_nb.pkts", "silk_mb.pkts", "silk_dc.pkts" }) |f| {
         const n = try runFile(gpa, prog, @embedFile(f), &worst, .params);
-        std.debug.print("silk_params {s}: {d} calls\n", .{ f, n });
+        report("silk_params {s}: {d} calls\n", .{ f, n });
     }
-    std.debug.print("silk_params: worst {d} bundles\n", .{worst});
+    report("silk_params: worst {d} bundles\n", .{worst});
     const base = try h.assemble(gpa, progSrc(""));
     defer gpa.free(base);
-    std.debug.print("silk_params: {d} syllables over the bare program\n", .{prog.len - base.len});
+    report("silk_params: {d} syllables over the bare program\n", .{prog.len - base.len});
 }
 
 test "silk_params calls a filter unstable from 0.99975 on, as the twin" {
@@ -283,12 +284,12 @@ test "silk_core synthesizes the frame and keeps its state as the twin" {
     var worst: u64 = 0;
     inline for (.{ "silk_wb.pkts", "silk_wb10.pkts", "silk_wb60.pkts", "modes.pkts", "silk_nb.pkts", "silk_mb.pkts", "silk_dc.pkts" }) |f| {
         const n = try runFile(gpa, prog, @embedFile(f), &worst, .core);
-        std.debug.print("silk_core {s}: {d} calls\n", .{ f, n });
+        report("silk_core {s}: {d} calls\n", .{ f, n });
     }
-    std.debug.print("silk_core: worst {d} bundles\n", .{worst});
+    report("silk_core: worst {d} bundles\n", .{worst});
     const base = try h.assemble(gpa, progSrc(""));
     defer gpa.free(base);
-    std.debug.print("silk_core: {d} syllables over the bare program\n", .{prog.len - base.len});
+    report("silk_core: {d} syllables over the bare program\n", .{prog.len - base.len});
 }
 
 test "silk_decode makes the twin's 48 kHz output and resampler state" {
@@ -301,12 +302,12 @@ test "silk_decode makes the twin's 48 kHz output and resampler state" {
     var worst: u64 = 0;
     inline for (.{ "silk_wb.pkts", "silk_wb10.pkts", "silk_wb60.pkts", "modes.pkts", "silk_nb.pkts", "silk_mb.pkts", "silk_dc.pkts" }) |f| {
         const n = try runFile(gpa, prog, @embedFile(f), &worst, .out);
-        std.debug.print("silk_decode {s}: {d} calls\n", .{ f, n });
+        report("silk_decode {s}: {d} calls\n", .{ f, n });
     }
-    std.debug.print("silk_decode: worst {d} bundles\n", .{worst});
+    report("silk_decode: worst {d} bundles\n", .{worst});
     const base = try h.assemble(gpa, progSrc(""));
     defer gpa.free(base);
-    std.debug.print("silk_decode: {d} syllables over the bare program\n", .{prog.len - base.len});
+    report("silk_decode: {d} syllables over the bare program\n", .{prog.len - base.len});
 }
 
 // profile_on: the worst silk_decode call of the WB fixtures, its bundles by macro line.
@@ -376,7 +377,7 @@ test "silk syllables by stage" {
     inline for (.{ "silk_setup()", "silk_entropy()", "silk_params()", "silk_core()", "silk_resample()", "silk_decode()" }) |m| {
         const p = try h.assemble(gpa, progSrc("        " ++ m ++ "\n"));
         defer gpa.free(p);
-        std.debug.print("syllables {s}: {d}\n", .{ m, p.len - base.len });
+        report("syllables {s}: {d}\n", .{ m, p.len - base.len });
     }
     const pre =
         \\.include "lib/bitcore.sm"
@@ -393,5 +394,5 @@ test "silk syllables by stage" {
     defer gpa.free(a);
     const b = try h.assemble(gpa, pre ++ ".include \"lib/opus_silks.sm\"\n");
     defer gpa.free(b);
-    std.debug.print("syllables leaves (opus_silks.sm): {d}\n", .{b.len - a.len});
+    report("syllables leaves (opus_silks.sm): {d}\n", .{b.len - a.len});
 }

@@ -5,6 +5,7 @@ const std = @import("std");
 const opus = @import("opus");
 const player = @import("../opus_player.zig");
 const pk = @import("opus_pkts.zig");
+const report = @import("stats.zig").report;
 
 const testing = std.testing;
 
@@ -17,7 +18,7 @@ test "the music image plays CELT as the twin does to two channels, other modes a
     const gpa = testing.allocator;
     const prog = try player.variantSites(gpa, .music, null);
     defer gpa.free(prog);
-    std.debug.print("opus music image: {d} syllables\n", .{prog.len});
+    report("opus music image: {d} syllables\n", .{prog.len});
     inline for (.{ "celt_lm0.pkts", "celt_lm1.pkts", "celt_lm2.pkts", "modes.pkts", "celt_st24.pkts", "celt_st64.pkts", "celt_st128.pkts", "celt_stsm.pkts", "celt_stpan.pkts", "celt_stloud.pkts" }) |file| {
         const pkts = try pk.split(gpa, @embedFile(file));
         defer gpa.free(pkts);
@@ -45,7 +46,7 @@ test "the music image plays CELT as the twin does to two channels, other modes a
                 decoded += 1;
             }
         }
-        std.debug.print("{s}: {d} packets exact, bundles a packet: mean {d}, worst {d}\n", .{ file, decoded, (mus.host.state.bundles_total - start) / pkts.len, worst });
+        report("{s}: {d} packets exact, bundles a packet: mean {d}, worst {d}\n", .{ file, decoded, (mus.host.state.bundles_total - start) / pkts.len, worst });
         // modes.pkts opens on SILK: past it, only its silences are checked
         if (comptime std.mem.startsWith(u8, file, "celt_")) try testing.expectEqual(pkts.len, decoded);
     }

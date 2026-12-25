@@ -7,6 +7,7 @@ const h = @import("../harness.zig");
 const map = @import("../map.zig");
 const player = @import("../opus_player.zig");
 const pk = @import("opus_pkts.zig");
+const report = @import("stats.zig").report;
 
 const range = opus.range;
 const t = opus.celt.tables;
@@ -145,7 +146,7 @@ test "celt_front decodes the oracle's flags and coarse energies" {
     try testing.expect(frames > 50);
     try testing.expect(pf > 10);
     _ = fx;
-    std.debug.print("celt_front: {d} frames, {d} intra, {d} post-filtered\n", .{ frames, intra, pf });
+    report("celt_front: {d} frames, {d} intra, {d} post-filtered\n", .{ frames, intra, pf });
 }
 
 test "opus_packet decodes a mono CELT frame to its PCM" {
@@ -206,7 +207,7 @@ test "opus_packet decodes a mono CELT frame to its PCM" {
         try testing.expectEqual(w24(s.after.preemph_mem[0]), st.readX(map.at("SX_DEM")).?);
         for (s.pcm[0..f.n], 0..) |v, j| try testing.expectEqual(@as(i32, v), h.sx16(st.getY(map.at("OUT") + @as(u32, @intCast(j)))));
     }
-    std.debug.print("opus_packet celt: {d} frames, worst bundles by LM {any}, {d} syllables\n", .{ fs.len, worst, prog.len });
+    report("opus_packet celt: {d} frames, worst bundles by LM {any}, {d} syllables\n", .{ fs.len, worst, prog.len });
 }
 
 fn w24(v: i32) u32 {

@@ -9,6 +9,7 @@ const map = @import("../map.zig");
 const player = @import("../opus_player.zig");
 const pk = @import("opus_pkts.zig");
 const twin = @import("opus_twin.zig");
+const report = @import("stats.zig").report;
 
 const range = opus.range;
 const fx = opus.fx;
@@ -373,7 +374,7 @@ test "stereo CELT's energies and allocation decode as the oracle's" {
         }
     }
     try testing.expect(stereo > 200);
-    std.debug.print("stereo energies, allocation: {d} frames ({d} stereo, {d} dual), worst {d} bundles\n", .{ fs.len, stereo, dual, worst });
+    report("stereo energies, allocation: {d} frames ({d} stereo, {d} dual), worst {d} bundles\n", .{ fs.len, stereo, dual, worst });
 }
 
 test "st_merge is the oracle's stereo_merge, one side empty included" {
@@ -431,5 +432,5 @@ test "st_merge is the oracle's stereo_merge, one side empty included" {
         }
     }
     try testing.expect(copies > 20);
-    std.debug.print("st_merge: 400 cases, {d} copies\n", .{copies});
+    report("st_merge: 400 cases, {d} copies\n", .{copies});
 }

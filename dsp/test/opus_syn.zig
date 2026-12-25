@@ -10,6 +10,7 @@ const player = @import("../opus_player.zig");
 const syn = @import("../opus_syn.zig");
 const pk = @import("opus_pkts.zig");
 const twin = @import("opus_twin.zig");
+const report = @import("stats.zig").report;
 
 const testing = std.testing;
 const Word = twin.fx.Word;
@@ -125,7 +126,7 @@ fn run(comptime stage: Stage) !void {
             try expectX(&st, map.at("SX_DEM"), &.{a.preemph_mem[0]}, "preemph_mem", fi);
         }
     }
-    std.debug.print("syn {s}: {d} syllables, {d} frames ({d} filtered), worst bundles (long, transient) by LM {any}\n", .{ @tagName(stage), prog.len, fs.len, combs, worst });
+    report("syn {s}: {d} syllables, {d} frames ({d} filtered), worst bundles (long, transient) by LM {any}\n", .{ @tagName(stage), prog.len, fs.len, combs, worst });
 }
 
 test "syn_imdct inverts the coefficients as the oracle" {

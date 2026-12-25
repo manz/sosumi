@@ -10,23 +10,54 @@ fn isIdent(c: u8) bool {
     return std.ascii.isAlphanumeric(c) or c == '_';
 }
 
-/// The text after `.const NAME =` on its line, comment stripped, or null.
+const Const = struct { name: []const u8, expr: []const u8 };
+
+/// Every `.const NAME = expr` line of the libraries, in their order, comments stripped. Read once:
+/// a search of the source for each name asked for took most of the tests' compile.
+const tag = ".const ";
+const consts: []const Const = blk: {
+    @setEvalBranchQuota(100_000_000);
+    var buf: [8192]Const = undefined;
+    var n: usize = 0;
+    for (harness.libs) |l| {
+        // on the seventh byte of a possible ".const ", step by as much as that byte allows
+        var i: usize = tag.len - 1;
+        while (i < l.text.len) {
+            const step = tag.len - 1 - (std.mem.lastIndexOfScalar(u8, tag, l.text[i]) orelse {
+                i += tag.len;
+                continue;
+            });
+            if (step != 0) {
+                i += step;
+                continue;
+            }
+            const start = i + 1 - tag.len;
+            i += 1;
+            if (!std.mem.eql(u8, l.text[start..i], tag)) continue;
+            // only spaces before it on its line
+            var b = start;
+            while (b > 0 and (l.text[b - 1] == ' ' or l.text[b - 1] == '\t')) b -= 1;
+            if (b > 0 and l.text[b - 1] != '\n') continue;
+            const eol = std.mem.indexOfScalarPos(u8, l.text, i, '\n') orelse l.text.len;
+            const rest = std.mem.trim(u8, l.text[i..eol], " \t\r");
+            var k: usize = 0;
+            while (k < rest.len and isIdent(rest[k])) k += 1;
+            const eq = std.mem.indexOfScalarPos(u8, rest, k, '=') orelse continue;
+            const expr = rest[eq + 1 ..];
+            const end = std.mem.indexOfScalar(u8, expr, ';') orelse expr.len;
+            buf[n] = .{ .name = rest[0..k], .expr = std.mem.trim(u8, expr[0..end], " \t") };
+            n += 1;
+        }
+    }
+    const all = buf[0..n].*;
+    break :blk &all;
+};
+
+/// The first `.const name`'s expression, or null.
 fn find(comptime name: []const u8) ?[]const u8 {
     @setEvalBranchQuota(10_000_000);
-    for (harness.libs) |l| {
-        var lines = std.mem.splitScalar(u8, l.text, '\n');
-        while (lines.next()) |line0| {
-            const line = std.mem.trim(u8, line0, " \t\r");
-            if (!std.mem.startsWith(u8, line, ".const ")) continue;
-            const rest = std.mem.trimStart(u8, line[".const ".len..], " \t");
-            if (!std.mem.startsWith(u8, rest, name)) continue;
-            const after = rest[name.len..];
-            if (after.len == 0 or isIdent(after[0])) continue;
-            const eq = std.mem.indexOfScalar(u8, after, '=') orelse continue;
-            const expr = after[eq + 1 ..];
-            const end = std.mem.indexOfScalar(u8, expr, ';') orelse expr.len;
-            return std.mem.trim(u8, expr[0..end], " \t");
-        }
+    for (consts) |c| {
+        if (c.name.len == name.len and c.name[0] == name[0] and std.mem.eql(u8, c.name, name)) return c.expr;
     }
     return null;
 }
