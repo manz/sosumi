@@ -675,6 +675,11 @@ CPU level 1, where the divider 0 the player asks for gives about 18.5 ns a bundl
 2026-12-23): the divider 1 column is the estimate for real use, worst 17.76 of 20 ms (**INFERRED**; no
 Opus run at level 1 yet).
 
+Two minutes of chip160k (its 125 packets looped 48 times) on a 7G on USB, level 0, divider 0, 2026-12-25:
+6,000 packets, mean 6.22 ms, worst 9.58, none over 23 ms; the feeder had 9 passes over 23 ms, cause not
+looked at (**MEASURED**). The worst is above the short run's 8.91, so at level 1 it would be about 19.2
+of 20 ms (**INFERRED**). The battery run is still to do.
+
 Rare single packets take 48 to 69 ms on either image (sax160k: 3 of 60 runs each), output still
 right: a stall outside the image is likely (**INFERRED**), its cause is **OPEN**. One such packet, 66 ms, in
 mono_10ms's first run did not come back in 20.
