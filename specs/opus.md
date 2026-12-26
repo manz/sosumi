@@ -688,6 +688,36 @@ The podcast image with the same changes (76a09bc7) is bit-exact at divider 0 in 
 trigger20s (packets about 285 to 469), celt, hybrid and silk_wb: mean 2.82, 2.69, 4.19, 2.79 ms;
 the usual worst of a run about 8.9, 5.7, 5.6, 4.18 ms, as 0c8cf054 on the last two (**MEASURED**).
 
+Wide-word images (1aa323d: music e0f9338b, podcast 92cd8af0): loads, stores, compares and pointer
+steps share a bundle with ALU work (x17 handbook 1007, 1894, 1953, 1965, 1968), CELT's split frames are
+addressed through R12, SILK's stability check runs on sums. Worst bundles a packet, 1fc707de's sources
+then these: chip160k 946,666 and 787,591, trigger20s 961,311 and 523,061. Sizes: music 11,975
+syllables, podcast 15,833 of 16,360.
+
+On the device (chikuma rig, 7G, level 0, 2026-12-26) no captured sample is wrong (**MEASURED**): the seven
+clips and celt_stloud at dividers 0 and 1, chip160k twice from one load, sax160k 20 more times at
+divider 0. The shortframes capture stops 3% before the clip's end. Engine time a packet, mean / worst:
+
+| clip | divider 0, ms | divider 1, ms |
+|---|---|---|
+| sax160k | 6.23 / 7.18 | 12.39 / 14.24 |
+| electro160k | 5.69 / 7.39 | 11.29 / 14.69 |
+| chip160k | 5.46 / 7.44 and 7.71 | 10.82 / 14.74 |
+| electro96k | 4.78 / 5.98 | 9.50 / 11.88 |
+| rock96k | 4.50 / 5.75 | 8.93 / 11.39 |
+| mono_10ms | 1.80 / 2.51 | 3.57 / 3.82 |
+| shortframes | 1.76 / 4.72 | 3.49 / 9.37 |
+| celt_stloud | 5.30 / 6.31 | 10.54 / 12.53 |
+
+One of the 20 sax160k runs had a worst packet of 8.14 ms. Two minutes of chip160k: 6,000 packets, mean 5.46 ms,
+worst 8.42, none over 23 ms, no underrun, so about 16.8 of 20 ms at level 1 (**INFERRED**; the battery run is
+still to do). Podcast at divider 0: trigger20s, celt, hybrid, silk_wb and eight windows (about 10%) of a
+five-minute episode, worst 5.43 ms; x17 decodes all 15,002 packets of that episode exactly.
+
+Never store s0 to clear a word: a Y store of it writes the last X word read << 8, cut to 16 bits, but
+right after some loads (x17 kit 735, **MEASURED**). An earlier build cleared the split's half flag so and
+decoded differently on every play.
+
 **OPEN**: twice (2026-12-22 and 2026-12-23) the iPod's soft reboot after a long series of test loads
 (about 197 the second time, c38b6696, 1fc707de and 76a09bc7 mixed) failed at the same boot step,
 with no panic text. Twenty reboots after shorter use booted. The cause, and any part of these images in it, is
