@@ -13,7 +13,7 @@ const std = @import("std");
 const dsp = @import("dsp");
 
 fn usage() noreturn {
-    std.debug.print("usage: sm1image aac|mp3|alac|opus LIBDIR [freq_index channels]\n", .{});
+    std.debug.print("usage: sm1image aac|mp3|alac|opus|opus_music LIBDIR [freq_index channels]\n", .{});
     std.process.exit(2);
 }
 
@@ -36,7 +36,9 @@ pub fn main(init: std.process.Init) !void {
     } else if (std.mem.eql(u8, args[1], "alac")) {
         try dsp.imageSource(gpa, w, lib);
     } else if (std.mem.eql(u8, args[1], "opus")) {
-        try dsp.opus.imageSource(gpa, w, lib);
+        try dsp.opus.imageSource(gpa, w, lib, .podcast);
+    } else if (std.mem.eql(u8, args[1], "opus_music")) {
+        try dsp.opus.imageSource(gpa, w, lib, .music);
     } else usage();
     try w.flush();
 }

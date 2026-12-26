@@ -22,6 +22,7 @@ const prog_src =
     \\.include "lib/opus_map.sm"
     \\.include "lib/opus_rd.sm"
     \\.include "lib/opus_celt.sm"
+    \\.include "lib/opus_podcast.sm"
     \\dsp_entry:
     \\        ldi s14, #1
     \\        rd_pin()
@@ -154,7 +155,7 @@ test "opus_packet decodes a mono CELT frame to its PCM" {
     const gpa = testing.allocator;
     var src: std.Io.Writer.Allocating = .init(gpa);
     defer src.deinit();
-    try player.program(&src.writer, "lib");
+    try player.program(&src.writer, "lib", .podcast);
     const prog = try h.assemble(gpa, src.written());
     defer gpa.free(prog);
     const fs = try twin.allFrames(gpa);

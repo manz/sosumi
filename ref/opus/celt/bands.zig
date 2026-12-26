@@ -325,7 +325,7 @@ fn quantBand(ctx: *Ctx, x: []Word, b: i32, bb_in: u5, lowband_in: ?[]Word, lm: i
     return cm;
 }
 
-fn stereoMerge(x: []Word, y: []Word, mid: Word) void {
+pub fn stereoMerge(x: []Word, y: []Word, mid: Word) void {
     const n = x.len;
     var xp: Acc = 0;
     var side: Acc = 0;

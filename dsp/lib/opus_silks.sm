@@ -12,42 +12,29 @@
 ; in the accumulator: the four 16 x 16 partial products (wide.zig mulFloor), the low one floored
 ; by x16.mul, the rest as x18.macf taps from it. Uses s1, s2, s7..s13.
 sk_mul_sub:
-        alu s9, s2, s2, #OP_ADD
-        ldi s7, #-7
-        alu s10, s7, s4, #ASR   ; bl << 7
+        alui(s7, -7, OP_ADD, s9, s2, s2)
+        alui(s7, -8, ASR, s10, s7, s4) ; bl << 7
         x16.mul s12, s10, s9, #1 ; floor(al bl / 2^15)
-        ldi s7, #-8
         alu s9, s7, s1, #ASR    ; ah << 8
-        alu s10, s7, s3, #ASR   ; bh << 8
-        ldi s11, #1
+        alui(s11, 1, ASR, s10, s7, s3) ; bh << 8
         alu s7, s11, s5, #OP_SUB ; 1 - p
         alu s8, s7, s6, #ASR    ; s6 << (p - 1): the rounding below 2^24
-        alu s12, s12, s8, #OP_ADD
-        ldi s11, #25
+        alui(s11, 25, OP_ADD, s12, s12, s8)
         alu s7, s11, s5, #OP_SUB
-        alu s13, s7, s6, #ASR   ; s6 << (p - 25): from 2^24 on
-        ; fact 1208: X = s12 enters as a tap, 2 (X >> 1) 1, and its low bit after (the taps
-        ; are even, so the low word is even and takes it without a carry)
-        alu s7, s14, s12, #LSR  ; X >> 1
-        alu s8, s7, s7, #OP_ADD
-        alu s8, s12, s8, #OP_SUB ; X & 1
-        ldi s12, #0 ; zero: no s0 in a MAC accumulator slot (fact 1214)
+        alui(s8, -8, ASR, s13, s7, s6) ; s6 << (p - 25): from 2^24 on
+        ; s12 is the first tap's low word: an external one is exact beside a register in the
+        ; high slot (x17 fact 1214)
         x18.macf s13, #5, s9, s10, s13, s12, s12 ; 2 (ah 2^8)(bh 2^8)
         x18.macf s13, #5, s1, s4, s13, s12, s12 ; 2 ah bl
         x18.macf s13, #5, s2, s3, s13, s12, s12 ; 2 al bh
-        x18.macf s13, #5, s7, s14, s13, s12, s12 ; 2 (X >> 1)
-        alu s12, s12, s8, #OP_ADD
         ; bits p .. of (s13, s12): lsr(q, lo) + hi >> (q - 24), the 16 bits at q
-        ldi s8, #-8
-        ldi s9, #8
-        alu s2, s5, s12, #LSR
+        alui(s9, 8, LSR, s2, s5, s12)
         ldi s11, #-24
         alu s7, s5, s11, #OP_ADD
         alu s10, s7, s13, #ASR
         alu s2, s2, s10, #OP_ADD
         alu s2, s8, s2, #ASR
-        alu s2, s9, s2, #LSR    ; l
-        ldi s11, #16
+        alui(s11, 16, LSR, s2, s9, s2) ; l
         alu s10, s5, s11, #OP_ADD
         alu s1, s10, s12, #LSR
         alu s7, s7, s11, #OP_ADD
@@ -63,28 +50,21 @@ sk_mul_sub:
 ; s12 = floor(r / 2^32). Entered by mulww(), whose call slots run its first two bundles.
 ; Uses s1, s2, s7..s13.
 sk_mulww_sub:
-        alu s10, s7, s4, #ASR   ; bl << 7
+        alui(s7, -8, ASR, s10, s7, s4) ; bl << 7
         x16.mul s12, s10, s9, #1 ; floor(al bl / 2^15)
-        ldi s7, #-8
         alu s9, s7, s1, #ASR    ; ah << 8
         alui(s13, 0, ASR, s10, s7, s3) ; bh << 8
-        alu s7, s14, s12, #LSR  ; X >> 1 (fact 1208, as sk_mul_sub)
-        alu s8, s7, s7, #OP_ADD
-        alui(s12, 0, OP_SUB, s8, s12, s8) ; X & 1; s12 = 0 (fact 1214)
         x18.macf s13, #5, s9, s10, s13, s12, s12
         x18.macf s13, #5, s1, s4, s13, s12, s12
         x18.macf s13, #5, s2, s3, s13, s12, s12
-        x18.macf s13, #5, s7, s14, s13, s12, s12
-        alui(s9, 8, OP_ADD, s12, s12, s8)
-        ldi s8, #-8
+        ldi s9, #8
         ldi s11, #-23
-        alu s2, s14, s12, #LSR
+        alui(s8, -8, LSR, s2, s14, s12)
         alu s10, s11, s13, #ASR
         alu s2, s2, s10, #OP_ADD
         alu s2, s8, s2, #ASR
         alui(s11, 17, LSR, s2, s9, s2) ; l
-        alu s1, s11, s12, #LSR
-        ldi s11, #-7
+        alui(s11, -7, LSR, s1, s11, s12)
         alu s10, s11, s13, #ASR
         alu s1, s1, s10, #OP_ADD
         alui(s7, 9, ASR, s1, s8, s1)
@@ -116,17 +96,12 @@ skd_dp: ptst p3, s0, #LT12, #PTST ; a < 0: |a| = -h - (l != 0), (2^16 - l) mod 2
         alu s3, s5, s0, #OP_ADD
 skd_ap: alu s2, s9, s2, #ASR    ; |a| >> 8 = h << 8 + l >> 8
         alu s5, s10, s3, #ASR
-        alu s2, s2, s5, #OP_ADD
-        ldi s6, #15
-        alu s5, s6, s2, #ASR    ; R = |a| >> 23 < d, as q < 2^23
-        ldi s6, #-9
-        alu s2, s6, s2, #ASR    ; W: |a|'s bits 22 .. 0 from bit 23 down
-        ldi s6, #-16
-        alu s3, s6, s3, #ASR
-        ldi s6, #15
+        alui(s6, 15, OP_ADD, s2, s2, s5)
+        alui(s6, -9, ASR, s5, s6, s2) ; R = |a| >> 23 < d, as q < 2^23
+        alui(s6, -16, ASR, s2, s6, s2) ; W: |a|'s bits 22 .. 0 from bit 23 down
+        alui(s6, 15, ASR, s3, s6, s3)
         alu s3, s6, s3, #LSR    ; l & 0xFF at bits 8 .. 1
-        alu s2, s2, s3, #OP_ADD
-        ldi s1, #0              ; q
+        alui(s1, 0, OP_ADD, s2, s2, s3) ; q
         ldi s12, #23
 skd_s:  alu s6, s11, s2, #ASR   ; -1 when W's top bit is set
         alu s2, s2, s2, #OP_ADD
@@ -137,8 +112,7 @@ skd_s:  alu s6, s11, s2, #ASR   ; -1 when W's top bit is set
         alu s1, s1, s1, #OP_ADD
         alu s1, s1, s14, #OP_ADD
         alu s1, s1, s8, #OP_ADD
-        alu s12, s12, s14, #OP_SUB
-        ptst p3, s0, #LE12, #PTST
+        alup(p3, 0, 5, s12, s12, s14)
         jmp #IF_NOT, #3, skd_s
         x18.and s8, s8, s4      ; (delay slot)
         alu s5, s6, s8, #OP_ADD ; (delay slot)

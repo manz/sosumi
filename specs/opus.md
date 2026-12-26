@@ -554,6 +554,181 @@ Mode 3 has 8,448 X and 8,832 + 640 Y words, so stereo, 120 ms packets and SILK n
 custom map: X up to 0x2000 cells plus entry 3, Y to 0x3F7F with the packet in the window.
 Until it is chosen, builds and tests run in mode 3, mono, a frame a slot.
 
+### Music image
+
+A second image from the same source for music (`zig build sm1` makes `opus_music.x17i`;
+dsp/opus_player.zig `Variant.music`, its hooks in lib/opus_music.sm): CELT only. libopus's
+music encodes (`-application audio`, 64, 96 and 128 kbps stereo, one track) are CELT
+throughout: fullband, 20 ms, one frame a packet, stereo (64 kbps: 31 of 19,564 packets
+super-wideband) (**MEASURED**, opusdec). A SILK or hybrid frame is silence of its length; the
+podcast image keeps every mode. The host picks the image per track (**OPEN**, chikuma).
+
+Stereo in those encodes (twin, the same track): intensity from band 15 (64k), 19 (96k), 20
+(128k), 168 frames at band 0; dual stereo in 684 frames (3.5%); so every stereo path of
+bands.zig runs. Per 20 ms frame against a mono 24 kbps CELT stream (mean, max), 128 kbps
+stereo takes 2.1x the products (45,194, 63,029), 3x the symbols (424, 796) and 6x the
+division steps (7,414, 14,456); the mono stream's 342,487 bundles mean (481,192 worst) put
+stereo at about 2.5 to 3.5 times that: the faster clock, not divider 3. X for two channels
+(synthesis memory, shapes, folding, tables) is about 11.8K words, past mode 3's 8,448: the
+custom map is `music_lines`: channel 1's X at 0x2800..0x36FF lies over SRAM that only the
+podcast image's SILK uses (as X or as Y) and over fact 1197's spare; none of it is on P's lanes.
+
+The image decodes stereo and mono CELT to interleaved stereo, bit-exact with the twin at two
+channels on every `celt_*` fixture (**MEASURED** in x17). Bundles
+a 20 ms packet: 64 kbps mean 713,042, worst 832,852; 128 kbps mean 900,953, worst 1,158,853;
+real music at 160 kbps mean 0.92 to 1.05 million, worst 1.38 million. The inverse MDCT is
+about 20% of it and no single routine passes 9%.
+
+On the device (chikuma rig, 2026-12-22, image bf43660a, sm1 divider 0 and 3) seven clips are
+bit-exact, both channels, every sample the capture held (**MEASURED**; shortframes: 352,800 of
+364,800 compared). Engine time a packet, mean / worst:
+
+| clip | divider 0, ms | divider 3, ms |
+|---|---|---|
+| stereo 96 kbps, 20 ms (2 clips) | 6.91 to 7.38 / 9.49 | 27.5 to 29.3 / 37.6 |
+| stereo 160 kbps, 20 ms (3 clips) | 8.71 to 9.96 / 12.61 | 34.6 to 39.5 / 50.0 |
+| mono, 10 ms | 2.56 / 3.23 | 10.2 / 10.6 |
+| 2.5 to 20 ms, mono and stereo | 2.54 / 6.89 | 10.1 / 27.5 |
+
+So stereo music plays in real time at divider 0, its worst packet at 63% of 20 ms, and not at
+divider 3.
+
+That image and the faster 43f42681 kept channel 1's X on P's lane tops (questions.md 56), and
+there it came back wrong now and then at divider 0, on sax160k (240,000 samples a run), always
+in channel 1 only (**MEASURED**, chikuma rig, 2026-12-22): 43f42681 in 8 of 58 runs, f562682d
+(lanes 0 to 2 only) in 1 of 20; bf43660a 0 of 23, 43f42681 at divider 1 0 of 21.
+
+Two loops reproduce it outside the decoder. First, comb_run's cross-fade loop `sm` (x17's copy,
+20,000 passes a run, divider 0): in place on lane 1 with its x load at q 6 mod 8, where the
+image has it, 45 bad passes in 3 runs; the other seven alignments none, one run each. With one
+nop after the load, or its stores in plain X, none in 2 runs each. On lane 3 it fails rarely, on
+lanes 0 and 2 it has not failed.
+
+The wrong spectrum words (channel 1's odd coefficients 768 to 799, lane 3) match a second
+loop, the stereo merge `mlr`, r and l + r in place on the lane (x17's copy, 20,000 passes a run,
+divider 0, **MEASURED**, chikuma rig, 2026-12-22). 43f42681 had it at q 7952, 0 mod 8, r on lane 3:
+
+| `mlr`'s start, q mod 8 | lane 3, bad passes a run | lane 1, bad passes a run |
+|---|---|---|
+| 0 | 909, 976, 1,024 (other data 1,451, 2,003) | 76 |
+| 4 | 493 | 3, 2, 0 |
+| the six others, one run each | 0 | 0 |
+
+In plain X it is clean in 3 runs. Every logged error is at an odd address, most a single bit. l - r,
+stored in plain X, is right, so the loads look right and the store to the lane is the likely
+fault; a bad read-back is not excluded (**INFERRED**). The decoder
+with only `mlr` moved was not run. The full rule is **OPEN**, and any edit can
+move a loop to a bad alignment, so no X goes on P's lanes; the map above has the same bundle
+counts in x17.
+
+With the map above (image c38b6696) the fault is gone: sax160k at divider 0, 60 runs of each image
+in turn, 0 runs wrong against 6 for 43f42681, all six in channel 1 (**MEASURED**, chikuma rig,
+2026-12-22). All seven clips are bit-exact on it at dividers 0 and 1, one run each
+(besides sax160k's 60, and 10 more of shortframes at divider 1), over their full length except
+shortframes (352,800 of 364,800 samples).
+Engine time a packet, mean / worst:
+
+| clip | divider 0, ms | divider 1, ms |
+|---|---|---|
+| sax160k | 7.96 / 9.19 | 15.8 / 18.2 |
+| electro160k | 7.32 / 9.49 | 14.5 / 18.9 |
+| chip160k | 7.06 / 10.2 | 14.0 / 19.2 |
+| electro96k | 6.17 / 7.69 | 12.3 / 15.3 |
+| rock96k | 5.81 / 7.53 | 11.6 / 15.0 |
+| mono_10ms | 2.24 / 2.34 | 4.46 / 4.74 |
+| shortframes | 2.14 / 6.08 | 4.24 / 12.1 |
+
+So on these clips every 20 ms packet decodes within 20 ms at divider 1 too, by 0.8 ms at the worst.
+
+Faster image (1fc707de): tw[0]'s points
+skip the twiddle product, SIG_SAT runs only when a block's exponent does not bound its output, music's
+de-emphasis adds nothing onto the slot, tighter copy, scale, rotation and merge loops. Bundles a
+packet, mean / worst, c38b6696 then this one:
+
+| clip | c38b6696 | 1fc707de |
+|---|---|---|
+| sax160k | 841,218 / 974,514 | 749,840 / 885,440 |
+| electro160k | 773,627 / 1,006,013 | 685,456 / 924,850 |
+| chip160k | 747,328 / 1,027,008 | 661,087 / 946,666 |
+| rock96k | 616,586 / 799,633 | 532,282 / 724,002 |
+
+`celt_stloud.pkts` (synthetic square waves, up to 2x full scale) tests the SIG_SAT rule: with it never
+armed, 68 of its 81 packets are wrong. Sizes: music 12,323 syllables, podcast 15,965 of 16,360.
+
+On the device (chikuma rig, 2026-12-23) 1fc707de is bit-exact on the seven clips and celt_stloud at
+dividers 0 and 1, one run each, on 60 more runs of sax160k and 20 more of mono_10ms at divider 0
+(**MEASURED**; c38b6696 in turn with it, the same counts, also 0 wrong). Engine time a packet, mean / worst:
+
+| clip | divider 0, ms | divider 1, ms |
+|---|---|---|
+| sax160k | 7.08 / 8.36 | 14.07 / 16.53 |
+| electro160k | 6.46 / 8.70 | 12.85 / 17.27 |
+| chip160k | 6.23 / 8.91 | 12.36 / 17.76 |
+| electro96k | 5.33 / 6.91 | 10.59 / 13.73 |
+| rock96k | 5.01 / 6.80 | 9.94 / 13.52 |
+| mono_10ms (20 later runs) | 1.93 / 2.65 | 3.85 / 6.10 |
+| shortframes | 1.91 / 5.21 | 3.79 / 10.38 |
+| celt_stloud | 5.97 / 7.30 | 11.88 / 14.48 |
+
+All of these ran at CPU level 0 (USB attached). On battery with the backlight off playback settles at
+CPU level 1, where the divider 0 the player asks for gives about 18.5 ns a bundle (fact 1199; chikuma,
+2026-12-23): the divider 1 column is the estimate for real use, worst 17.76 of 20 ms (**INFERRED**; no
+Opus run at level 1 yet).
+
+Two minutes of chip160k (its 125 packets looped 48 times) on a 7G on USB, level 0, divider 0, 2026-12-25:
+6,000 packets, mean 6.22 ms, worst 9.58, none over 23 ms; the feeder had 9 passes over 23 ms, cause not
+looked at (**MEASURED**). The worst is above the short run's 8.91, so at level 1 it would be about 19.2
+of 20 ms (**INFERRED**). The battery run is still to do.
+
+Rare single packets take 48 to 69 ms on either image (sax160k: 3 of 60 runs each), output still
+right: a stall outside the image is likely (**INFERRED**), its cause is **OPEN**. One such packet, 66 ms, in
+mono_10ms's first run did not come back in 20.
+
+The podcast image with the same changes (76a09bc7) is bit-exact at divider 0 in 20 runs each of
+trigger20s (packets about 285 to 469), celt, hybrid and silk_wb: mean 2.82, 2.69, 4.19, 2.79 ms;
+the usual worst of a run about 8.9, 5.7, 5.6, 4.18 ms, as 0c8cf054 on the last two (**MEASURED**).
+
+Wide-word images (1aa323d: music e0f9338b, podcast 92cd8af0): loads, stores, compares and pointer
+steps share a bundle with ALU work (x17 handbook 1007, 1894, 1953, 1965, 1968), CELT's split frames are
+addressed through R12, SILK's stability check runs on sums. Worst bundles a packet, 1fc707de's sources
+then these: chip160k 946,666 and 787,591, trigger20s 961,311 and 523,061. Sizes: music 11,975
+syllables, podcast 15,833 of 16,360.
+
+On the device (chikuma rig, 7G, level 0, 2026-12-26) no captured sample is wrong (**MEASURED**): the seven
+clips and celt_stloud at dividers 0 and 1, chip160k twice from one load, sax160k 20 more times at
+divider 0. The shortframes capture stops 3% before the clip's end. Engine time a packet, mean / worst:
+
+| clip | divider 0, ms | divider 1, ms |
+|---|---|---|
+| sax160k | 6.23 / 7.18 | 12.39 / 14.24 |
+| electro160k | 5.69 / 7.39 | 11.29 / 14.69 |
+| chip160k | 5.46 / 7.44 and 7.71 | 10.82 / 14.74 |
+| electro96k | 4.78 / 5.98 | 9.50 / 11.88 |
+| rock96k | 4.50 / 5.75 | 8.93 / 11.39 |
+| mono_10ms | 1.80 / 2.51 | 3.57 / 3.82 |
+| shortframes | 1.76 / 4.72 | 3.49 / 9.37 |
+| celt_stloud | 5.30 / 6.31 | 10.54 / 12.53 |
+
+One of the 20 sax160k runs had a worst packet of 8.14 ms. Two minutes of chip160k: 6,000 packets, mean 5.46 ms,
+worst 8.42, none over 23 ms, no underrun, so about 16.8 of 20 ms at level 1 (**INFERRED**; the battery run is
+still to do). Podcast at divider 0: trigger20s, celt, hybrid, silk_wb and eight windows (about 10%) of a
+five-minute episode, worst 5.43 ms; x17 decodes all 15,002 packets of that episode exactly.
+
+Never store s0 to clear a word: a Y store of it writes the last X word read << 8, cut to 16 bits, but
+right after some loads (x17 kit 735, **MEASURED**). An earlier build cleared the split's half flag so and
+decoded differently on every play.
+
+**OPEN**: twice (2026-12-22 and 2026-12-23) the iPod's soft reboot after a long series of test loads
+(about 197 the second time, c38b6696, 1fc707de and 76a09bc7 mixed) failed at the same boot step,
+with no panic text. Twenty reboots after shorter use booted. The cause, and any part of these images in it, is
+unknown.
+
+| | decoder pass syllables |
+|---|---|
+| podcast image (opus-slots) | 15,244 |
+| music image, mono CELT, SILK's leaves and code left out | 9,709 |
+| music image, stereo CELT | 11,630 |
+
 ### Twin and tests
 
 The oracle already computes at sm1's widths, so the twin is the oracle itself plus the
@@ -589,6 +764,18 @@ runs it on seven streams (silk_wb, silk_wb10, silk_wb60, modes.pkts's hybrid fra
 silk_nb, silk_mb, silk_dc; 490 calls) against the oracle: indices, pulses, the parameters, xq, the
 LPC and LTP state, out_buf, the resampler's state and all 48 kHz samples equal
 (**MEASURED** in x17).
+
+v0.2.0's image let some unstable LPC filters pass as stable: its limit in LPC_inverse_pred_gain was 256
+too high (Q24, 0.99975 is 16,773,022). On a 20 s podcast clip it is wrong on 19 packets in a row,
+451 to 469, by up to 1,899, in x17 and the same on the device (**MEASURED**, chikuma rig,
+2026-12-22, divider 0, one run). The corrected image 0c8cf054 is exact
+in x17 on the whole clip and on 5 minutes of the episode (15,002 packets). On the device at
+divider 0 it equals the reference on the clip's packets 282 to 520 (3 captures) and on 8 captures
+over the 5 minutes (1,477 packets), and the shipped image's output on celt, hybrid and silk_wb, 20
+runs each of 352,800 samples. Engine time a packet there, mean / worst ms: celt 3.01 / 6.11, hybrid
+4.50 / 5.95, silk_wb 2.78 / 4.18. Divider 0 is
+what chikuma's player asks for on an Opus track (chikuma, 2026-12-22); 3 runs a clip through that
+path are exact at the same times. Slower dividers are not measured on this image.
 
 Entry, `silk_decode()`: one 10 or 20 ms SILK frame.
 

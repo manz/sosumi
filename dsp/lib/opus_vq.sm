@@ -31,38 +31,29 @@
         callx(cl_udiv_sub)
         ldy s2, e6              ; (delay slot)
         ldy s12, e6             ; (delay slot)
-        alu s11, s1, s0, #OP_ADD ; n0
+        alui(s8, 0, OP_ADD, s11, s1, s0) ; n0; ryy
         lda A9, #XIY
-        ldi s8, #0              ; ryy
         ldi s9, #0              ; the mask
         ldi s10, #1             ; its next bit
-blk:    alu s6, s11, s0, #OP_ADD
-        ldi s7, #0
-in:     pk(s1, A9, s0, s0, s0, 0, s0, s0, 0, 0)
-        alu s6, s6, s14, #OP_SUB
-        alu s4, s6, s0, #OP_ADD
-        ptst p3, s0, #LE4, #PTST
+blk:    alui(s7, 0, OP_ADD, s4, s11, s0)
+in:     pkp(p3, 0, s1, A9, s0, s0, s0, s4, s4, s14, 5, 0, R0)
         jmp #IF_NOT, #3, in
         x18.mpy s2, s3, s1, s1  ; (delay slot)
         alu s7, s7, s2, #OP_ADD ; (delay slot)
-        alu s4, s7, s0, #OP_ADD
-        ptst p3, s0, #EQ4, #PTST ; no pulse in the block
+        alup(p3, 5, 0, s4, s7, s0) ; no pulse in the block
         jmp #3, #3, nb
         alu s8, s8, s7, #OP_ADD ; (delay slot)
         alu s12, s12, s14, #OP_SUB ; (delay slot)
         alu s9, s9, s10, #OP_ADD
-nb:     alu s4, s12, s0, #OP_ADD
-        ptst p3, s0, #LE4, #PTST
+nb:     alup(p3, 0, 0, s4, s12, s0)
         jmp #IF_NOT, #3, blk
         alu s10, s10, s10, #OP_ADD ; (delay slot)
         lde e6, #PV_CM          ; (delay slot) for the store after the loop; e6 is free in it
-        stk e6, s9
         ; k = ilog2(ryy) >> 1 (22 - norm), the energy to [2^14, 2^16) by 2 (k - 7)
         x01.norm s1, s8
         ldi s2, #22
-        alu s2, s2, s1, #OP_SUB
-        alu s12, s14, s2, #ASR
-        ldi s3, #7
+        alust(e6, s9, OP_SUB, s2, s2, s1)
+        alui(s3, 7, ASR, s12, s14, s2)
         alu s3, s12, s3, #OP_SUB
         alu s3, s3, s3, #OP_ADD
         callx(rsq_sub)
@@ -71,15 +62,13 @@ nb:     alu s4, s12, s0, #OP_ADD
         lde e6, #PV_G
         ldy s2, e6
         ldi s3, #-8
-        alu s2, s3, s2, #ASR
+        alue(e6, PV_XA, ASR, s2, s3, s2)
         x16.mul s10, s1, s2, #5 ; g = MULT16_16_P15(rsqrt, gain)
-        lde e6, #PV_XA
         ldy s3, e6
         amy(A10, s3)
-        lda A9, #XIY
         lde e6, #PV_N
         ldy s4, e6
-        alu s4, s4, s14, #OP_SUB ; n - 1: the words left after this one
+        alua(A9, XIY, OP_SUB, s4, s4, s14) ; n - 1: the words left after this one
 xl:     pk(s1, A9, s0, s0, s0, 0, s0, s0, 0, 0)
         x18.mpy s2, s3, s1, s10
         ptst p3, s0, #LE4, #PTST
@@ -137,10 +126,8 @@ done:
 ; MULT16_16_Q15(r, n) + r - 32768) (+ 1 when ONE is s14). s9 = n << 8, s10 = r. Uses s5, s11, s12.
 .macro rcp_step(ONE) {
         x16.mul s11, s10, s9, #1
-        alu s11, s11, s10, #OP_ADD
-        ldi s5, #-32768
-        alu s11, s11, s5, #OP_ADD
-        ldi s5, #-8
+        alui(s5, -32768, OP_ADD, s11, s11, s10)
+        alui(s5, -8, OP_ADD, s11, s11, s5)
         alu s12, s5, s10, #ASR
         x16.mul s11, s11, s12, #1
         alu s10, s10, s11, #OP_SUB
@@ -155,10 +142,8 @@ done:
 .macro pvq_rot() {
         yld(s1, PV_K)
         yld(s2, PV_N)
-        lde e6, #PV_SPR
-        alu s4, s1, s1, #OP_ADD
-        alu s4, s4, s2, #OP_SUB
-        ptst p3, s0, #LT4, #PTST ; 2k < n
+        alue(e6, PV_SPR, OP_ADD, s4, s1, s1)
+        alup(p3, 8, 5, s4, s4, s2) ; 2k < n
         jmp #IF_NOT, #3, out
         ldy s3, e6              ; (delay slot) spread
         alu s4, s3, s0, #OP_ADD ; (delay slot)
@@ -166,36 +151,28 @@ done:
         jmp #3, #3, out
         ldi s5, #-2             ; (delay slot)
         alu s4, s5, s3, #ASR    ; (delay slot) 4 spread
-        alu s4, s4, s3, #OP_ADD
-        ldi s5, #20
+        alui(s5, 20, OP_ADD, s4, s4, s3)
         alu s4, s5, s4, #OP_SUB ; factor 15, 10, 5
         x18.mpy s4, s5, s4, s1
-        alu s4, s4, s2, #OP_ADD ; b = n + factor k
-        ldi s5, #32767
+        alui(s5, 32767, OP_ADD, s4, s4, s2) ; b = n + factor k
         x18.mpy s6, s7, s5, s2  ; a = 32767 n
         x01.norm s7, s4
         ldi s5, #22
-        alu s7, s5, s7, #OP_SUB ; i = ilog2(b)
-        ldi s5, #15
+        alui(s5, 15, OP_SUB, s7, s5, s7) ; i = ilog2(b)
         alu s5, s7, s5, #OP_SUB
-        alu s8, s5, s4, #ASR
-        ldi s5, #-32768
-        alu s8, s8, s5, #OP_ADD ; n = b normalised - 32768
-        ldi s5, #-8
-        alu s9, s5, s8, #ASR
-        ldi s10, #-15420
+        alui(s5, -32768, ASR, s8, s5, s4)
+        alui(s5, -8, OP_ADD, s8, s8, s5) ; n = b normalised - 32768
+        alui(s10, -15420, ASR, s9, s5, s8)
         x16.mul s10, s10, s9, #1
         ldi s5, #30840
         alu s10, s10, s5, #OP_ADD ; r
         rcp_step(s0)
         rcp_step(s14)
         ldi s5, #-6
-        alu s12, s5, s10, #ASR
+        alui(s5, 2, ASR, s12, s5, s10)
         x16.mul s12, s6, s12, #1 ; a r >> 17
-        ldi s5, #2
         alu s5, s7, s5, #OP_SUB
-        alu s12, s5, s12, #ASR  ; gain = a r >> (15 + i)
-        ldi s5, #-8
+        alui(s5, -8, ASR, s12, s5, s12) ; gain = a r >> (15 + i)
         alu s13, s5, s12, #ASR
         x16.mul s1, s12, s13, #1
         alu s1, s14, s1, #ASR   ; theta
@@ -219,8 +196,7 @@ done:
         jmp #3, #3, s2d
         ldi s6, #0              ; (delay slot)
         ldi s8, #2              ; (delay slot)
-        ldi s6, #1
-        alu s8, s8, s3, #ASR    ; B >> 2
+        alui(s6, 1, ASR, s8, s8, s3) ; B >> 2
 s2l:    x18.mpy s7, s5, s6, s6
         alu s7, s7, s6, #OP_ADD
         x18.mpy s7, s5, s7, s3

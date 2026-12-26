@@ -2,6 +2,7 @@
 //! 0x40 (x17 handbook §11), so 16128 syllables (docs/aac-mode0.md).
 const std = @import("std");
 const h = @import("../harness.zig");
+const report = @import("stats.zig").report;
 
 const budget = 0x4000 - 4 * 0x40;
 
@@ -40,9 +41,10 @@ test "opus_packet fits program memory" {
     const gpa = std.testing.allocator;
     var src: std.Io.Writer.Allocating = .init(gpa);
     defer src.deinit();
-    try @import("../opus_player.zig").program(&src.writer, "lib");
+    try @import("../opus_player.zig").program(&src.writer, "lib", .podcast);
     const prog = try h.assemble(gpa, src.written());
     defer gpa.free(prog);
+    report("opus podcast image: {d} syllables\n", .{prog.len});
     std.testing.expect(prog.len <= @import("../opus_player.zig").budget) catch |e| {
         std.log.err("opus_packet: {d} syllables", .{prog.len});
         return e;

@@ -11,7 +11,7 @@ const testing = std.testing;
 fn assembleProgram(gpa: std.mem.Allocator) ![]u32 {
     var src: std.Io.Writer.Allocating = .init(gpa);
     defer src.deinit();
-    try player.program(&src.writer, "lib");
+    try player.program(&src.writer, "lib", .podcast);
     return h.assemble(gpa, src.written());
 }
 
@@ -86,12 +86,16 @@ test "opus_packet reads no word that the init pass and the host leave unset" {
     // Y word the program reads must be set by the init pass (stage), the host or the program,
     // from each clip's first packet on
     const gpa = testing.allocator;
-    const prog = try assembleProgram(gpa);
+    inline for (.{ player.Variant.podcast, player.Variant.music }) |v| try unsetReads(gpa, v);
+}
+
+fn unsetReads(gpa: std.mem.Allocator, v: player.Variant) !void {
+    const prog = try player.variantSites(gpa, v, null);
     defer gpa.free(prog);
     inline for (.{ "modes.pkts", "silk_nb.pkts", "celt_lm0.pkts" }) |file| {
-        var st: h.emu.State = .{ .map = player.monoTable() };
+        var st: h.emu.State = .{ .map = player.tableFor(v) };
         defer st.deinit(gpa);
-        try player.stage(&st, gpa);
+        try player.stageFor(&st, gpa, v);
         try h.putY(&st, gpa, map.at("OPUS_ON"), 0);
         for (0..2) |k| try h.putY(&st, gpa, map.at("RING_E") + @as(u32, @intCast(k)), 0);
         try st.hostPutY(gpa, map.at("HOST_ST"), 0); // the host's status word
@@ -101,7 +105,7 @@ test "opus_packet reads no word that the init pass and the host leave unset" {
         defer gpa.free(pkts);
         for (pkts[0..@min(pkts.len, 40)]) |p| _ = try run(gpa, &st, prog, p);
         testing.expect(unset.x == 0 and unset.y == 0) catch |e| {
-            std.debug.print("{s}: unset reads X {d} (first {?x}), Y {d} (first {?x})\n", .{ file, unset.x, unset.first_x, unset.y, unset.first_y });
+            std.debug.print("{s} {s}: unset reads X {d} (first {?x}), Y {d} (first {?x})\n", .{ @tagName(v), file, unset.x, unset.first_x, unset.y, unset.first_y });
             return e;
         };
     }
@@ -169,7 +173,7 @@ test "no x03.acp on A0 runs right after a head immediate (fact 1206)" {
     const gpa = testing.allocator;
     var src: std.Io.Writer.Allocating = .init(gpa);
     defer src.deinit();
-    try player.program(&src.writer, "lib");
+    try player.program(&src.writer, "lib", .podcast);
     var sites: std.ArrayList(h.Site) = .empty;
     defer sites.deinit(gpa);
     const prog = try h.assembleSites(gpa, src.written(), &sites);

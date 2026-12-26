@@ -1,0 +1,101 @@
+; The podcast image's variant hooks (dsp/opus_player.zig, Variant.podcast): mono out.
+
+; De-emphasis's output step (opus_syn.sm syn_deemph): mono, x17.styi's own.
+.macro syn_ostep() {
+}
+
+; CELT's stereo steps (lib/opus_music.sm): none, mono frames only. Where mono's own code sits
+; there, it is here: the allocation's floor (8 for one channel), its "8 or 0".
+.macro st_front(L) {
+}
+.macro st_coarse0() {
+}
+.macro st_coarse(L) {
+}
+.macro eb_ch(L, B, F) {
+}
+.macro st_bl() {
+}
+.macro st_caps_row() {
+}
+.macro st_xc(r, t) {
+}
+.macro st_shp(r) {
+}
+.macro st_shn(r) {
+}
+.macro al_flr(r) {
+        ldi r, #8
+}
+.macro al_flr16(r) {
+        ldi r, #16
+}
+.macro al_f8(d, v) {
+        ldi s5, #-3
+        alu d, s5, v, #ASR
+}
+.macro al_rsv() {
+}
+.macro al_stereo() {
+}
+.macro al_skrsv() {
+}
+.macro al_den() {
+        alu s2, s11, s0, #OP_ADD ; n
+}
+
+; De-emphasis's sum with the word there (hybrid: SILK's samples), both saturated; music has none.
+.macro syn_oadd() {
+        ldy s4, e7
+        x18.and s4, s4, s7      ; o, or 0
+        alu s3, s8, s3, #ASRRS
+        alu s3, s6, s3, #ASR
+        alu s3, s3, s4, #OP_ADD
+}
+
+; quant_all_bands' stereo steps (lib/opus_music.sm): none. quant_band's gain is Q15 one.
+.macro qb_g() {
+        ldi s3, #32767
+}
+.macro st_thoff() {
+}
+.macro st_thn2() {
+}
+.macro st_thqn() {
+}
+.macro st_thpdf(L) {
+}
+.macro st_thinv() {
+}
+.macro st_fs() {
+}
+.macro st_ycm() {
+}
+.macro st_ycm0() {
+}
+.macro st_band0() {
+}
+.macro st_band1(L) {
+}
+
+; anti_collapse's and denormalise's channel: X:XS, its energies and masks; mono's history is
+; the larger of both channels'.
+.macro ch_base(r) {
+        ldi r, #XS
+}
+.macro ch_x(r) {
+        ldi r, #XS
+}
+.macro ch_cm(r) {
+        ldi r, #CB_CM - 1
+}
+.macro ch_eb(d) {
+        xat(d, EB_OLD, s15)
+}
+.macro ac_hist() {
+        ac_mono()
+}
+.macro ac_next(L) {
+}
+.macro st_post(L) {
+}

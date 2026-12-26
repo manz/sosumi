@@ -1,0 +1,1254 @@
+; The music image's variant code (dsp/opus_player.zig, Variant.music; main code
+; lib/opus_mmain.sm): CELT frames into an interleaved stereo slot, channel 1's state in the
+; music map's X2S, X2NORM, DM2 (lib/opus_map.sm).
+
+; De-emphasis's output step (opus_syn.sm syn_deemph): two words a sample, the channel's
+; Y:SV_OUT one below its first.
+.macro syn_ostep() {
+        x18.eagu e7, e7, #AGU_INC
+}
+
+.macro syn_oadd() {
+}
+
+; CELT's stereo steps (RFC 6716 4.3; ref/opus/celt/decoder.zig, energy.zig, rate.zig with c
+; = 2), on the frame's coded channels Y:CL_C (CL_C1 = 1 - C, CL_AF = C << 3; the music main
+; sets them a packet). Channel 1's energies at X:EB_OLD + 21.
+
+; celt_front: a stereo frame keeps each channel's old energies (only mono takes the larger);
+; on to L with celt_front's two slot bundles.
+.macro st_front(L) {
+        yld(s4, CL_C)
+        alu s4, s4, s14, #OP_SUB
+        ptst p3, s0, #EQ4, #PTST
+        jmp #IF_NOT, #3, L
+        lde e7, #CL_SIL         ; (delay slot)
+        ldi s3, #0              ; (delay slot)
+}
+
+; celt_coarse: channel 1's predictor (X:CL_PREV2, swapped with CL_PREV between channels) and
+; Y:CL_CH from 0 (s3 = 0).
+.macro st_coarse0() {
+        xput(CL_PREV2, s3)
+        ys(CL_CH)
+}
+
+; celt_coarse after a band's channel (s9 its predictor, A3 at CL_PREV): a stereo frame's channel
+; 0 goes on to channel 1 of the same band at L (A7 + 21); channel 1 comes back to channel 0's
+; band for cb_nextx. Leaves A3, s9 = CL_PREV and its word for cb_nextx's slot store.
+.macro st_coarse(L) {
+        stx A3, s9
+        yld(s4, CL_C)
+        alu s4, s4, s14, #OP_SUB
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, cm          ; mono
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        xget(s1, CL_PREV2)      ; the other channel's predictor in, this one's out
+        stx A3, s9
+        xput(CL_PREV, s1)
+        yld(s1, CL_CH)
+        alu s3, s14, s1, #OP_SUB
+        stk e6, s3              ; CL_CH = 1 - CL_CH
+        alu s4, s3, s0, #OP_ADD
+        ptst p3, s0, #EQ4, #PTST
+        jmp #IF_NOT, #3, L      ; on to channel 1
+        x03.agu A7, A7, #21, #0, A0 ; (delay slot)
+        nop()                   ; (delay slot)
+        ldi s3, #EB_OLD         ; back to channel 0 (x03.agu's negative steps leave A7's range)
+        alu s3, s3, s15, #OP_ADD
+        amy(A7, s3)
+cm:     xget(s9, CL_PREV)
+}
+
+; The fine and final energies' step between a band's channels: from channel 0, A7 += 21,
+; Y:CL_CH = 1, s6 = Y:[F + s15], on to L; from channel 1, A7 = X:B + s15, CL_CH = 0, on past
+; it. Mono: on past it. Uses s3, s4, s6, s7, s13, e6, p3.
+.macro eb_ch(L, B, F) {
+        yld(s4, CL_C)
+        alu s4, s4, s14, #OP_SUB
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, ebm         ; mono
+        yld(s4, CL_CH)          ; (delay slots)
+        alu s3, s14, s4, #OP_SUB
+        stk e6, s3
+        ptst p3, s0, #EQ4, #PTST
+        jmp #IF_NOT, #3, eb1
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        cb_at(F)
+        jmp #ALWAYS, #0, L
+        ldy s6, e6              ; (delay slot)
+        x03.agu A7, A7, #21, #0, A0 ; (delay slot)
+eb1:    ldi s3, #B
+        alu s3, s3, s15, #OP_ADD
+        amy(A7, s3)
+ebm:
+}
+
+; celt_final: s4 = bits left - (C - 1), so that LE4 asks for fewer than C. Uses s5.
+.macro st_bl() {
+        yld(s5, CL_C1)
+        alu s4, s4, s5, #OP_ADD
+}
+
+; celt_caps: cache_caps' row 21 (2 lm + C - 1) in s9. Uses s2, s4, s5.
+.macro st_caps_row() {
+        yld(s2, CL_C)
+        alui(s4, 21, OP_SUB, s2, s2, s14)
+        x18.mpy s2, s5, s2, s4
+        alu s9, s9, s2, #OP_ADD
+}
+
+; r = C r. Uses t, e6.
+.macro st_xc(r, t) {
+        yld(t, CL_C1)
+        alu r, t, r, #ASR
+}
+
+; A shift count r += C - 1 (st_shp) or -= C - 1 (st_shn). Uses s5, e6.
+.macro st_shp(r) {
+        yld(s5, CL_C1)
+        alu r, r, s5, #OP_SUB
+}
+.macro st_shn(r) {
+        yld(s5, CL_C1)
+        alu r, r, s5, #OP_ADD
+}
+
+; The allocation's floor C << 3 (al_flr), that + 8 (al_flr16, uses s2), and d = the floor when
+; v = 1, 0 when v = 0 (al_f8, uses s5).
+.macro al_flr(r) {
+        yld(r, CL_AF)
+}
+.macro al_flr16(r) {
+        yld(r, CL_AF)
+        ldi s2, #8
+        alu r, r, s2, #OP_ADD
+}
+.macro al_f8(d, v) {
+        alu v, s0, v, #OP_SUB
+        yld(s5, CL_AF)
+        x18.and d, v, s5
+}
+
+; The intensity and dual-stereo reserves (rate.zig compute): Y:CL_IRSV, CL_DRSV, out of
+; X:XC_TOTAL.
+.macro al_rsv() {
+        ; log2_frac_table[end - start] when it fits, then 8 when 8 are left
+        ldi s3, #0
+        ys(CL_IRSV)
+        ys(CL_DRSV)
+        yld(s4, CL_C1)
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, rsvd        ; mono
+        ldy s5, e10             ; (delay slot)
+        ldy s6, e9              ; (delay slot)
+        alui(s6, YM_L2F - 1, OP_SUB, s5, s5, s6)
+        alu s5, s5, s6, #OP_ADD
+        ealu e6, s5, #1, #5
+        ldy s5, e6
+        xget(s7, XC_TOTAL)
+        alu s4, s7, s5, #OP_SUB
+        ptst p3, s0, #LT4, #PTST ; more than total: none
+        jmp #3, #3, rsvd
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        alu s7, s4, s0, #OP_ADD
+        alu s3, s5, s0, #OP_ADD
+        ys(CL_IRSV)
+        ldi s5, #8
+        alu s4, s7, s5, #OP_SUB
+        al_ge0()
+        ldi s5, #-3
+        alu s3, s5, s4, #ASR
+        ys(CL_DRSV)
+        alu s7, s7, s3, #OP_SUB
+        xput(XC_TOTAL, s7)
+rsvd:
+}
+
+; The skip loop's skipped band (s6 its bits, s9 its floor): a nonzero intensity reserve
+; becomes log2_frac_table[j - start], psum giving back the old (s6) and taking the new (s9).
+.macro al_skrsv() {
+        yld(s4, CL_IRSV)
+        alu s6, s6, s4, #OP_ADD
+        ptst p3, s0, #LE4, #PTST
+        jmp #3, #3, skn
+        ldy s5, e9              ; (delay slot)
+        alu s5, s15, s5, #OP_SUB ; (delay slot) j - start
+        ldi s7, #YM_L2F - 1
+        alu s5, s5, s7, #OP_ADD
+        ealu e6, s5, #1, #5
+        ldy s4, e6
+        lde e6, #CL_IRSV
+        stk e6, s4
+skn:    alu s9, s9, s4, #OP_ADD
+}
+
+; The stereo parameters: intensity = start + ec_dec_uint(coded + 1 - start) while its reserve
+; is left, else 0; at intensity <= start the dual-stereo reserve goes back to total;
+; dual_stereo one bit while its reserve is left.
+.macro al_stereo() {
+        ldi s3, #0
+        yld(s4, CL_IRSV)
+        ptst p3, s0, #LE4, #PTST
+        jmp #3, #3, ino
+        ys(CL_INT)              ; (delay slots) 0
+        yld(s7, CL_CODED)
+        ldy s5, e9
+        alu s7, s7, s5, #OP_SUB ; ft - 1 = coded - start
+        callx(rd_uint_sub)
+        ldi s6, #0              ; (delay slot)
+        nop()                   ; (delay slot)
+        ldy s5, e9
+        alu s3, s2, s5, #OP_ADD
+        ys(CL_INT)
+ino:    ldy s5, e9
+        alu s4, s3, s5, #OP_SUB
+        ptst p3, s0, #LE4, #PTST ; intensity <= start
+        jmp #IF_NOT, #3, idk
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        yld(s3, CL_DRSV)
+        xget(s4, XC_TOTAL)
+        alui(s3, 0, OP_ADD, s4, s4, s3)
+        stx A3, s4
+        ys(CL_DRSV)
+idk:    ldi s3, #0
+        yld(s4, CL_DRSV)
+        ptst p3, s0, #LE4, #PTST
+        jmp #3, #3, dno
+        ys(CL_DUAL)             ; (delay slots) 0
+        callx(rd_logp_sub)
+        ldi s6, #1              ; (delay slot)
+        nop()                   ; (delay slot)
+        alu s3, s1, s0, #OP_ADD
+        ys(CL_DUAL)
+dno:
+}
+
+; al_fine's den: s2 = n, s11 = C n, + 1 for a jointly coded band of n > 2 below the intensity
+; band.
+.macro al_den() {
+        alu s2, s11, s0, #OP_ADD ; n
+        yld(s4, CL_C1)
+        alu s11, s4, s11, #ASR  ; C n
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, dnn          ; mono
+        ldi s5, #2              ; (delay slot)
+        alu s4, s2, s5, #OP_SUB ; (delay slot) n - 2
+        ptst p3, s0, #LE4, #PTST
+        jmp #3, #3, dnn
+        yld(s4, CL_DUAL)        ; (delay slots)
+        ptst p3, s0, #EQ4, #PTST
+        jmp #IF_NOT, #3, dnn
+        yld(s4, CL_INT)         ; (delay slots)
+        alu s4, s15, s4, #OP_SUB
+        ptst p3, s0, #LT4, #PTST
+        jmp #IF_NOT, #3, dnn
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        alu s11, s11, s14, #OP_ADD ; den
+dnn:
+}
+
+; quant_all_bands' stereo steps (ref/opus/celt/bands.zig quantAll, quantBandStereo,
+; computeTheta with stereo, stereoMerge; RFC 6716 4.3.4.3-4.3.4.4). celt_bands' one qb_band
+; runs a band's jobs: Y:YB_JOB says what its return does next (0: the band is done; 1, 6: dual
+; stereo's x then y; 2, 7: N = 1's x then y; 3: N = 2's one; 4, 5: mid then side or side then
+; mid, 8: their merge).
+
+; quant_band's gain: Y:YB_G (Q15 one, or the side's).
+.macro qb_g() {
+        yld(s3, YB_G)
+}
+
+; compute_theta with stereo (Y:YB_STH; YB_TH2 for N = 2, YB_STEP for N > 2): offset's 16 for
+; N = 2 (s2, less 12 more), its 2N - 2 (s10), qn = 1 from the intensity band (s3, s15 the band),
+; the step pdf (on to L with s3 = the angle's index), the inv bit when qn = 1.
+.macro st_thoff() {
+        yld(s4, YB_TH2)
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, to
+        ldi s4, #12             ; (delay slot)
+        nop()                   ; (delay slot)
+        alu s2, s2, s4, #OP_SUB
+to:
+}
+.macro st_thn2() {
+        yld(s4, YB_TH2)
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, tn
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        alu s10, s10, s14, #OP_SUB
+tn:
+}
+.macro st_thqn() {
+        yld(s4, YB_STH)
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, tq
+        yld(s4, CL_INT)         ; (delay slots)
+        alu s4, s15, s4, #OP_SUB
+        ptst p3, s0, #LT4, #PTST
+        jmp #3, #3, tq
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        ldi s3, #1
+tq:
+}
+; the step pdf, s7 = qn: x0 = qn / 2, ft = 3 (x0 + 1) + x0; fs below 3 (x0 + 1) is x = fs / 3
+; ([3x, 3x + 3)), else x = fs - 2 (x0 + 1) ([fs, fs + 1)).
+.macro st_thpdf(L) {
+        yld(s4, YB_STEP)
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, tp
+        alu s9, s14, s7, #ASR   ; (delay slot) x0
+        alu s2, s9, s14, #OP_ADD ; (delay slot)
+        alu s3, s2, s0, #OP_ADD
+        ys(YM_T)                ; x0 + 1
+        ldi s3, #3
+        x18.mpy s2, s0, s2, s3  ; 3 (x0 + 1)
+        alu s6, s2, s9, #OP_ADD ; ft
+        alu s3, s2, s0, #OP_ADD
+        ys(YB_T1)
+        alu s3, s6, s0, #OP_ADD
+        callx(rd_dec_sub)
+        ys(QT_FT)               ; (delay slots)
+        yld(s2, YB_T1)
+        alu s4, s1, s2, #OP_SUB
+        ptst p3, s0, #LT4, #PTST
+        jmp #IF_NOT, #3, tph
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        callx(cl_udiv_sub)
+        ldi s2, #3              ; (delay slot)
+        nop()                   ; (delay slot)
+        alu s3, s1, s0, #OP_ADD ; x
+        ys(YB_T2)
+        alu s6, s3, s3, #OP_ADD
+        alui(s7, 3, OP_ADD, s6, s6, s3) ; fl = 3x
+        jmp #ALWAYS, #0, tpu
+        alu s7, s6, s7, #OP_ADD ; (delay slot) fh
+        nop()                   ; (delay slot)
+tph:    alu s6, s1, s0, #OP_ADD ; fl = fs
+        alu s7, s1, s14, #OP_ADD
+        yld(s2, YM_T)
+        alu s2, s2, s2, #OP_ADD
+        alu s3, s1, s2, #OP_SUB ; x = fs - 2 (x0 + 1)
+        ys(YB_T2)
+tpu:    callx(rd_upd_sub)
+        yld(s8, QT_FT)          ; (delay slots)
+        yld(s3, YB_T2)
+        jmp #ALWAYS, #0, L
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+tp:
+}
+.macro st_thinv() {
+        yld(s4, YB_STH)
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, ti
+        yld(s4, QT_QN)          ; (delay slots)
+        alu s4, s4, s14, #OP_SUB
+        ptst p3, s0, #EQ4, #PTST
+        jmp #IF_NOT, #3, ti
+        yld(s4, QP_BITS)        ; (delay slots)
+        ldi s5, #16
+        alu s4, s4, s5, #OP_SUB
+        ptst p3, s0, #LE4, #PTST
+        jmp #3, #3, ti
+        xget(s4, XQ_REM)        ; (delay slots: its lda, dld)
+        alu s4, s4, s5, #OP_SUB
+        ptst p3, s0, #LE4, #PTST
+        jmp #3, #3, ti
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        callx(rd_logp_sub)
+        ldi s6, #2              ; (delay slot)
+        nop()                   ; (delay slot)
+        alu s3, s1, s0, #OP_ADD
+        ys(YB_INV)
+ti:
+}
+
+; fold_start (s9) for st_ycm.
+.macro st_fs() {
+        lde e6, #YB_FS
+        stk e6, s9
+}
+; y_cm: channel 1's masks over the folded bands, fold_start .. fold_end (s12) - 1.
+.macro st_ycm() {
+        yld(s4, CL_C1)
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, yx
+        yld(s9, YB_FS)          ; (delay slots)
+        ldi s3, #0
+yl:     ldi s1, #CB_CM2 - 1
+        alu s1, s1, s9, #OP_ADD
+        ealu e6, s1, #1, #5
+        ldy s1, e6
+        x18.or s3, s3, s1
+        alu s9, s9, s14, #OP_ADD
+        alu s4, s9, s12, #OP_SUB
+        ptst p3, s0, #LT4, #PTST
+        jmp #3, #3, yl
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        ys(YB_YCM)
+yx:
+}
+; y_cm without a lowband: the full mask (s3).
+.macro st_ycm0() {
+        ys(YB_YCM)
+}
+
+; The side's job: channel 1's X, sbits s3, no lowband, lowband_out or scratch, the side's gain,
+; fill >> B.
+.macro st_side() {
+        ys(QB_BITS)
+        yld(s3, YB_LO)
+        ldi s1, #X2S - XS
+        alu s3, s3, s1, #OP_ADD
+        ys(QB_LO)
+        ldi s3, #-1
+        ys(QB_LB)
+        ys(QB_OUT)
+        ys(QB_SCR)
+        yld(s3, YB_SIDE)
+        ys(YB_G)
+        yld(s3, YB_SF)
+        ys(QB_FILL)
+}
+
+; A band before its first job (s15 the band): mono frames run quant_band as mono. Stereo saves
+; the band's arguments, ends dual stereo at the intensity band (norm = (norm + norm2) / 2 below
+; it), and sets up dual's x, N = 1's x, or compute_theta's split: N = 2's one job or the first
+; of mid and side.
+.macro st_band0() {
+        ldi s3, #32767
+        ys(YB_G)
+        ldi s3, #0
+        ys(YB_JOB)
+        yld(s4, CL_C1)
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, sbx         ; mono
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        yld(s3, QB_LB)
+        ys(YB_LBX)
+        yld(s3, QB_OUT)
+        ys(YB_OUTX)
+        yld(s3, QB_SCR)
+        ys(YB_SCRX)
+        yld(s3, QB_LO)
+        ys(YB_LO)
+        yld(s3, QB_BITS)
+        ys(YB_BAND)
+        yld(s4, CL_DUAL)
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, sbj
+        yld(s4, CL_INT)         ; (delay slots)
+        alu s4, s15, s4, #OP_SUB
+        ptst p3, s0, #EQ4, #PTST
+        jmp #IF_NOT, #3, sbd
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        ldi s3, #0
+        ys(CL_DUAL)
+        yld(s12, QB_LO)
+        ldi s1, #XS
+        alu s12, s12, s1, #OP_SUB
+        yld(s1, QB_NOFF)
+        alu s12, s12, s1, #OP_SUB ; the band's place in norm
+        lda A9, #XNORM
+        lda A10, #X2NORM
+        alu s4, s12, s0, #OP_ADD
+        ptst p3, s0, #LE4, #PTST
+        jmp #3, #3, sbj
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+avg:    dld s1, A9, s0, e15
+        dld s2, A10, s0, e15
+        alu s1, s1, s2, #OP_ADD
+        alu s1, s14, s1, #ASR
+        stx A9, s1
+        x03.agu A9, A9, #1, #0, A0
+        x03.agu A10, A10, #1, #0, A0
+        alu s12, s12, s14, #OP_SUB
+        ptst p3, s0, #LE12, #PTST
+        jmp #IF_NOT, #3, avg
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        jmp #ALWAYS, #0, sbj
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+sbd:    ; dual stereo: x, then y, b / 2 each
+        yld(s3, QB_BITS)
+        alu s3, s14, s3, #ASR
+        ys(QB_BITS)
+        ys(YB_MB)
+        ldi s3, #1
+        jmp #ALWAYS, #0, sbx
+        ys(YB_JOB)              ; (delay slots)
+sbj:    ; jointly: fill = x_cm | y_cm
+        yld(s1, QB_FILL)
+        yld(s2, YB_YCM)
+        x18.or s3, s1, s2
+        ys(QB_FILL)
+        ys(YB_FILL0)
+        ytst(QB_N, 1)
+        ptst p3, s0, #EQ4, #PTST
+        jmp #IF_NOT, #3, sbt
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        ldi s3, #2
+        jmp #ALWAYS, #0, sbx
+        ys(YB_JOB)              ; (delay slots)
+sbt:    ; compute_theta on a frame at YQS: n = N, B = B0, LM, uniform for N = 2
+        rimm R12, #YQS
+        yld(s1, QB_N)
+        fput(F_N2, s1)
+        yld(s1, QB_B0)
+        fput(F_B2, s1)
+        yld(s1, CL_LM)
+        fput(F_LM2, s1)
+        ldi s1, #1
+        fput(F_SH, s1)
+        yld(s1, QB_FILL)
+        fput(F_FILL, s1)
+        yld(s3, QB_BITS)
+        ys(QP_BITS)
+        ldi s3, #0
+        ys(YB_INV)
+        ys(YB_TH2)
+        ys(YB_STEP)
+        ldi s3, #1
+        ys(YB_STH)
+        ytst(QB_N, 2)
+        ptst p3, s0, #EQ4, #PTST
+        jmp #IF_NOT, #3, sb3
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        jmp #ALWAYS, #0, sbq
+        ys(YB_TH2)              ; (delay slots)
+sb3:    ys(YB_STEP)
+sbq:    qb_theta()
+        ldi s3, #0
+        ys(YB_STH)
+        ys(YB_TH2)
+        ys(YB_STEP)
+        yld(s15, QB_I)
+        yld(s3, QT_ITH)
+        ys(YB_ITH)
+        yld(s3, QT_MID)
+        ys(YB_MID)
+        yld(s3, QT_SIDE)
+        ys(YB_SIDE)
+        ytst(QB_N, 2)
+        ptst p3, s0, #EQ4, #PTST
+        jmp #IF_NOT, #3, sbg
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        ; N = 2: sbits = 8 unless itheta is 0 or 16384, mbits = b - sbits
+        yld(s6, YB_ITH)
+        alui(s5, 0, OP_ADD, s4, s6, s0)
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, n2s
+        ldi s3, #16384          ; (delay slot)
+        alu s4, s6, s3, #OP_SUB ; (delay slot)
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, n2s
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        ldi s5, #8
+n2s:    yld(s1, QP_BITS)
+        alu s3, s1, s5, #OP_SUB
+        ys(QB_BITS)
+        xget(s2, XQ_REM)        ; remaining_bits -= qalloc + sbits
+        yld(s3, QT_QAL)
+        alu s2, s2, s3, #OP_SUB
+        alui(s3, 8192, OP_SUB, s2, s2, s5) ; c = itheta > 8192
+        stx A3, s2
+        alu s4, s6, s3, #OP_SUB
+        ptst p3, s0, #LE4, #PTST
+        jmp #3, #3, n2o
+        ldi s3, #0              ; (delay slot)
+        nop()                   ; (delay slot)
+        ldi s3, #1
+n2o:    ys(YB_ORD)
+        alui(s1, 0, OP_ADD, s4, s5, s0) ; the sign bit when sbits
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, n2g
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        callx(rd_bits_sub)
+        ldi s6, #1              ; (delay slot)
+        nop()                   ; (delay slot)
+n2g:    alu s3, s1, s0, #OP_ADD
+        ys(YB_SB)
+        yld(s3, YB_FILL0)       ; quant_band(x2, mbits, ..., orig_fill): x2 = c ? y : x
+        ys(QB_FILL)
+        yld(s4, YB_ORD)
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, n2x
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        yld(s3, YB_LO)
+        ldi s1, #X2S - XS
+        alu s3, s3, s1, #OP_ADD
+        ys(QB_LO)
+n2x:    ldi s3, #3
+        jmp #ALWAYS, #0, sbx
+        ys(YB_JOB)              ; (delay slots)
+sbg:    ; mbits = max(0, min(b, (b - delta) / 2)), sbits = b - mbits
+        yld(s2, QP_BITS)
+        yld(s1, QT_DLT)
+        alui(s4, 23, OP_SUB, s3, s2, s1)
+        alu s4, s4, s3, #ASR
+        alu s3, s3, s4, #OP_SUB
+        alu s3, s14, s3, #ASR   ; trunc (b - delta) / 2
+        smn(s3, s2)
+        relu(s3)
+        alu s5, s2, s3, #OP_SUB
+        ys(YB_MB)
+        alu s3, s5, s0, #OP_ADD
+        ys(YB_SB)
+        xget(s1, XQ_REM)        ; remaining_bits -= qalloc; rebalance's start
+        yld(s2, QT_QAL)
+        alu s1, s1, s2, #OP_SUB
+        stx A3, s1
+        alu s3, s1, s0, #OP_ADD
+        ys(YB_RB)
+        fget(s1, F_FILL)
+        alu s3, s1, s0, #OP_ADD
+        ys(YB_MF)
+        yld(s2, QB_B0)
+        alu s3, s2, s1, #ASR
+        ys(YB_SF)
+        yld(s1, YB_MB)
+        yld(s2, YB_SB)
+        alu s4, s1, s2, #OP_SUB
+        ptst p3, s0, #LT4, #PTST
+        jmp #3, #3, sbs
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        alu s3, s1, s0, #OP_ADD ; mid first
+        ys(QB_BITS)
+        yld(s3, YB_MF)
+        ys(QB_FILL)
+        ldi s3, #4
+        jmp #ALWAYS, #0, sbx
+        ys(YB_JOB)              ; (delay slots)
+sbs:    alu s3, s2, s0, #OP_ADD ; side first
+        st_side()
+        ldi s3, #5
+        ys(YB_JOB)
+sbx:
+}
+
+; After a job: the band's next job (on to L), or its end: x_cm in QB_CM, y_cm into Y:CB_CM2.
+.macro st_band1(L) {
+        yld(s4, YB_JOB)
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, bx
+        alu s4, s4, s14, #OP_SUB ; (delay slot)
+        ptst p3, s0, #EQ4, #PTST ; (delay slot)
+        jmp #3, #3, j1
+        ldi s5, #1              ; (delay slots)
+        alu s4, s4, s5, #OP_SUB
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, j2
+        alu s4, s4, s5, #OP_SUB ; (delay slot)
+        nop()                   ; (delay slot)
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, j3
+        alu s4, s4, s5, #OP_SUB ; (delay slot)
+        nop()                   ; (delay slot)
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, j4
+        alu s4, s4, s5, #OP_SUB ; (delay slot)
+        nop()                   ; (delay slot)
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, j5
+        alu s4, s4, s5, #OP_SUB ; (delay slot)
+        nop()                   ; (delay slot)
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, j6
+        alu s4, s4, s5, #OP_SUB ; (delay slot)
+        nop()                   ; (delay slot)
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, j7
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        ; 8: x_cm = y_cm = both; stereo_merge, then inv
+        yld(s1, QB_CM)
+        yld(s2, YB_CM1)
+        x18.or s3, s1, s2
+        ys(QB_CM)
+        st_merge()
+        jmp #ALWAYS, #0, bym
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+j1:     ; dual: y with b / 2, norm2's lowband and lowband_out, y_cm
+        yld(s3, QB_CM)
+        ys(YB_CM1)
+        yld(s3, YB_LO)
+        ldi s1, #X2S - XS
+        alu s3, s3, s1, #OP_ADD
+        ys(QB_LO)
+        yld(s3, YB_MB)
+        ys(QB_BITS)
+        ldi s1, #X2NORM - XNORM
+        yld(s3, YB_LBX)
+        alu s4, s3, s0, #OP_ADD
+        ptst p3, s0, #LT4, #PTST
+        jmp #3, #3, j1a
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        alu s3, s3, s1, #OP_ADD
+j1a:    ys(QB_LB)
+        yld(s3, YB_OUTX)
+        alu s4, s3, s0, #OP_ADD
+        ptst p3, s0, #LT4, #PTST
+        jmp #3, #3, j1b
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        alu s3, s3, s1, #OP_ADD
+j1b:    ys(QB_OUT)
+        yld(s3, YB_SCRX)
+        ys(QB_SCR)
+        yld(s3, YB_YCM)
+        ys(QB_FILL)
+        ldi s3, #6
+        jmp #ALWAYS, #0, bnx
+        ys(YB_JOB)              ; (delay slots)
+j2:     ; N = 1: y's sign, no lowband_out
+        yld(s3, QB_CM)
+        ys(YB_CM1)
+        yld(s3, YB_LO)
+        ldi s1, #X2S - XS
+        alu s3, s3, s1, #OP_ADD
+        ys(QB_LO)
+        ldi s3, #-1
+        ys(QB_OUT)
+        ldi s3, #7
+        jmp #ALWAYS, #0, bnx
+        ys(YB_JOB)              ; (delay slots)
+j3:     st_n2()
+        jmp #ALWAYS, #0, bym
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+j4:     ; mid done: sbits += rebalance - 24 when > 0 and itheta != 0
+        yld(s3, QB_CM)
+        ys(YB_CM1)
+        yld(s1, YB_RB)
+        xget(s2, XQ_REM)
+        alui(s2, -8, OP_SUB, s1, s1, s2) ; from 16 bits: Y kept remaining_bits mod 2^16
+        alui(s2, 8, ASR, s1, s2, s1)
+        alu s1, s2, s1, #ASR
+        yld(s2, YB_MB)
+        alui(s2, 24, OP_SUB, s1, s2, s1)
+        alu s1, s1, s2, #OP_SUB
+        yld(s3, YB_SB)
+        alu s4, s1, s0, #OP_ADD
+        ptst p3, s0, #LE4, #PTST
+        jmp #3, #3, j4s
+        yld(s4, YB_ITH)         ; (delay slots)
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, j4s
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        alu s3, s3, s1, #OP_ADD
+j4s:    st_side()
+        ldi s3, #8
+        jmp #ALWAYS, #0, bnx
+        ys(YB_JOB)              ; (delay slots)
+j5:     ; side done: mbits += rebalance - 24 when > 0 and itheta != 16384
+        yld(s3, QB_CM)
+        ys(YB_CM1)
+        yld(s1, YB_RB)
+        xget(s2, XQ_REM)
+        alui(s2, -8, OP_SUB, s1, s1, s2) ; from 16 bits: Y kept remaining_bits mod 2^16
+        alui(s2, 8, ASR, s1, s2, s1)
+        alu s1, s2, s1, #ASR
+        yld(s2, YB_SB)
+        alui(s2, 24, OP_SUB, s1, s2, s1)
+        alu s1, s1, s2, #OP_SUB
+        yld(s3, YB_MB)
+        alu s4, s1, s0, #OP_ADD
+        ptst p3, s0, #LE4, #PTST
+        jmp #3, #3, j5s
+        yld(s4, YB_ITH)         ; (delay slots)
+        ldi s2, #16384
+        alu s4, s4, s2, #OP_SUB
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, j5s
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        alu s3, s3, s1, #OP_ADD
+j5s:    ys(QB_BITS)
+        yld(s3, YB_LO)
+        ys(QB_LO)
+        yld(s3, YB_LBX)
+        ys(QB_LB)
+        yld(s3, YB_OUTX)
+        ys(QB_OUT)
+        yld(s3, YB_SCRX)
+        ys(QB_SCR)
+        ldi s3, #32767
+        ys(YB_G)
+        yld(s3, YB_MF)
+        ys(QB_FILL)
+        ldi s3, #8
+        jmp #ALWAYS, #0, bnx
+        ys(YB_JOB)              ; (delay slots)
+j6:     ; dual's y done
+        yld(s3, QB_CM)
+        ys(YB_T1)
+        yld(s3, YB_CM1)
+        ys(QB_CM)
+        jmp #ALWAYS, #0, byc
+        yld(s3, YB_T1)          ; (delay slots)
+j7:     yld(s3, YB_CM1)
+        ys(QB_CM)
+        jmp #ALWAYS, #0, byc
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+bnx:    ; the next job: s15 and tf_change again (quant_band counts QB_TFC up to 0)
+        yld(s15, QB_I)
+        cb_at(CB_TF)
+        ldy s3, e6
+        jmp #ALWAYS, #0, L
+        ys(QB_TFC)              ; (delay slots)
+bym:    ; inv: y = -y
+        yld(s4, YB_INV)
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, bys
+        yld(s1, YB_LO)          ; (delay slots)
+        ldi s2, #X2S - XS
+        alu s1, s1, s2, #OP_ADD
+        amy(A9, s1)
+        yld(s12, QB_N)
+bi:     dld s1, A9, s0, e15
+        alu s1, s0, s1, #OP_SUB
+        stx A9, s1
+        x03.agu A9, A9, #1, #0, A0
+        alu s12, s12, s14, #OP_SUB
+        ptst p3, s0, #LE12, #PTST
+        jmp #IF_NOT, #3, bi
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+bys:    yld(s3, QB_CM)
+byc:    yld(s15, QB_I)
+        ldi s1, #255
+        x18.and s3, s3, s1
+        ldi s1, #CB_CM2 - 1
+        alu s1, s1, s15, #OP_ADD
+        ealu e6, s1, #1, #5
+        stk e6, s3
+        yld(s3, YB_BAND)
+        ys(QB_BITS)
+bx:
+}
+
+; N = 2's end (quantBandStereo): x2 = c ? y : x decoded, y2 = (-sign x2[1], sign x2[0]) with
+; sign = 1 - 2 (the bit at YB_SB); then x *= mid, y *= side (MULT16_16_Q15) and (x, y) = (x -
+; y, x + y) a coefficient.
+.macro st_n2() {
+        yld(s1, YB_LO)
+        amy(A9, s1)             ; x
+        ldi s2, #X2S - XS
+        alu s1, s1, s2, #OP_ADD
+        amy(A10, s1)            ; y
+        yld(s4, YB_ORD)
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, n2a
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        x03.agu A11, A9, #0, #0, A0 ; c: x2 = y, y2 = x
+        x03.agu A9, A10, #0, #0, A0
+        x03.agu A10, A11, #0, #0, A0
+        nop()
+n2a:    ; A9 at x2, A10 at y2
+        dld s1, A9, s0, e15     ; x2[0]
+        x03.agu A11, A9, #1, #0, A0
+        nop()
+        dld s2, A11, s0, e15    ; x2[1]
+        yld(s4, YB_SB)
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, n2p
+        alu s3, s0, s2, #OP_SUB ; (delay slot) sign 1: (-x2[1], x2[0])
+        alu s5, s1, s0, #OP_ADD ; (delay slot)
+        alu s3, s2, s0, #OP_ADD ; sign -1: (x2[1], -x2[0])
+        alu s5, s0, s1, #OP_SUB
+n2p:    stx A10, s3
+        x03.agu A12, A10, #1, #0, A0
+        nop()
+        stx A12, s5
+        ; back to x, y
+        yld(s1, YB_LO)
+        amy(A9, s1)
+        ldi s2, #X2S - XS
+        alu s1, s1, s2, #OP_ADD
+        amy(A10, s1)
+        yld(s8, YB_MID)
+        ldi s2, #-8
+        alu s8, s2, s8, #ASR
+        yld(s9, YB_SIDE)
+        alui(s12, 2, ASR, s9, s2, s9)
+n2l:    dld s1, A9, s0, e15
+        dld s2, A10, s0, e15
+        x16.mul s1, s1, s8, #1
+        x16.mul s2, s2, s9, #1
+        alu s3, s1, s2, #OP_SUB
+        alu s4, s1, s2, #OP_ADD
+        stx A9, s3
+        stx A10, s4
+        x03.agu A9, A9, #1, #0, A0
+        x03.agu A10, A10, #1, #0, A0
+        alu s12, s12, s14, #OP_SUB
+        ptst p3, s0, #LE12, #PTST
+        jmp #IF_NOT, #3, n2l
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+}
+
+; s1, s2 = a 2-word value's (high, low 15 bits) from x18.macf's {s2 = hi : s3 = lo} of twice it.
+; Uses s3, s4, s10.
+.macro mg_pair() {
+        ldi s10, #-1
+        alu s10, s14, s10, #LSR ; 0x7FFFFF
+        alui(s4, -8, ASR, s3, s14, s3)
+        x18.and s3, s3, s10     ; the low 23 bits
+        alui(s4, 15, ASR, s1, s4, s2) ; hi << 8
+        alu s4, s4, s3, #ASR
+        alui(s4, 32767, OP_ADD, s1, s1, s4)
+        x18.and s2, s3, s4
+}
+
+; (s1, s2) as (high, low in [0, 2^15)): the carry of the low part. Uses s4.
+.macro mg_norm() {
+        ldi s4, #15
+        alu s4, s4, s2, #ASR
+        alui(s4, 32767, OP_ADD, s1, s1, s4)
+        x18.and s2, s2, s4
+}
+
+; s1 = rsqrt_norm(e >> 2 (k - 7)), s9 = max(k, 7), k = ilog2(e) >> 1, e = (s1, s2) >= 2^17;
+; or s9 = -1 when e < 161061. Uses s1..s9, s13.
+.macro mg_gain(L) {
+        alui(s4, 5, OP_ADD, s5, s1, s0)
+        smn(s5, s4)
+        ldi s4, #-15
+        alu s5, s4, s5, #ASR
+        alui(s4, 29989, OP_ADD, s5, s5, s2)
+        ldi s3, #-17
+        alu s3, s3, s14, #ASR   ; 131072
+        alu s4, s4, s3, #OP_ADD ; 161061
+        alu s4, s5, s4, #OP_SUB
+        ptst p3, s0, #LT4, #PTST
+        jmp #3, #3, L
+        ldi s9, #-1             ; (delay slot)
+        nop()                   ; (delay slot)
+        x01.norm s3, s1
+        ldi s4, #37
+        alu s3, s4, s3, #OP_SUB ; ilog2(e)
+        alu s9, s14, s3, #ASR   ; k
+        alui(s4, 14, OP_ADD, s5, s9, s9)
+        alui(s4, 15, OP_SUB, s5, s5, s4) ; s = 2 (k - 7)
+        alu s4, s4, s5, #OP_SUB
+        alu s4, s0, s4, #OP_SUB
+        alu s1, s4, s1, #ASR    ; hi << (15 - s)
+        alu s2, s5, s2, #ASR    ; lo >> s
+        alu s1, s1, s2, #OP_ADD
+        callx(rsq_sub)
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        ldi s4, #7
+        smax(s9, s4)
+}
+
+; stereo_merge(x, y, mid) over the band's N (> 2): xp = sum y x, side = sum y^2 (exact, as
+; x18.macf pairs), xp = MULT16_32_Q15(mid, xp) = floor(mid xp / 2^15), El and Er = (mid / 2)^2 +
+; side -+ 2 xp in (high, low 15 bits); either below 161061: y = x; else x = PSHR(lgain (l - r),
+; kl + 1), y = PSHR(rgain (l + r), kr + 1), l = MULT16_16_P15(mid, x), r = y.
+.macro st_merge() {
+        yld(s1, YB_LO)
+        amy(A9, s1)
+        ldi s2, #X2S - XS
+        alu s1, s1, s2, #OP_ADD
+        amy(A10, s1)
+        yld(s12, QB_N)
+        ldi s2, #0
+        ldi s3, #0
+        ldi s5, #0
+        ldi s6, #0
+ml:     pkp(p3, 0, s1, A10, s0, s0, s0, s12, s12, s14, 5, 0, R0)
+        pk(s4, A9, s0, s0, s0, 0, s0, s0, 0, 0)
+        jmp #IF_NOT, #3, ml
+        x18.macf s2, #5, s1, s4, s2, s3, s3 ; (delay slot)
+        x18.macf s5, #5, s1, s1, s5, s6, s6 ; (delay slot)
+        alu s7, s5, s0, #OP_ADD
+        alu s8, s6, s0, #OP_ADD
+        mg_pair()               ; xp
+        alu s3, s1, s0, #OP_ADD
+        ys(YB_T1)
+        alu s3, s2, s0, #OP_ADD
+        ys(YB_T2)
+        alu s2, s7, s0, #OP_ADD
+        alu s3, s8, s0, #OP_ADD
+        mg_pair()               ; side
+        alu s11, s1, s0, #OP_ADD
+        alu s12, s2, s0, #OP_ADD
+        ; + (mid / 2)^2
+        yld(s5, YB_MID)
+        alui(s4, -8, ASR, s5, s14, s5)
+        alui(s4, 32767, ASR, s6, s4, s5)
+        x16.mul s1, s6, s5, #1
+        x18.mpy s2, s0, s5, s5
+        x18.and s2, s2, s4
+        alu s11, s11, s1, #OP_ADD
+        alu s12, s12, s2, #OP_ADD ; E = (s11, s12)
+        ; P = mid XH + floor(mid XL / 2^15)
+        yld(s5, YB_MID)
+        ldi s4, #-8
+        alu s6, s4, s5, #ASR
+        yld(s7, YB_T1)          ; XH
+        yld(s8, YB_T2)          ; XL
+        x16.mul s1, s6, s7, #1
+        x18.mpy s2, s0, s5, s7
+        ldi s4, #32767
+        x18.and s2, s2, s4
+        x16.mul s3, s6, s8, #1
+        alu s2, s2, s3, #OP_ADD
+        mg_norm()
+        alu s3, s1, s0, #OP_ADD
+        ys(YB_T1)               ; P, not 2P: Y keeps 16 bits
+        alu s3, s2, s0, #OP_ADD
+        ys(YB_T2)
+        alu s1, s1, s1, #OP_ADD ; 2P
+        alu s2, s2, s2, #OP_ADD
+        ; El = E - 2P
+        alu s1, s11, s1, #OP_SUB
+        alu s2, s12, s2, #OP_SUB
+        mg_norm()
+        mg_gain(mcp)
+        alu s3, s1, s0, #OP_ADD
+        ys(YB_MF)               ; lgain
+        alu s3, s9, s0, #OP_ADD
+        ys(YB_SF)               ; kl
+        ; Er = E + 2P
+        yld(s1, YB_T1)
+        yld(s2, YB_T2)
+        alu s1, s1, s1, #OP_ADD
+        alu s2, s2, s2, #OP_ADD
+        alu s1, s11, s1, #OP_ADD
+        alu s2, s12, s2, #OP_ADD
+        mg_norm()
+        mg_gain(mcp)
+        alu s3, s1, s0, #OP_ADD
+        ys(YB_T1)               ; rgain
+        alu s3, s9, s0, #OP_ADD
+        ys(YB_T2)               ; kr
+        ; x = l - r, y = l + r
+        yld(s1, YB_LO)
+        amy(A9, s1)
+        ldi s2, #X2S - XS
+        alu s1, s1, s2, #OP_ADD
+        amy(A10, s1)
+        yld(s8, YB_MID)
+        ldi s2, #-8
+        alu s8, s2, s8, #ASR
+        yld(s12, QB_N)
+        x03.agu A11, A9, #0, #0, A0
+        x03.agu A12, A10, #0, #0, A0
+mlr:    pkp(p3, 0, s1, A9, s0, s0, s0, s12, s12, s14, 5, 0, R0)
+        pk(s2, A10, s0, s0, s0, 0, s0, s0, 0, 0)
+        x16.mul s1, s1, s8, #5
+        alu s3, s1, s2, #OP_SUB
+        jmp #IF_NOT, #3, mlr
+        pks(3, A11, 4, s1, s2, 0) ; (delay slot)
+        pks(4, A12, 0, s0, s0, 0) ; (delay slot)
+        yld(s6, YB_LO)
+        yld(s8, YB_MF)
+        yld(s9, YB_SF)
+        callx(qb_scale_sub)
+        yld(s7, QB_N)           ; (delay slots)
+        yld(s6, YB_LO)
+        ldi s1, #X2S - XS
+        alu s6, s6, s1, #OP_ADD
+        yld(s8, YB_T1)
+        yld(s9, YB_T2)
+        callx(qb_scale_sub)
+        yld(s7, QB_N)           ; (delay slots)
+        jmp #ALWAYS, #0, mdn
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+mcp:    ; y = x
+        yld(s1, YB_LO)
+        amy(A9, s1)
+        ldi s2, #X2S - XS
+        alu s1, s1, s2, #OP_ADD
+        amy(A10, s1)
+        yld(s12, QB_N)
+mc:     dld s1, A9, s0, e15
+        stx A10, s1
+        x03.agu A9, A9, #1, #0, A0
+        x03.agu A10, A10, #1, #0, A0
+        alu s12, s12, s14, #OP_SUB
+        ptst p3, s0, #LE12, #PTST
+        jmp #IF_NOT, #3, mc
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+mdn:
+}
+
+; anti_collapse's and denormalise's channel: Y:YM_DX, YM_DE, YM_CMB, set by ch_set. ch_x and
+; ch_cm take one bundle, for delay slots: e7 at YM_DX in celt_dnm, at YM_CMB in celt_ac.
+.macro ch_set(X, E, CM) {
+        ldi s3, #X
+        ys(YM_DX)
+        ldi s3, #E
+        ys(YM_DE)
+        ldi s3, #CM - 1
+        ys(YM_CMB)
+}
+.macro ch_base(r) {
+        yld(r, YM_DX)
+}
+.macro ch_x(r) {
+        ldy r, e7
+}
+.macro ch_cm(r) {
+        ldy r, e7
+}
+; d = the channel's energy of band s15. Uses s2.
+.macro ch_eb(d) {
+        yld(s2, YM_DE)
+        alu s2, s2, s15, #OP_ADD
+        xat(d, EB_OLD, s2)
+}
+; s1, s5 = the band's oldLogE, oldLogE2: a stereo frame's own channel's. Uses s2, s4.
+.macro ac_hist() {
+        yld(s4, CL_C1)
+        ptst p3, s0, #EQ4, #PTST
+        jmp #IF_NOT, #3, ah2
+        yld(s2, YM_DE)          ; (delay slots)
+        ac_mono()
+        jmp #ALWAYS, #0, ahd
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+ah2:    alu s2, s2, s15, #OP_ADD
+        xat(s1, EB_LOGE, s2)
+        xat(s5, EB_LOGE2, s2)
+ahd:
+}
+; After a band's channel: a stereo frame's channel 1 of the same band (on to L), or back to
+; channel 0. Uses s3, s4.
+.macro ac_next(L) {
+        yld(s4, CL_C1)
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, anx
+        yld(s4, YM_DE)          ; (delay slots)
+        ptst p3, s0, #EQ4, #PTST
+        jmp #IF_NOT, #3, an0
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        ch_set(X2S, 21, CB_CM2)
+        jmp #ALWAYS, #0, L
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+an0:    ch_set(XS, 0, CB_CM)
+anx:
+}
+; celt_post: a stereo frame's channel 1 keeps its own energies (on to L).
+.macro st_post(L) {
+        yld(s4, CL_C1)
+        ptst p3, s0, #EQ4, #PTST
+        jmp #IF_NOT, #3, L
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+}
+
+; One CELT frame of N = 120 << LM samples per channel into the slot, interleaved (RFC 6716
+; 4.3; ref/opus/celt/decoder.zig `decode` with channels 2): opus_celt.sm's celt_frame on the
+; frame's coded channels (Y:CL_C), then each output channel's synthesis on its own decode_mem
+; and de-emphasis (opus_syn.zig `channel`, staged at YM_CHT), the post-filter's parameters
+; moving on once both have run. A mono frame's channel 1 takes channel 0's coefficients.
+.macro mm_celt() {
+        celt_front()
+        celt_side()
+        celt_alloc()
+        celt_fine()
+        celt_bands()
+        celt_final()
+        ch_set(XS, 0, CB_CM)
+        lde e7, #YM_CMB
+        celt_ac()
+        lde e7, #YM_DX
+mdn2:   celt_dnm()
+        xget(s1, XD_E)          ; the channel's exponent; a mono frame's, both channels'
+        yld(s4, YM_DE)
+        ptst p3, s0, #EQ4, #PTST
+        jmp #IF_NOT, #3, mde
+        alu s3, s1, s0, #OP_ADD ; (delay slot)
+        nop()                   ; (delay slot)
+        ys(YM_E)
+        ys(YM_E + 1)
+        yld(s4, CL_C1)
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, mdd
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        ch_set(X2S, 21, CB_CM2)
+        jmp #ALWAYS, #0, mdn2
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+mde:    ys(YM_E + 1)
+mdd:    celt_post()
+        yld(s4, CL_C1)
+        ptst p3, s0, #EQ4, #PTST
+        jmp #IF_NOT, #3, mcd    ; channel 1 has its own
+        nop()                   ; (delay slot)
+        nop()                   ; (delay slot)
+        ldy s1, e3              ; cl_pin's CL_LM
+        alui(s3, 120, OP_SUB, s1, s0, s1)
+        alui(s1, XS + 2, ASR, s3, s1, s3) ; N
+        alu s3, s3, s1, #OP_ADD
+        ys(YM_T)
+        yr(R4, YM_T)
+        lda A4, #XS
+        lda A8, #X2S
+        xcp()
+mcd:    ldi s3, #0
+mch:    ys(YM_CH)
+        ldi s2, #YM_E - 1
+        alu s2, s2, s3, #OP_ADD
+        ealu e6, s2, #1, #5
+        ldy s1, e6
+        lde e6, #SV_E
+        stk e6, s1
+        ldi s2, #-3
+        alu s1, s2, s3, #ASR
+        alui(s2, YM_CHT - 1, OP_SUB, s1, s1, s3) ; 7 ch
+        alu s1, s1, s2, #OP_ADD
+        ycpy(SV_OUT, s1, 7)
+        syn_size()
+        syn_shift()
+        syn_imdct()
+        syn_clamp()
+        syn_combs()
+        syn_deemph()
+        yld(s3, YM_CH)
+        alu s4, s3, s0, #OP_ADD
+        ptst p3, s0, #EQ4, #PTST
+        jmp #3, #3, mch
+        alu s3, s3, s14, #OP_ADD ; (delay slot)
+        nop()                   ; (delay slot)
+        ldy s4, e3              ; CL_LM
+        ldi s1, #PF_P2 - 1
+        syn_pfrot()
+        lda A4, #XC_TOTB        ; cl_pin's
+}

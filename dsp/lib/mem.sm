@@ -137,6 +137,16 @@
         x02.vc LD, LA, LA, A0, LA, MD, MA, MB, s0, #1, #(XD >> 2), #(XD & 3), XA, XB, #OP, #0, #CODE, #FN, R
 }
 
+; pkp / psp: pkf / pksf whose third slot, S<XD> <- XA op XB, also sets P <- that rel 0: ALU code
+; 0x0B with the slot's own flag (x17 handbook 1889, 1953). M 0 a + b, 5 a - b; REL 0 <=, 8 <, 5 =.
+; Registers by name.
+.macro pkp(P, REL, LD, LA, MD, MA, MB, XD, XA, XB, M, FN, R) {
+        x02 { mul MD, s0, MA, MB, #4, #2 | put LD, #5, #0, #1 | x LA, #1 | agua LA, LA, #FN, R0 | agu e0, e0, R, #0 | alu XD, XA, XB, #0x0B, #M, #REL | flag P, #0 }
+}
+.macro psp(P, REL, SN, SA, XD, XA, XB, M, FN, R) {
+        x02 { mul s0, s0, s0, s0, #4, #2 | put s0, #5, #0, #1 | x SA, #3, SN | agua SA, SA, #FN, R0 | agu e0, e0, R, #0 | alu XD, XA, XB, #0x0B, #M, #REL | flag P, #0 }
+}
+
 ; ldw(LD, LA, X, R, D2, ADD, K): LD <- X:[LA]; X <- X + R wrapped by R<K>, D2 <- that + ADD
 ;   (x02.vc fn 8, fact 964: the vc A slot wraps like x02.aa's, 963). The other slots write s0.
 ; ldwx: ldw beside the third slot's adder, s<XD> <- XA op XB (pk's CODE 0).

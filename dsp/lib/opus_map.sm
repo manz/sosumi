@@ -59,6 +59,18 @@
 .const XQ_SL   = XV + 185
 .const XQ_TT   = XV + 186       ; compute_theta's tell
 .const XD_E    = XV + 187       ; denormalise's block exponent: X:XS = freq 2^XD_E (Q12 units)
+.const CL_PREV2 = XV + 190      ; the other channel's coarse prediction state (stereo)
+
+; The music image's second channel (stereo CELT; dsp/opus_player.zig `music_lines`), in SRAM that
+; only SILK used, never on P's lanes (at divider 0 X there came back wrong now and then on
+; silicon): X 0x2800..0x297F is X 0x1000..0x117F again, 0x2980..0x2A7F Y 0x0A00..0x0BFF,
+; 0x2A80..0x2AFF Y 0x1A80..0x1B7F, 0x2B00..0x2E3F fact 1197's spare, 0x2E80..0x36FF Y
+; 0x1B80..0x2C7F. The names on the left of those are not to be used by the music image.
+.const X2S     = 0x2800         ; channel 1's shapes, then its MDCT coefficients (960, and 2 read past)
+.const X2NORM  = 0x2BD0         ; its folding copy (624), to 0x2E3F
+.const DM2     = 0x2E80         ; its synthesis memory (DM_LEN), to 0x36F7
+.const XM      = 0x0FF8         ; stereo scalars, 8 words over SILK's scratch past FB
+.const X2DEM   = XM             ; channel 1's de-emphasis memory
 
 ; ---- Y, 16-bit words ----
 .const YV      = 0x0008         ; scalars, 0x08..0x7F (Y:0..6 are the ring's header and entry)
@@ -100,7 +112,15 @@
 .const RU_UL   = 0x0024
 .const RL_FS   = 0x0025         ; rd_lap: fs, decay
 .const RL_DEC  = 0x0026
-.const YAM     = 0x0027         ; amy's word
+; the frame's coded channels (staged 1; the music image's main sets them a packet)
+.const CL_C    = 0x0028         ; C: 1 or 2
+.const CL_CH   = 0x0029         ; the energy loops' channel
+.const CL_C1   = 0x002A         ; 1 - C: an ASR by it multiplies by C
+.const CL_AF   = 0x002B         ; the allocation's floor, C << 3
+.const CL_IRSV = 0x002C         ; intensity_rsv, dual_stereo_rsv (1/8 bits), intensity, dual_stereo
+.const CL_DRSV = 0x002D
+.const CL_INT  = 0x002E
+.const CL_DUAL = 0x002F
 ; CELT side information (opus_side.sm), Y
 .const CS_BUD  = 0x0030         ; tf_decode: the budget, logp, tf_select_rsv, tf_changed, curr,
 .const CS_LOGP = 0x0031         ; the tf_select_table row
@@ -147,7 +167,7 @@
 .const YT_LOGN = YT2 + 468      ; logN (21)
 .const YT2_END = YT2 + 489
 .const YT3     = 0x0F70
-.const YT_PVQR = YT3            ; PVQ U's rows 3..14: X:PVQU - 2 + 2 (pvq_u_row[a] - 525), at a
+.const YT_PVQR = YT3            ; PVQ U's rows 3..14: X:PVQU + 2 (pvq_u_row[a] - 525), at a
 .const CB_CM   = CB + 0x140     ; the collapse masks
 ; quant_all_bands' scalars (opus_bands.sm), Y
 .const QB      = 0x0F80
@@ -220,6 +240,54 @@
 .const YQS_END = 0x16EA
 .const YT_EBM  = 0x1282         ; by LM, rows of 32: eBands << LM, then 120 << LM (23), in YS's block
 .const YT_RCP  = 0x1700         ; floor(2^23 / d) + 1 as >> 12, & 0xFFF at + 2 d, d < 257 (opus_rds.sm)
+.const YT_PVQD = 0x1902         ; from PVQ U's row a, one word in, to row a - 1, at 14 - a (opus_pvq.sm)
+.const YT_PVQD_END = 0x190F
+
+; the music image's Y, over SILK's (opus_silk.sm SY..)
+.const YM      = 0x1910
+.const YM_CH   = YM             ; the synthesis's channel, the frame's coded channels (1, 2)
+.const YM_T    = YM + 2         ; scratch
+.const YM_DX   = YM + 3         ; anti-collapse's and denormalise's channel: its X, its energies' offset,
+.const YM_DE   = YM + 4         ; its collapse masks less 1
+.const YM_CMB  = YM + 5
+.const YM_E    = YM + 6         ; per channel, denormalise's block exponent (2)
+.const YM_CHT  = YM + 0x10      ; per channel, Y:SV_OUT .. SV_SZI's 7 words (opus_syn.zig `channel`)
+.const YS_SZI2 = YM + 0x20      ; channel 1's transforms: YS_SZI and YS_REC's, X2S into DM2
+.const YS_REC2 = YM + 0x28      ; to YM + 0xFE
+.const YM_L2F  = YM + 0x100     ; LOG2_FRAC_TABLE (24, rate.zig): the intensity reserve by band count
+; stereo quant_all_bands (lib/opus_music.sm st_band0, st_band1): quant_band's gain, the band's
+; job, y_cm, fold_start, mid and side bits, order, itheta, inv, gains, the first job's mask,
+; rebalance's remaining_bits, the fill before compute_theta, compute_theta's stereo flags (any,
+; N = 2, N > 2), the band's own lowband, lowband_out, scratch and X, the mid and side fills,
+; scratch
+.const YB      = YM + 0x140
+.const YB_G     = YB + 0
+.const YB_JOB   = YB + 1
+.const YB_YCM   = YB + 2
+.const YB_FS    = YB + 3
+.const YB_MB    = YB + 4
+.const YB_SB    = YB + 5
+.const YB_ORD   = YB + 6
+.const YB_ITH   = YB + 7
+.const YB_INV   = YB + 8
+.const YB_MID   = YB + 9
+.const YB_SIDE  = YB + 10
+.const YB_CM1   = YB + 11
+.const YB_RB    = YB + 12
+.const YB_FILL0 = YB + 13
+.const YB_STH   = YB + 14
+.const YB_TH2   = YB + 15
+.const YB_STEP  = YB + 16
+.const YB_LBX   = YB + 17
+.const YB_OUTX  = YB + 18
+.const YB_SCRX  = YB + 19
+.const YB_LO    = YB + 20
+.const YB_MF    = YB + 21
+.const YB_SF    = YB + 22
+.const YB_T1    = YB + 23
+.const YB_T2    = YB + 24
+.const YB_BAND  = YB + 25       ; the band's b, back in QB_BITS for update_lowband
+.const CB_CM2  = 0x0968         ; channel 1's collapse masks (21), past YT_END
 
 .const PKT     = 0x2C90         ; the packet, two bytes a word, big-endian, above SILK's Y
 .const PKT_MAX = 1280           ; bytes
@@ -232,14 +300,19 @@
         stk e6, s3
 }
 
-; A<an> = the value in `src` through Y:YAM (stk, then x03.acp, fact 193: A from a Y word, which
-; also loads s7): nine syllables where mem.sm's amov takes seventeen. Uses e6, s7. The bundle
-; before x03.acp has no head immediate: after one, silicon's A0 is that immediate (fact 1206).
+; A<an> = the value in `src`, in one bundle.
 .macro amy(an, src) {
-        lde e6, #YAM
-        stk e6, src             ; no post-modify: e6 stays YAM
-        nop()                   ; fact 1206
-        x03.acp an, A0, e6, #1
+        amv(s0, an, src, s0, OP_ADD)
+}
+
+; X:[A9 ..], s12 (>= 1) words = s3: three bundles a word, the count in the store's third slot
+; and the next test in the second delay slot. Uses s12, p3.
+.macro xfill() {
+        alu s12, s12, s14, #OP_SUB
+        ptst p3, s0, #LE12, #PTST
+fz:     jmp #IF_NOT, #3, fz
+        pks(3, A9, 12, s12, s14, 5) ; (delay slot) the count
+        ptst p3, s0, #LE12, #PTST ; (delay slot)
 }
 
 ; D = min(D, X) = X - max(0, X - D): three syllables (relu, handbook "24-bit logic") where

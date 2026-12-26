@@ -25,8 +25,7 @@
         lde e6, #PKT
         ldy dst, e6
         ldi s4, #8
-        alu dst, s4, dst, #ASR
-        ldi s4, #255
+        alui(s4, 255, ASR, dst, s4, dst)
         x18.and dst, dst, s4
 }
 
@@ -45,8 +44,7 @@
         alu s5, s14, s1, #ASR   ; (delay slot) pairs
         lde e7, #PKT            ; (delay slot)
         ; too long: drop every byte
-        alu s5, s1, s0, #OP_ADD
-        ldi s3, #ST_LONG
+        alui(s3, ST_LONG, OP_ADD, s5, s1, s0)
         ys(OPK_ST)
 drop:   alu s4, s5, s0, #OP_ADD
 drop1:  ptst p3, s0, #LE4, #PTST
@@ -59,15 +57,13 @@ drop1:  ptst p3, s0, #LE4, #PTST
         alu s2, s2, s14, #OP_SUB ; (delay slot)
         alu s4, s5, s0, #OP_ADD ; (delay slot) drop's first
 fits:   ldi s6, #-8
-pair:   alu s4, s5, s0, #OP_ADD
-        ptst p3, s0, #LE4, #PTST
+pair:   alup(p3, 0, 0, s4, s5, s0)
         jmp #3, #3, odd
         alu s5, s5, s14, #OP_SUB ; (delay slot) s5 dead at odd
         nop()                   ; (delay slot)
         sbyte(s2)
         sbyte(s3)
-        alu s2, s6, s2, #ASR
-        jmp #ALWAYS, #0, pair
+        alujmp(ALWAYS, p0, pair, ASR, s2, s6, s2)
         alu s3, s2, s3, #OP_ADD ; (delay slot)
         x17.styi e7, #3, #0, e7 ; (delay slot)
 odd:    alu s4, s14, s1, #ASR
@@ -89,29 +85,24 @@ done:
 ; TOC. Uses s2..s6, e6.
 .macro pk_fs() {
         ldi s2, #3
-        alu s2, s2, s1, #ASR    ; config
-        ldi s3, #YT_CFG - 1
-        alu s3, s3, s2, #OP_ADD
+        alui(s3, YT_CFG - 1, ASR, s2, s2, s1) ; config
+        alui(s4, 31, OP_ADD, s3, s3, s2)
         ealu e6, s3, #1, #5
         ldy s2, e6              ; fs / 120 | mode << 5 | end << 7 | rate / 4 << 12
-        ldi s4, #31
         x18.and s3, s2, s4
         ldi s5, #120
         x18.mpy s3, s6, s3, s5
         ys(OPK_FS)
         ldi s5, #5
-        alu s2, s5, s2, #ASR
-        ldi s4, #3
+        alui(s4, 3, ASR, s2, s5, s2)
         x18.and s3, s2, s4
         ys(OP_MODE)
         ldi s5, #2
-        alu s2, s5, s2, #ASR
-        ldi s4, #31
+        alui(s4, 31, ASR, s2, s5, s2)
         x18.and s3, s2, s4
         ys(CL_END)
         ldi s5, #5
-        alu s2, s5, s2, #ASR
-        ldi s5, #-2
+        alui(s5, -2, ASR, s2, s5, s2)
         alu s3, s5, s2, #ASR
         ys(SK_RATE)
 }

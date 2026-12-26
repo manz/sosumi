@@ -19,13 +19,18 @@ pub const Player = struct {
     bundles: usize = 0,
 
     pub fn init(gpa: std.mem.Allocator, prog: []const u32) Error!Player {
+        return initFor(gpa, prog, .podcast);
+    }
+
+    /// `init` with a variant's staging.
+    pub fn initFor(gpa: std.mem.Allocator, prog: []const u32, v: Variant) Error!Player {
         var p: Player = .{
             .host = try host.Host.init(gpa, .{ .rate_hz = 48000, .max_bundles = 1 << 30 }),
             .prog = prog,
         };
         errdefer p.host.deinit();
-        p.host.state.map = monoTable();
-        try stage(&p.host.state, gpa);
+        p.host.state.map = tableFor(v);
+        try stageFor(&p.host.state, gpa, v);
         try h.putY(&p.host.state, gpa, map.at("OPUS_ON"), 0);
         return p;
     }
@@ -57,9 +62,14 @@ pub fn assembleProgram(gpa: std.mem.Allocator) ![]u32 {
 
 /// `assembleProgram`, also listing where each bundle came from when `sites` is set.
 pub fn programSites(gpa: std.mem.Allocator, sites: ?*std.ArrayList(h.Site)) ![]u32 {
+    return variantSites(gpa, .podcast, sites);
+}
+
+/// A variant's decoder pass, listing where each bundle came from when `sites` is set.
+pub fn variantSites(gpa: std.mem.Allocator, v: Variant, sites: ?*std.ArrayList(h.Site)) ![]u32 {
     var src: std.Io.Writer.Allocating = .init(gpa);
     defer src.deinit();
-    try program(&src.writer, "lib");
+    try program(&src.writer, "lib", v);
     return h.assembleSites(gpa, src.written(), sites);
 }
 const syn = @import("opus_syn.zig");
@@ -73,20 +83,80 @@ pub const map_lines = [_][]const u8{
     "y address=0000-2fff",
 };
 
+/// The stereo music map: the mono map, then channel 1's X (lib/opus_map.sm X2S..) over SRAM only
+/// the podcast image's SILK uses, as X or as Y, and fact 1197's spare below 0x1FF00 (the last
+/// line's block runs past it; nothing there is touched). Nothing on P's lanes: with X there (Q56)
+/// channel 1 came back wrong now and then at divider 0 (chikuma rig, 2026-12-22).
+pub const music_lines = [_][]const u8{
+    "x address=0000-1fff base=0x10000",
+    "x address=2000-247f base=0x1e000",
+    "x address=2800-297f base=0x14000",
+    "x address=2980-2a7f base=0x19400",
+    "x address=2a80-2aff base=0x1b500",
+    "x address=2b00-2e7f base=0x1f200",
+    "x address=2e80-36ff base=0x1b700",
+    "y address=0000-2fff",
+};
+
 /// The descriptor table of `map_lines`, as x17 compiles them.
 pub fn monoTable() memmap.Table {
-    var regs: [map_lines.len]memmap.Region = undefined;
-    for (map_lines, 0..) |l, i| regs[i] = switch (memmap.parseLine(l)) {
+    return tableFor(.podcast);
+}
+
+/// The descriptor table of a variant's map lines.
+pub fn tableFor(v: Variant) memmap.Table {
+    const lines = v.mapLines();
+    var regs: [8]memmap.Region = undefined;
+    for (lines, 0..) |l, i| regs[i] = switch (memmap.parseLine(l)) {
         .ok => |r| r,
         .err => unreachable,
     };
     var m: memmap.Map = undefined;
-    if (memmap.compile(&regs, 0, &m)) |_| unreachable;
+    if (memmap.compile(regs[0..lines.len], 0, &m)) |_| unreachable;
     return m.table;
 }
 
 /// The host's store before each arm: the packet's length in bytes (specs/opus.md).
 pub const host_len = 0xFD86;
+
+/// The images built from the one Opus source: the podcast image decodes every mode (mono); the
+/// music image is CELT only (specs/opus.md, "Music image"), its hooks in lib/opus_music.sm.
+pub const Variant = enum {
+    podcast,
+    music,
+
+    /// The variant's hooks into opus_main, included after the libraries.
+    fn hooks(v: Variant) []const u8 {
+        return switch (v) {
+            .podcast => "opus_podcast",
+            .music => "opus_music",
+        };
+    }
+
+    /// Its main code after the pins, ending at the halt.
+    fn main(v: Variant) []const u8 {
+        return switch (v) {
+            .podcast => "opus_main",
+            .music => "opus_mmain",
+        };
+    }
+
+    /// Its `.map` lines: the music image adds channel 1's X (lib/opus_map.sm, X2S..).
+    pub fn mapLines(v: Variant) []const []const u8 {
+        return switch (v) {
+            .podcast => &map_lines,
+            .music => &music_lines,
+        };
+    }
+
+    /// The leaves it places after the entry: the music image leaves SILK's out.
+    fn leaves(v: Variant) []const []const u8 {
+        return switch (v) {
+            .podcast => &.{ "opus_rds", "opus_cls", "opus_bls", "opus_silks", "opus_ops" },
+            .music => &.{ "opus_rds", "opus_cls", "opus_bls", "opus_ops" },
+        };
+    }
+};
 
 /// The libraries the decoder pass includes, in order.
 pub const libs = [_][]const u8{ "bitcore", "stream", "mem", "ring", "opus_map", "opus_rd", "opus_celt", "opus_side", "opus_alloc", "opus_fine", "opus_pvq", "opus_vq", "opus_bands", "opus_syn", "opus_mdct", "opus_silk", "opus_op", "opus" };
@@ -97,6 +167,11 @@ pub const tell_corr = [8]i32{ 35733, 38967, 42495, 46340, 50535, 55109, 60097, 6
 /// Everything the program reads before writing: the ring's header, one slot of 960 stereo
 /// frames, and the tables.
 pub fn stage(st: *h.emu.State, gpa: std.mem.Allocator) !void {
+    return stageFor(st, gpa, .podcast);
+}
+
+/// `stage` for a variant: the music image stages none of SILK's tables or state.
+pub fn stageFor(st: *h.emu.State, gpa: std.mem.Allocator, variant: Variant) !void {
     try h.stageRing(st, gpa, 1, map.at("OUT_LEN"));
     for (tell_corr, 0..) |v, k| try h.putY(st, gpa, map.at("YT_CORR") + @as(u32, @intCast(k)), v - 32768);
     // CELT: the energies' state as libopus's decoder starts it (celt_decoder.c, opus_custom_
@@ -140,7 +215,14 @@ pub fn stage(st: *h.emu.State, gpa: std.mem.Allocator) !void {
         try h.putX(st, gpa, x + 1, @intCast(v & 0x7FFF));
     }
     std.debug.assert(2 * (ct.pvq_u_data.len - ct.pvq_u_row[3]) == map.at("PVQU_LEN"));
-    for (3..15) |a| try h.putY(st, gpa, map.at("YT_PVQR") + @as(u32, @intCast(a)), @intCast(map.at("PVQU") - 2 + 2 * (@as(u32, ct.pvq_u_row[a]) - ct.pvq_u_row[3])));
+    for (3..15) |a| try h.putY(st, gpa, map.at("YT_PVQR") + @as(u32, @intCast(a)), @intCast(map.at("PVQU") + 2 * (@as(u32, ct.pvq_u_row[a]) - ct.pvq_u_row[3])));
+    // the walk down the rows at one column (opus_pvq.sm); rows under 3 are not read, only stepped
+    // over by delay slots, so they stand on row 3
+    try h.putY(st, gpa, map.at("YT_PVQR") + 2, @intCast(map.at("PVQU")));
+    for (2..15) |a| {
+        const step: i32 = if (a > 3) 2 * (@as(i32, @intCast(ct.pvq_u_row[a - 1])) - @as(i32, @intCast(ct.pvq_u_row[a]))) else 0;
+        try h.putY(st, gpa, map.at("YT_PVQD") + 14 - @as(u32, @intCast(a)), step - 1);
+    }
     // quant_all_bands (libopus bands.c, rate.h): the pulse cache, compute_qn's exp2_table8,
     // ordery_table, the bit (de)interleave tables, celt_sqrt(n << 22) for lowband_out
     for (ct.cache_index, 0..) |v, k| try h.putY(st, gpa, map.at("YT_CIDX") + @as(u32, @intCast(k)), v);
@@ -159,7 +241,12 @@ pub fn stage(st: *h.emu.State, gpa: std.mem.Allocator) !void {
     std.debug.assert(map.at("YT_EMEANS") + 21 == map.at("YT4_END"));
     // the synthesis: the IMDCT's tables and descriptors (opus_syn.zig)
     try syn.stage(st, gpa);
-    try @import("silk_stage.zig").stage(st, gpa);
+    switch (variant) {
+        .podcast => try @import("silk_stage.zig").stage(st, gpa),
+        .music => try syn.stageMusic(st, gpa),
+    }
+    // one coded channel until a frame says otherwise (opus_map.sm CL_C ..)
+    inline for (.{ .{ "CL_C", 1 }, .{ "CL_CH", 0 }, .{ "CL_C1", 0 }, .{ "CL_AF", 8 }, .{ "CL_INT", 0 }, .{ "CL_DUAL", 0 } }) |e| try h.putY(st, gpa, map.at(e[0]), e[1]);
     // the Opus layer (opus_op.sm): no frame before; the TOC's configs (RFC 6716 3.1)
     try h.putY(st, gpa, map.at("OP_PM"), 3);
     try h.putY(st, gpa, map.at("OP_PRED"), 0);
@@ -228,8 +315,9 @@ pub const decoder_row = 6;
 pub const budget = 4 * (0x1000 - decoder_row);
 
 /// The program's decoder pass.
-pub fn program(w: *std.Io.Writer, lib: []const u8) !void {
+pub fn program(w: *std.Io.Writer, lib: []const u8, v: Variant) !void {
     for (libs) |f| try w.print(".include \"{s}/{s}.sm\"\n", .{ lib, f });
+    try w.print(".include \"{s}/{s}.sm\"\n", .{ lib, v.hooks() });
     // the leaves first, so that every call's target stays within x00.ctl's 14 bits of
     // dsp_entry; the main code after them
     try w.writeAll(
@@ -241,31 +329,31 @@ pub fn program(w: *std.Io.Writer, lib: []const u8) !void {
         \\        nop()
         \\
     );
-    for (leaves) |f| try w.print(".include \"{s}/{s}.sm\"\n", .{ lib, f });
+    for (v.leaves()) |f| try w.print(".include \"{s}/{s}.sm\"\n", .{ lib, f });
     try w.writeAll(
         \\opus_main:
         \\        rd_pin()
         \\        cl_pin()
         \\
     );
-    try w.print(".include \"{s}/opus_main.sm\"\n", .{lib});
+    try w.print(".include \"{s}/{s}.sm\"\n", .{ lib, v.main() });
     try w.writeAll(
         \\        x17.halt
         \\
     );
 }
 
-/// The leaves the decoder pass places after its entry, ahead of the main code.
-pub const leaves = [_][]const u8{ "opus_rds", "opus_cls", "opus_bls", "opus_silks", "opus_ops" };
+/// The leaves the podcast image places after its entry, ahead of the main code.
+pub const leaves = Variant.podcast.leaves();
 
 /// opus_packet's x17 image source: the init pass, then the decoder pass, its libraries from
 /// `lib` (dsp/lib).
-pub fn imageSource(gpa: std.mem.Allocator, w: *std.Io.Writer, lib: []const u8) !void {
+pub fn imageSource(gpa: std.mem.Allocator, w: *std.Io.Writer, lib: []const u8, v: Variant) !void {
     var st: h.emu.State = .{};
     defer st.deinit(gpa);
-    try stage(&st, gpa);
+    try stageFor(&st, gpa, v);
     try w.writeAll("; opus_packet's image (dsp/opus_player.zig imageSource)\n");
-    for (map_lines) |l| try w.print(".map {s}\n", .{l});
+    for (v.mapLines()) |l| try w.print(".map {s}\n", .{l});
     try aac.initPass(gpa, w, &st, 1, map.at("OPUS_ON"), null, decoder_row);
-    try program(w, lib);
+    try program(w, lib, v);
 }

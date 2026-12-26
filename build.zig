@@ -58,7 +58,7 @@ pub fn build(b: *std.Build) void {
         dsp_t.root_module.addAnonymousImport(file, .{ .root_source_file = b.path(b.fmt("testdata/{s}", .{file})) });
     }
     // Opus packets opusdec dumped (each behind its u32 length), for the Opus program's tests
-    for ([_][]const u8{ "modes.pkts", "celt_lm0.pkts", "celt_lm1.pkts", "celt_lm2.pkts", "silk_nb.pkts", "silk_mb.pkts", "silk_wb.pkts", "silk_wb10.pkts", "silk_wb60.pkts", "silk_dc.pkts" }) |file| {
+    for ([_][]const u8{ "modes.pkts", "celt_lm0.pkts", "celt_lm1.pkts", "celt_lm2.pkts", "silk_nb.pkts", "silk_mb.pkts", "silk_wb.pkts", "silk_wb10.pkts", "silk_wb60.pkts", "silk_dc.pkts", "celt_st24.pkts", "celt_st64.pkts", "celt_st128.pkts", "celt_stsm.pkts", "celt_stpan.pkts", "celt_stloud.pkts" }) |file| {
         dsp_t.root_module.addAnonymousImport(file, .{ .root_source_file = b.path(b.fmt("testdata/opus/{s}", .{file})) });
     }
     // one binary, run as shards side by side: the tests are emulator-bound and single-threaded.
@@ -100,6 +100,22 @@ pub fn build(b: *std.Build) void {
     });
     b.installArtifact(dspplay);
 
+    // an Opus image's bundles a packet, its libraries read at run time
+    const opusbench = b.addExecutable(.{
+        .name = "opusbench",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("tools/opusbench/main.zig"),
+            .target = target,
+            .optimize = .ReleaseFast,
+            .imports = &.{
+                .{ .name = "opus", .module = opus_mod },
+                .{ .name = "asm", .module = x17.module("asm") },
+                .{ .name = "dsp", .module = dspplay.root_module.import_table.get("dsp").? },
+            },
+        }),
+    });
+    b.installArtifact(opusbench);
+
     // the decoders as x17 images: tools/sm1image writes each source, x17 image assembles it
     const sm1image = b.addExecutable(.{
         .name = "sm1image",
@@ -110,7 +126,7 @@ pub fn build(b: *std.Build) void {
             .imports = &.{.{ .name = "dsp", .module = dspplay.root_module.import_table.get("dsp").? }},
         }),
     });
-    const sm1 = b.step("sm1", "Build zig-out/sm1/{aac,mp3,alac,opus}.x17i, the decoders' x17 images");
+    const sm1 = b.step("sm1", "Build zig-out/sm1/{aac,mp3,alac,opus,opus_music}.x17i, the decoders' x17 images");
     // x17 image reads the sources' .include files from dsp/lib itself: list each as an input,
     // since a directory argument alone does not rerun the step when a file in it changes
     var lib_sm: std.ArrayList(std.Build.LazyPath) = .empty;
@@ -124,7 +140,7 @@ pub fn build(b: *std.Build) void {
                 lib_sm.append(b.allocator, b.path(b.fmt("dsp/lib/{s}", .{e.name}))) catch @panic("OOM");
         }
     }
-    for ([_][]const u8{ "aac", "mp3", "alac", "opus" }) |codec| {
+    for ([_][]const u8{ "aac", "mp3", "alac", "opus", "opus_music" }) |codec| {
         const gen = b.addRunArtifact(sm1image);
         gen.addArg(codec);
         gen.addDirectoryArg(b.path("dsp/lib"));
