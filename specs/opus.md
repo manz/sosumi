@@ -237,6 +237,9 @@ writes it as it is.
 - The halt's two shadow bundles run (x17 handbook ch. 9), so the program ends with two nops: without
   them the second one reached past the image's 8 zero syllables into the last image's code, and the
   music image answered no packet after a podcast one (**MEASURED**, chikuma, 7G, 2026-12-26).
+  With them (music 7e7d191b, podcast 12ceb3d1) 18 loads in turn, podcast, stereo and AAC, P and
+  X/Y never cleared between, answered every packet; all 8 captures compared were exact. The images
+  before (e0f9338b, 92cd8af0) hung in the same setup (**MEASURED**, chikuma, 7G, 2026-12-26).
 - The packet's length in bytes is the host's store at Y:0xFD86 before each arm (the mono
   map's entry 12, Y:0xFD80..0xFDFF; **DIRECT**, coordinator). The packet arrives bare.
 - Fact 1185: a descriptor table the host writes itself takes effect, so a custom X/Y map up
