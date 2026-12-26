@@ -113,11 +113,11 @@ fn unsetReads(gpa: std.mem.Allocator, v: player.Variant) !void {
 
 /// The slots a clip's first 40 packets publish, from a fresh state, X and Y words nothing set
 /// reading as junk from `seed` when set (x17's poison: SRAM a former image left).
-fn clipSlots(gpa: std.mem.Allocator, prog: []const u32, pkts: []const []const u8, seed: ?u64) ![]u32 {
-    var st: h.emu.State = .{ .map = player.monoTable() };
+fn clipSlots(gpa: std.mem.Allocator, v: player.Variant, prog: []const u32, pkts: []const []const u8, seed: ?u64) ![]u32 {
+    var st: h.emu.State = .{ .map = player.tableFor(v) };
     defer st.deinit(gpa);
     st.poison = seed;
-    try player.stage(&st, gpa);
+    try player.stageFor(&st, gpa, v);
     try h.putY(&st, gpa, map.at("OPUS_ON"), 0);
     for (0..2) |k| try h.putY(&st, gpa, map.at("RING_E") + @as(u32, @intCast(k)), 0);
     try st.hostPutY(gpa, map.at("HOST_ST"), 0); // the host's status word
@@ -131,19 +131,28 @@ fn clipSlots(gpa: std.mem.Allocator, prog: []const u32, pkts: []const []const u8
 }
 
 test "opus_packet's output does not depend on memory the init pass leaves" {
+    try poisoned(.podcast, &.{ "modes.pkts", "silk_nb.pkts", "celt_lm0.pkts" });
+}
+
+test "the music image's output does not depend on memory the init pass leaves" {
+    try poisoned(.music, &.{ "celt_st24.pkts", "celt_st128.pkts", "celt_stsm.pkts", "celt_stpan.pkts" });
+}
+
+fn poisoned(v: player.Variant, comptime files: []const []const u8) !void {
     const gpa = testing.allocator;
-    const prog = try assembleProgram(gpa);
+    const prog = try player.variantSites(gpa, v, null);
     defer gpa.free(prog);
-    inline for (.{ "modes.pkts", "silk_nb.pkts", "celt_lm0.pkts" }) |file| {
+    inline for (files) |file| {
         const pkts = try pk.split(gpa, @embedFile(file));
         defer gpa.free(pkts);
-        const clean = try clipSlots(gpa, prog, pkts, null);
+        const clean = try clipSlots(gpa, v, prog, pkts, null);
         defer gpa.free(clean);
+        try testing.expect(std.mem.indexOfNone(u32, clean, &.{ 0, 0xDEAD }) != null); // sound, not silence
         for ([_]u64{ 1, 0x5EED, 0xDEADBEEF }) |seed| {
-            const junk = try clipSlots(gpa, prog, pkts, seed);
+            const junk = try clipSlots(gpa, v, prog, pkts, seed);
             defer gpa.free(junk);
             testing.expectEqualSlices(u32, clean, junk) catch |e| {
-                std.debug.print("{s}: poison seed {x}\n", .{ file, seed });
+                std.debug.print("{s} {s}: poison seed {x}\n", .{ @tagName(v), file, seed });
                 return e;
             };
         }
