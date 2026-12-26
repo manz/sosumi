@@ -252,7 +252,8 @@ pub fn stageFor(st: *h.emu.State, gpa: std.mem.Allocator, variant: Variant) !voi
     try h.putY(st, gpa, map.at("OP_PRED"), 0);
     for (0..32) |c| try h.putY(st, gpa, map.at("YT_CFG") + @as(u32, @intCast(c)), tocConfig(c));
     try h.putY(st, gpa, map.at("OP_FF"), -1); // the silent frame's bytes 0xFF, 0xFF
-    try zeroUnset(st, gpa);
+    try zeroUnset(st, gpa, &unset_x, &unset_y);
+    if (variant == .music) try zeroUnset(st, gpa, &unset_music_x, &unset_music_y);
 }
 
 /// The words the decoder reads before it writes them, as 0, so that what the device leaves in
@@ -263,11 +264,17 @@ pub fn stageFor(st: *h.emu.State, gpa: std.mem.Allocator, variant: Variant) !voi
 const unset_x = [_][2]u32{ .{ 0x08F0, 0x08F0 }, .{ 0x0968, 0x0969 }, .{ 0x09B8, 0x0AF8 }, .{ 0x0BA0, 0x0BA0 }, .{ 0x0BF0, 0x0BF0 }, .{ 0x0CB0, 0x0CB0 }, .{ 0x0D28, 0x0D28 }, .{ 0x0D88, 0x1017 }, .{ 0x1082, 0x115E }, .{ 0x20D8, 0x20D9 } };
 const unset_y = [_][2]u32{ .{ 0x0021, 0x0021 }, .{ 0x0080, 0x043F }, .{ 0x0BBC, 0x0BC1 }, .{ 0x10CD, 0x1191 }, .{ 0x11D0, 0x1281 }, .{ 0x1937, 0x1937 }, .{ 0x1968, 0x1968 }, .{ 0x233A, 0x2346 } };
 
-fn zeroUnset(st: *h.emu.State, gpa: std.mem.Allocator) !void {
-    for (unset_x) |r| for (r[0]..r[1] + 1) |a| {
+/// The music image's own: a stereo frame's paired loads also read around each channel's shapes
+/// and coefficients (XS, X2S) before it writes them, past channel 1's folding copy (X2NORM), and
+/// in one gap of the bit tables.
+const unset_music_x = [_][2]u32{ .{ map.at("XS"), map.at("XS") + 959 }, .{ map.at("X2S"), map.at("DM2") - 1 } };
+const unset_music_y = [_][2]u32{.{ 0x15A6, 0x15A7 }};
+
+fn zeroUnset(st: *h.emu.State, gpa: std.mem.Allocator, xs: []const [2]u32, ys: []const [2]u32) !void {
+    for (xs) |r| for (r[0]..r[1] + 1) |a| {
         if (!st.x_mem.contains(@intCast(a))) try st.x_mem.put(gpa, @intCast(a), 0);
     };
-    for (unset_y) |r| for (r[0]..r[1] + 1) |a| {
+    for (ys) |r| for (r[0]..r[1] + 1) |a| {
         if (!st.y_mem.contains(@intCast(a))) try st.y_mem.put(gpa, @intCast(a), 0);
     };
 }

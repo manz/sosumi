@@ -86,13 +86,15 @@ test "opus_packet reads no word that the init pass and the host leave unset" {
     // Y word the program reads must be set by the init pass (stage), the host or the program,
     // from each clip's first packet on
     const gpa = testing.allocator;
-    inline for (.{ player.Variant.podcast, player.Variant.music }) |v| try unsetReads(gpa, v);
+    const mono = [_][]const u8{ "modes.pkts", "silk_nb.pkts", "celt_lm0.pkts" };
+    try unsetReads(gpa, .podcast, &mono);
+    try unsetReads(gpa, .music, &(mono ++ [_][]const u8{ "celt_st24.pkts", "celt_st64.pkts", "celt_st128.pkts", "celt_stsm.pkts", "celt_stpan.pkts", "celt_stloud.pkts" }));
 }
 
-fn unsetReads(gpa: std.mem.Allocator, v: player.Variant) !void {
+fn unsetReads(gpa: std.mem.Allocator, v: player.Variant, comptime files: []const []const u8) !void {
     const prog = try player.variantSites(gpa, v, null);
     defer gpa.free(prog);
-    inline for (.{ "modes.pkts", "silk_nb.pkts", "celt_lm0.pkts" }) |file| {
+    inline for (files) |file| {
         var st: h.emu.State = .{ .map = player.tableFor(v) };
         defer st.deinit(gpa);
         try player.stageFor(&st, gpa, v);
