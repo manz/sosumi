@@ -4,7 +4,8 @@
 ;
 ; Block floating point as the twin: the input brought to a largest |x| in [2^20, 2^21), a
 ; headroom halving before each FFT stage (below 2^20, 2^21 for radix 2) and before the
-; post-rotation (2^22), from the OR of the block's magnitudes (its top bit is the largest's).
+; post-rotation (2^22), from the OR of the block's squares (sqscan); the input's own from the OR
+; of its magnitudes (orscan: its top bit is the largest's).
 ; Each complex or rotation product is two x18.macf taps from a low word of 2^23 (handbook
 ; "Running MAC"): hi = round((ab + cd) / 2^23), saturating as the twin's dot. An FFT stage is a
 ; twiddle pass (each point rounded down by the stage's shift, then times its twiddle; the q = 0
@@ -35,6 +36,28 @@ sc:     pkf(s1, A, s0, s0, s0, 10, s10, s3, 2, 31, 2, R)
         jmp #3, #3, sc
         pkf(s1, A, s0, s0, s0, 10, s10, s3, 2, 31, 2, R)
         x18.una s3, s1, #7, R13, s0
+}
+
+; s10 = the OR of rnd(x^2 / 2^23) over X:FB .. R3, a multiple of eight words, and two read past
+; the end: a word a bundle, its square beside the next load and the OR beside the one after.
+; norm(s10) >> 1 = norm(max |x|) but for |x| within 2 of 2^20 or 2^21 (the twin's headroom rounds
+; alike), and at most 12. Uses s1..s3, A9.
+.macro sqscan() {
+        lda A9, #FB
+        ldi s10, #0
+        pk(s1, A9, s0, s0, s0, 0, s0, s0, 0, 0)
+        xv(s2, A9, A9, A9, 0, R0, s3, s1, s1, s0, 1, 0, s0, s0, 0, 0)
+sq:
+        xv(s1, A9, A9, A9, 0, R0, s3, s2, s2, s0, 1, 10, s10, s3, 2, 31)
+        xv(s2, A9, A9, A9, 0, R0, s3, s1, s1, s0, 1, 10, s10, s3, 2, 31)
+        xv(s1, A9, A9, A9, 0, R0, s3, s2, s2, s0, 1, 10, s10, s3, 2, 31)
+        xv(s2, A9, A9, A9, 0, R0, s3, s1, s1, s0, 1, 10, s10, s3, 2, 31)
+        xv(s1, A9, A9, A9, 0, R0, s3, s2, s2, s0, 1, 10, s10, s3, 2, 31)
+        xv(s2, A9, A9, A9, 0, R0, s3, s1, s1, s0, 1, 10, s10, s3, 2, 31)
+        pcond p3, R3, A9, #30   ; more: A9 != R3
+        jmp #3, #3, sq
+        xv(s1, A9, A9, A9, 0, R0, s3, s2, s2, s0, 1, 10, s10, s3, 2, 31) ; (delay slot)
+        xv(s2, A9, A9, A9, 0, R0, s3, s1, s1, s0, 1, 10, s10, s3, 2, 31) ; (delay slot)
 }
 
 ; s11 = 2^23 (0x800000: the macf's low word, unsigned). Uses s4.
@@ -437,11 +460,10 @@ stg1:   ycpy(SV_ST, s13, STW)
         ldi s4, #STW
         alu s3, s3, s4, #OP_ADD
         ys(SV_SP)
-        lda A9, #FB
-        rimm R2, #1
         yr(R3, SZ_FBE)
-        orscan(A9, R2)
+        sqscan()
         x01.norm s5, s10
+        alu s5, s14, s5, #ASR   ; the largest's norm
         yld(s2, ST_C)
         alu s2, s2, s5, #OP_SUB
         relu(s2)                ; the stage's shift
