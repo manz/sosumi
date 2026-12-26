@@ -135,5 +135,5 @@ pub fn imageSource(gpa: std.mem.Allocator, w: *std.Io.Writer, lib: []const u8) !
     try aac.initPass(gpa, w, &st, 1, map.at("ALAC_ON"), 3, null);
     for ([_][]const u8{ "bits", "rice", "predictor", "unmix", "mem", "ring", "alac" }) |f|
         try w.print(".include \"{s}/{s}.sm\"\n", .{ lib, f });
-    try w.writeAll("        bits_init_at(ALAC_ON)\n        alac_packet()\n        x17.halt\n");
+    try w.writeAll("        bits_init_at(ALAC_ON)\n        alac_packet()\n        x17.halt\n        alu s0, s0, s0, #0      ; the halt's two shadow bundles run: never what a\n        alu s0, s0, s0, #0      ; longer image left past this one (x17 handbook ch. 9)\n");
 }
