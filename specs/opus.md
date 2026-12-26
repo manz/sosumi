@@ -721,6 +721,23 @@ worst 8.42, none over 23 ms, no underrun, so about 16.8 of 20 ms at level 1 (**I
 still to do). Podcast at divider 0: trigger20s, celt, hybrid, silk_wb and eight windows (about 10%) of a
 five-minute episode, worst 5.43 ms; x17 decodes all 15,002 packets of that episode exactly.
 
+Faster inverse MDCT (9bd6918: music fa9680e6, podcast 9b5c59e6): each FFT stage's headroom from an OR
+of squares, one bundle a word instead of two, and adds and shifts beside loads and multiply-accumulates
+(x17 handbook, 0x18 class 111). x17's mean bundles a packet: chip160k 578,396 to 555,914, sax160k
+658,887 to 635,246. On the device (chikuma, 7G, level 0, 2026-12-26) all 24 captures were exact
+(**MEASURED**), among them 12 of sax160k and podcast, stereo, podcast, stereo with P not cleared; the
+shortframes captures stop at 8 s. Mean / worst, ms:
+
+| clip | divider 0 | divider 1 |
+|---|---|---|
+| sax160k | 6.02 / 6.96 | |
+| chip160k | 5.25 / 7.28 | 10.42 / 14.41 |
+| electro96k | 4.57 / 5.82 | |
+| shortframes | 1.70 / 4.49 | 3.37 / 9.22 |
+| celt (podcast) | 2.30 / 4.51 | |
+| hybrid (podcast) | 3.40 / 4.41 | |
+| silk_wb (podcast) | 2.19 / 3.04 | |
+
 Never store s0 to clear a word: a Y store of it writes the last X word read << 8, cut to 16 bits, but
 right after some loads (x17 kit 735, **MEASURED**). An earlier build cleared the split's half flag so and
 decoded differently on every play.

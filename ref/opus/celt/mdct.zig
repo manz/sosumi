@@ -128,11 +128,13 @@ inline fn csub(a: Cx, b: Cx) Cx {
     return .{ .r = a.r - b.r, .i = a.i - b.i };
 }
 
-/// Halves (rounded) the block until its largest |x| is below 2^limit; returns the halvings.
+/// Halves (rounded) the block until its largest |x| is below 2^limit, by its square rounded at
+/// 2^23 (so 1 or 2 short of 2^20 or 2^21 counts as there); returns the halvings.
 fn headroom(x: []Word, limit: u5) i32 {
     const mx = fx.maxAbs(x);
+    const sq = fx.pshr(mx * mx, 23);
     var s: u6 = 0;
-    while ((mx >> s) >= (@as(Acc, 1) << limit)) s += 1;
+    while ((sq >> (2 * s)) >= (@as(Acc, 1) << (2 * @as(u6, limit) - 23))) s += 1;
     if (s == 0) return 0;
     for (x) |*v| v.* = fx.w(fx.pshr(v.*, s));
     return s;
