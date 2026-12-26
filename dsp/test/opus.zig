@@ -86,13 +86,15 @@ test "opus_packet reads no word that the init pass and the host leave unset" {
     // Y word the program reads must be set by the init pass (stage), the host or the program,
     // from each clip's first packet on
     const gpa = testing.allocator;
-    inline for (.{ player.Variant.podcast, player.Variant.music }) |v| try unsetReads(gpa, v);
+    const mono = [_][]const u8{ "modes.pkts", "silk_nb.pkts", "celt_lm0.pkts" };
+    try unsetReads(gpa, .podcast, &mono);
+    try unsetReads(gpa, .music, &(mono ++ [_][]const u8{ "celt_st24.pkts", "celt_st64.pkts", "celt_st128.pkts", "celt_stsm.pkts", "celt_stpan.pkts", "celt_stloud.pkts" }));
 }
 
-fn unsetReads(gpa: std.mem.Allocator, v: player.Variant) !void {
+fn unsetReads(gpa: std.mem.Allocator, v: player.Variant, comptime files: []const []const u8) !void {
     const prog = try player.variantSites(gpa, v, null);
     defer gpa.free(prog);
-    inline for (.{ "modes.pkts", "silk_nb.pkts", "celt_lm0.pkts" }) |file| {
+    inline for (files) |file| {
         var st: h.emu.State = .{ .map = player.tableFor(v) };
         defer st.deinit(gpa);
         try player.stageFor(&st, gpa, v);
@@ -113,11 +115,11 @@ fn unsetReads(gpa: std.mem.Allocator, v: player.Variant) !void {
 
 /// The slots a clip's first 40 packets publish, from a fresh state, X and Y words nothing set
 /// reading as junk from `seed` when set (x17's poison: SRAM a former image left).
-fn clipSlots(gpa: std.mem.Allocator, prog: []const u32, pkts: []const []const u8, seed: ?u64) ![]u32 {
-    var st: h.emu.State = .{ .map = player.monoTable() };
+fn clipSlots(gpa: std.mem.Allocator, v: player.Variant, prog: []const u32, pkts: []const []const u8, seed: ?u64) ![]u32 {
+    var st: h.emu.State = .{ .map = player.tableFor(v) };
     defer st.deinit(gpa);
     st.poison = seed;
-    try player.stage(&st, gpa);
+    try player.stageFor(&st, gpa, v);
     try h.putY(&st, gpa, map.at("OPUS_ON"), 0);
     for (0..2) |k| try h.putY(&st, gpa, map.at("RING_E") + @as(u32, @intCast(k)), 0);
     try st.hostPutY(gpa, map.at("HOST_ST"), 0); // the host's status word
@@ -131,22 +133,54 @@ fn clipSlots(gpa: std.mem.Allocator, prog: []const u32, pkts: []const []const u8
 }
 
 test "opus_packet's output does not depend on memory the init pass leaves" {
+    try poisoned(.podcast, &.{ "modes.pkts", "silk_nb.pkts", "celt_lm0.pkts" });
+}
+
+test "the music image's output does not depend on memory the init pass leaves" {
+    try poisoned(.music, &.{ "celt_st24.pkts", "celt_st128.pkts", "celt_stsm.pkts", "celt_stpan.pkts" });
+}
+
+fn poisoned(v: player.Variant, comptime files: []const []const u8) !void {
     const gpa = testing.allocator;
-    const prog = try assembleProgram(gpa);
+    const prog = try player.variantSites(gpa, v, null);
     defer gpa.free(prog);
-    inline for (.{ "modes.pkts", "silk_nb.pkts", "celt_lm0.pkts" }) |file| {
+    inline for (files) |file| {
         const pkts = try pk.split(gpa, @embedFile(file));
         defer gpa.free(pkts);
-        const clean = try clipSlots(gpa, prog, pkts, null);
+        const clean = try clipSlots(gpa, v, prog, pkts, null);
         defer gpa.free(clean);
+        try testing.expect(std.mem.indexOfNone(u32, clean, &.{ 0, 0xDEAD }) != null); // sound, not silence
         for ([_]u64{ 1, 0x5EED, 0xDEADBEEF }) |seed| {
-            const junk = try clipSlots(gpa, prog, pkts, seed);
+            const junk = try clipSlots(gpa, v, prog, pkts, seed);
             defer gpa.free(junk);
             testing.expectEqualSlices(u32, clean, junk) catch |e| {
-                std.debug.print("{s}: poison seed {x}\n", .{ file, seed });
+                std.debug.print("{s} {s}: poison seed {x}\n", .{ @tagName(v), file, seed });
                 return e;
             };
         }
+    }
+}
+
+test "nothing an older program left past the image runs" {
+    // the halt's two shadow bundles run (x17 handbook ch. 9); two of the zero words that end an
+    // x17 image are 14 syllables, past its 8 zeros and into what the last image left in P
+    const gpa = testing.allocator;
+    const old = try player.variantSites(gpa, .podcast, null);
+    defer gpa.free(old);
+    const prog = try player.variantSites(gpa, .music, null);
+    defer gpa.free(prog);
+    const pkts = try pk.split(gpa, @embedFile("celt_st64.pkts"));
+    defer gpa.free(pkts);
+    const clean = try clipSlots(gpa, .music, prog, pkts[0..4], null);
+    defer gpa.free(clean);
+    const full = try gpa.alloc(u32, prog.len + 64);
+    defer gpa.free(full);
+    for (0..16) |shift| {
+        @memcpy(full[0..prog.len], prog);
+        for (full[prog.len..], prog.len..) |*w, k| w.* = if (k < prog.len + 8) 0 else old[k + shift];
+        const got = try clipSlots(gpa, .music, full, pkts[0..4], null);
+        defer gpa.free(got);
+        try testing.expectEqualSlices(u32, clean, got);
     }
 }
 
