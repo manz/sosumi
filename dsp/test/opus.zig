@@ -159,6 +159,29 @@ fn poisoned(v: player.Variant, comptime files: []const []const u8) !void {
     }
 }
 
+test "nothing an older program left past the image runs" {
+    // the halt's two shadow bundles run (x17 handbook ch. 9); two of the zero words that end an
+    // x17 image are 14 syllables, past its 8 zeros and into what the last image left in P
+    const gpa = testing.allocator;
+    const old = try player.variantSites(gpa, .podcast, null);
+    defer gpa.free(old);
+    const prog = try player.variantSites(gpa, .music, null);
+    defer gpa.free(prog);
+    const pkts = try pk.split(gpa, @embedFile("celt_st64.pkts"));
+    defer gpa.free(pkts);
+    const clean = try clipSlots(gpa, .music, prog, pkts[0..4], null);
+    defer gpa.free(clean);
+    const full = try gpa.alloc(u32, prog.len + 64);
+    defer gpa.free(full);
+    for (0..16) |shift| {
+        @memcpy(full[0..prog.len], prog);
+        for (full[prog.len..], prog.len..) |*w, k| w.* = if (k < prog.len + 8) 0 else old[k + shift];
+        const got = try clipSlots(gpa, .music, full, pkts[0..4], null);
+        defer gpa.free(got);
+        try testing.expectEqualSlices(u32, clean, got);
+    }
+}
+
 /// Whether a bundle's text loads a head immediate (fact 1206: an x03.acp on A0 in the next
 /// bundle sees A0 = that immediate on silicon).
 fn headImmediate(text: []const u8) bool {

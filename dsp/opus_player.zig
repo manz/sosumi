@@ -339,6 +339,8 @@ pub fn program(w: *std.Io.Writer, lib: []const u8, v: Variant) !void {
     try w.print(".include \"{s}/{s}.sm\"\n", .{ lib, v.main() });
     try w.writeAll(
         \\        x17.halt
+        \\        nop()                   ; the halt's two shadow bundles run: never what an
+        \\        nop()                   ; older image left past this one (x17 handbook ch. 9)
         \\
     );
 }
