@@ -117,8 +117,7 @@
 ; samples go.
 .macro syn_size() {
         ldy s1, e3              ; cl_pin's CL_LM
-        alu s1, s0, s1, #OP_SUB
-        ldi s3, #120
+        alui(s3, 120, OP_SUB, s1, s0, s1)
         alu s3, s1, s3, #ASR
         ys(SV_NF)
         yld(s1, SV_DME)
@@ -147,14 +146,11 @@
 .macro syn_deemph() {
         ldi s4, #-23
         ldi s11, #1
-        alu s11, s4, s11, #ASR  ; 2^23
-        ldi s4, #-22
+        alui(s4, -22, ASR, s11, s4, s11) ; 2^23
         ldi s12, #1
-        alu s12, s4, s12, #ASR  ; 2^22
-        ldi s4, #-8
+        alui(s4, -8, ASR, s12, s4, s12) ; 2^22
         ldi s10, #27853
-        alu s10, s4, s10, #ASR  ; preemph << 8
-        ldi s9, #6
+        alui(s9, 6, ASR, s10, s4, s10) ; preemph << 8
         ldi s8, #-8
         ldi s6, #8
         yacp(A9, SV_A0)
@@ -174,8 +170,7 @@ de:     syn_ostep()             ; the variant's (opus_podcast.sm, opus_music.sm)
         alu s3, s9, s2, #ASRRS
         syn_oadd()
         pcond p3, R3, A9, #30
-        alu s3, s8, s3, #ASRRS
-        jmp #3, #3, de
+        alujmp(3, p3, de, ASRRS, s3, s8, s3)
         alu s3, s6, s3, #ASR    ; (delay slot)
         x17.styi e7, #3, #0, e7 ; (delay slot)
         yacp(A10, SV_DEM)
@@ -189,8 +184,7 @@ de:     syn_ostep()             ; the variant's (opus_podcast.sm, opus_music.sm)
 .macro sig_s() {
         lda A3, #SX_SAT + 1
         dld s13, A3, s0, e15
-        ldi s12, #-1
-        alu s15, s13, s14, #OP_SUB
+        alui(s12, -1, OP_SUB, s15, s13, s14)
 }
 
 ; The comb's tap gains of both sets (J = 0: from, 1: to): X:SX_G + 3J + k = round(g
@@ -206,16 +200,14 @@ cg:     ealu e8, s15, #1, #5
         ldi s4, #-8
         alu s1, s4, s1, #ASR
         alu s3, s2, s2, #OP_ADD
-        alu s3, s3, s2, #OP_ADD
-        ldi s4, #YS_CG - 1
-        alu s3, s3, s4, #OP_ADD
+        alui(s4, YS_CG - 1, OP_ADD, s3, s3, s2)
+        alui(s13, 0, OP_ADD, s3, s3, s4) ; zero: no s0 in a MAC accumulator slot (fact 1214)
         ealu e8, s3, #1, #5
         ldy s5, e8
         x18.eagu e8, e8, #AGU_INC
         ldy s6, e8
         x18.eagu e8, e8, #AGU_INC
         ldy s8, e8
-        ldi s13, #0 ; zero: no s0 in a MAC accumulator slot (fact 1214)
         x18.macf s9, #5, s1, s5, s13, s11, s13
         ldi s13, #0 ; zero: no s0 in a MAC accumulator slot (fact 1214)
         x18.macf s10, #5, s1, s6, s13, s11, s13
@@ -240,10 +232,9 @@ cg:     ealu e8, s15, #1, #5
         lda A8, #XF
         lda A13, #FB
         rset_k(R6, s6, XF)
-        alu s8, s6, s0, #OP_ADD
+        alui(s7, -8, OP_ADD, s8, s6, s0)
         ptst p3, s0, #EQ8, #PTST ; ov = 0
         ldi s12, #32767
-        ldi s7, #-8
         alu s12, s7, s12, #ASR
         pk(s4, A9, s0, s0, s0, 0, s0, s0, 0, 0)
         pk(s5, A9, s0, s0, s0, 0, s0, s0, 0, 0)
@@ -469,8 +460,7 @@ cskip:
         ys(SV_K)
 cmb:    yld(s1, SV_K)
         alu s2, s1, s1, #OP_ADD
-        alu s2, s2, s1, #OP_ADD
-        ldi s3, #PF - 1
+        alui(s3, PF - 1, OP_ADD, s2, s2, s1)
         alu s2, s2, s3, #OP_ADD
         ycpy(SV_C, s2, 6)       ; call k: PF + 3k .. + 6
         yld(s4, SV_K)
@@ -490,8 +480,7 @@ ck0:    ys(SV_AT)
         alu s3, s3, s14, #OP_ADD
         ys(SV_K)
         ldy s5, e3
-        alu s4, s3, s14, #OP_SUB
-        ldi s6, #-2
+        alui(s6, -2, OP_SUB, s4, s3, s14)
         alu s4, s6, s4, #ASR
         alu s4, s4, s5, #OP_SUB ; 4 (k - 1) - LM: < 0 (k = 1, LM > 0) for call 1
         ptst p3, s0, #LT4, #PTST

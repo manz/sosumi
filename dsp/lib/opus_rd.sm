@@ -88,19 +88,14 @@
 ; dst = the packet's byte at index `idx` (a register): word idx >> 1, the high byte when idx
 ; is even. dst, idx, T1, T2 distinct. Uses e7.
 .macro rd_byte(dst, idx, T1, T2) {
-        alu T1, s14, idx, #ASR  ; idx >> 1
-        ldi T2, #PKT - 1        ; ealu adds 1
+        alui(T2, PKT - 1, ASR, T1, s14, idx) ; idx >> 1; ealu adds 1
         alu T2, T2, T1, #OP_ADD
         ealu e7, T2, #1, #5
-        ldy dst, e7             ; the pair, sign-extended
-        alu T1, T1, T1, #OP_ADD
-        alu T1, idx, T1, #OP_SUB ; idx & 1
-        ldi T2, #-3
-        alu T1, T2, T1, #ASR    ; 8 (idx & 1)
-        ldi T2, #8
+        aluy(dst, e7, OP_ADD, T1, T1, T1) ; the pair, sign-extended
+        alui(T2, -3, OP_SUB, T1, idx, T1) ; idx & 1
+        alui(T2, 8, ASR, T1, T2, T1) ; 8 (idx & 1)
         alu T1, T2, T1, #OP_SUB ; 8 - 8 (idx & 1)
-        alu dst, T1, dst, #ASR
-        ldi T2, #255
+        alui(T2, 255, ASR, dst, T1, dst)
         x18.and dst, dst, T2
 }
 
@@ -162,8 +157,7 @@
         alu ph, T, ph, #ASR     ; (P >> 24) << 9
         alu T, s11, pl, #ASR
         alu U, s13, T, #ASR
-        alu pl, pl, U, #OP_SUB  ; P mod 2^15
-        ldi U, #0x1FF
+        alui(U, 0x1FF, OP_SUB, pl, pl, U) ; P mod 2^15
         x18.and T, T, U         ; bits 15..23 of P
         alu ph, ph, T, #OP_ADD
         x18.mpy T, U, eh, m

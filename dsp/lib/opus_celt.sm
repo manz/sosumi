@@ -22,17 +22,15 @@
         lda A4, #XC_TOTB
 }
 
-; e6 = Y:base + s15 (ealu #1, #5 adds 1: s13 = base - 1 + s15). Uses s13.
+; e6 = Y:base + s15 (s13 = base). Uses s13.
 .macro cb_at(base) {
-        ldi s13, #base - 1
-        alu s13, s15, s13, #OP_ADD
-        ealu e6, s13, #1, #5
+        ldi s13, #base
+        emv(e6, s15, s13, OP_ADD)
 }
 
 ; s15 += 1; back to L while s15 < CL_END. Uses s4.
 .macro cb_next(L) {
-        ldy s4, e10
-        alu s15, s15, s14, #OP_ADD
+        aluy(s4, e10, OP_ADD, s15, s15, s14)
         alu s4, s15, s4, #OP_SUB
         ptst p3, s0, #LT4, #PTST
         jmp #3, #3, L
@@ -44,8 +42,7 @@
 .macro cb_nextx(L) {
         ldy s4, e10
         alu s15, s15, s14, #OP_ADD
-        alu s4, s15, s4, #OP_SUB
-        ptst p3, s0, #LT4, #PTST
+        alup(p3, 8, 5, s4, s15, s4)
         jmp #3, #3, L
 }
 
@@ -127,23 +124,20 @@ pf1:    ptst p3, s0, #EQ4, #PTST
         ldi s6, #0              ; (delay slot)
         ldi s7, #5              ; (delay slot)
         ocall(rd_uint_sub)       ; octave = uint(6)
-        alu s3, s2, s0, #OP_ADD
+        alui(s6, 4, OP_ADD, s3, s2, s0)
         lde e6, #CL_PFP         ; the octave, for now
-        ldi s6, #4
         callx(rd_bits_sub)      ; 4 + octave bits
         alu s6, s6, s2, #OP_ADD ; (delay slot)
         stk e6, s3              ; (delay slot)
         yld(s2, CL_PFP)
-        ldi s3, #16
-        alu s2, s0, s2, #OP_SUB
+        alui(s3, 16, OP_SUB, s2, s0, s2)
         alu s3, s2, s3, #ASR    ; 16 << octave
         alu s3, s3, s1, #OP_ADD
         alu s3, s3, s14, #OP_SUB
         callx(rd_bits_sub)      ; qg
         ldi s6, #3              ; (delay slot)
         stk e6, s3              ; (delay slot)
-        alu s1, s1, s14, #OP_ADD
-        ldi s2, #3072
+        alui(s2, 3072, OP_ADD, s1, s1, s14)
         x18.mpy s3, s4, s1, s2  ; 3072 (qg + 1), Q15
         ys(CL_PFG)
         cl_tell(2, LT4)
@@ -181,9 +175,8 @@ coarse: celt_coarse()
 .macro celt_coarse() {
         ldy s1, e3
         yld(s2, CL_INTRA)
-        ldi s4, #YT_BETA - YT_COEF
         ldi s3, #YT_COEF - 1
-        alu s3, s3, s1, #OP_ADD
+        alui(s4, YT_BETA - YT_COEF, OP_ADD, s3, s3, s1)
         alu s5, s3, s4, #OP_ADD
         ealu e6, s3, #1, #5
         ldy s3, e6              ; alpha / 256
@@ -202,8 +195,7 @@ inter:  ys(CL_COEF)
         ; e_prob_model's row: 84 lm + 42 intra
         alu s1, s1, s1, #OP_ADD
         x18.mpy s5, s7, s1, s4  ; 84 lm
-        alu s3, s6, s5, #OP_ADD
-        ldi s4, #YT_EPROB - 1
+        alui(s4, YT_EPROB - 1, OP_ADD, s3, s6, s5)
         alu s3, s3, s4, #OP_ADD
         ys(CL_PB)
         ldi s3, #0
@@ -218,20 +210,17 @@ band:   ldi s7, #-3
         lda A3, #RS_STOR        ; (delay slot)
         rget(s6, A3)            ; (delay slot)
         alu s2, s7, s6, #ASR
-        alu s2, s2, s1, #OP_SUB ; budget - tell
-        ldi s4, #15
-        alu s4, s2, s4, #OP_SUB
-        ptst p3, s0, #LT4, #PTST
+        alui(s4, 15, OP_SUB, s2, s2, s1) ; budget - tell
+        alup(p3, 8, 5, s4, s2, s4)
         jmp #3, #3, small
         alu s1, s15, s15, #OP_ADD ; (delay slot)
         lde e6, #CL_PB          ; (delay slot)
         ldy s3, e6
-        alu s3, s3, s1, #OP_ADD
+        alui(s4, -7, OP_ADD, s3, s3, s1)
         ealu e6, s3, #1, #5
         ldy s6, e6              ; prob[2i]
         x18.eagu e6, e6, #AGU_INC
         ldy s7, e6              ; prob[2i + 1]
-        ldi s4, #-7
         alu s6, s4, s6, #ASR
         callx(rd_lap_sub)
         ldi s4, #-6             ; (delay slot)
@@ -268,17 +257,14 @@ have2:  ldi s4, #-9216
         yld(s6, CL_COEF)
         x18.mpy s7, s8, s6, s5
         xget(s9, CL_PREV)
-        alu s7, s7, s9, #OP_ADD
-        ldi s4, #-17
+        alui(s4, -17, OP_ADD, s7, s7, s9)
         alu s11, s4, s10, #ASR  ; qi << 17
-        alu s7, s7, s11, #OP_ADD
-        ldi s4, #-56
+        alui(s4, -56, OP_ADD, s7, s7, s11)
         ldi s12, #-16
         alu s4, s12, s4, #ASR   ; -28 << 17 = -56 << 16
         smax(s7, s4)
         ldi s4, #64
-        alu s7, s7, s4, #OP_ADD
-        ldi s4, #7
+        alui(s4, 7, OP_ADD, s7, s7, s4)
         alu s7, s4, s7, #ASR
         stx A7, s7
         yld(s6, CL_BETA)

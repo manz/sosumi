@@ -1,8 +1,12 @@
 //! A test runner that runs one shard of the tests: `--shard=K/N` runs the tests whose index is K
-//! mod N, so the build can run N shards of one compiled binary side by side.
+//! mod N, so the build can run N shards of one compiled binary side by side. A passing shard prints
+//! nothing unless `--stats` asks for its counts and the tests' own numbers (dsp/test/stats.zig).
 const std = @import("std");
 const builtin = @import("builtin");
 const testing = std.testing;
+
+/// Set by `--stats`, read by dsp/test/stats.zig.
+pub var stats = false;
 
 var args_buffer: [4096]u8 = undefined;
 
@@ -12,6 +16,7 @@ pub fn main(init: std.process.Init.Minimal) void {
     var shard: usize = 0;
     var shards: usize = 1;
     for (args[1..]) |arg| {
+        if (std.mem.eql(u8, arg, "--stats")) stats = true;
         if (!std.mem.startsWith(u8, arg, "--shard=")) continue;
         const spec = arg["--shard=".len..];
         const slash = std.mem.indexOfScalar(u8, spec, '/') orelse @panic("--shard=K/N");
@@ -46,6 +51,7 @@ pub fn main(init: std.process.Init.Minimal) void {
             },
         }
     }
-    std.debug.print("shard {d}/{d}: {d} passed, {d} skipped, {d} failed\n", .{ shard, shards, ok, skipped, failed });
-    if (failed != 0 or leaks != 0) std.process.exit(1);
+    const bad = failed != 0 or leaks != 0;
+    if (bad or stats) std.debug.print("shard {d}/{d}: {d} passed, {d} skipped, {d} failed\n", .{ shard, shards, ok, skipped, failed });
+    if (bad) std.process.exit(1);
 }

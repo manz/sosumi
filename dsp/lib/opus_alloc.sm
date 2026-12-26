@@ -25,9 +25,8 @@
 
 ; Y:eBands[s] (s an index register) into d. Uses s13, e6.
 .macro al_eb(d, s) {
-        ldi s13, #YT_EB - 1
-        alu s13, s, s13, #OP_ADD
-        ealu e6, s13, #1, #5
+        ldi s13, #YT_EB
+        emv(e6, s, s13, OP_ADD)
         ldy d, e6
 }
 
@@ -37,8 +36,7 @@
         yld(s9, CL_TRIM)
         ldi s4, #5
         alu s9, s9, s4, #OP_SUB
-        alu s9, s9, s10, #OP_SUB ; trim - 5 - lm
-        ldi s4, #3
+        alui(s4, 3, OP_SUB, s9, s9, s10) ; trim - 5 - lm
         alu s11, s10, s4, #OP_ADD
         alu s11, s0, s11, #OP_SUB
         alu s11, s11, s14, #ASR ; 1 << (lm + 3)
@@ -88,9 +86,8 @@ apn:    alu s13, s15, s13, #OP_ADD
         smax(s12, s4)
         ptst p3, s0, #EQ12, #PTST
         jmp #3, #3, nd
-        ldi s13, #CB_CAP - 1    ; (delay slot)
-        alu s13, s15, s13, #OP_ADD ; (delay slot)
-        ealu e6, s13, #1, #5
+        ldi s13, #CB_CAP    ; (delay slot)
+        emv(e6, s15, s13, OP_ADD) ; (delay slot)
         ldy s4, e6
         alu s3, s4, s3, #OP_SUB ; smn(s3, s4)
         relu(s3)
@@ -107,8 +104,7 @@ acc:
 
 ; j = CL_END - 1 down to CL_START (s15). Uses s4.
 .macro al_down(L) {
-        ldy s4, e9
-        alu s15, s15, s14, #OP_SUB
+        aluy(s4, e9, OP_SUB, s15, s15, s14)
         alu s4, s15, s4, #OP_SUB
         ptst p3, s0, #LT4, #PTST
         jmp #IF_NOT, #3, L
@@ -148,8 +144,7 @@ acc:
         ldi s6, #1
         ldi s8, #10
 srch:   alu s7, s6, s8, #OP_ADD
-        alu s7, s14, s7, #ASR   ; mid
-        ldi s9, #0
+        alui(s9, 0, ASR, s7, s14, s7) ; mid
         ldi s12, #0
         al_top()
 sj:     cb_at(YT_EB)            ; cb_w0, its last two in the call's slots
@@ -197,8 +192,7 @@ b12:    cb_at(YT_EB)            ; cb_w0, its last in the call's slot
         cb_at(CB_OFFS)
         ldy s11, e6
         x18.mpy s4, s5, s11, s10
-        alu s9, s3, s4, #OP_ADD ; bits1
-        ldi s4, #11
+        alui(s4, 11, OP_ADD, s9, s3, s4) ; bits1
         alu s4, s8, s4, #OP_SUB
         ptst p3, s0, #LT4, #PTST
         jmp #3, #3, rowb
@@ -235,8 +229,7 @@ b12n:   cb_next(b12)
         ldi s8, #64
         ldi s10, #6
 isrch:  alu s7, s6, s8, #OP_ADD
-        alu s7, s14, s7, #ASR   ; mid
-        ldi s9, #0
+        alui(s9, 0, ASR, s7, s14, s7) ; mid
         ldi s12, #0
         al_top()
 ij:     al_bits(s7)
@@ -431,9 +424,8 @@ fn:     cb_w0()
         alu s4, s11, s14, #OP_SUB
         ptst p3, s0, #LE4, #PTST ; n == 1
         jmp #3, #3, fn1
-        ldi s13, #CB_CAP - 1    ; (delay slot)
-        alu s13, s15, s13, #OP_ADD ; (delay slot)
-        ealu e6, s13, #1, #5
+        ldi s13, #CB_CAP    ; (delay slot)
+        emv(e6, s15, s13, OP_ADD) ; (delay slot)
         ldy s4, e6
         alu s10, s3, s4, #OP_SUB
         relu(s10)               ; excess
@@ -441,27 +433,23 @@ fn:     cb_w0()
         al_den()
         ; nclogn = den (log_n[j] + 8 lm); offset = nclogn / 2 - 21 den (+ 2 den when n == 2)
         ldi s13, #YT_LOGN - 1
-        alu s13, s15, s13, #OP_ADD
+        alui(s6, -3, OP_ADD, s13, s15, s13)
         ealu e6, s13, #1, #5
         ldy s4, e6
         ldy s5, e3
-        ldi s6, #-3
         alu s5, s6, s5, #ASR
         alu s4, s4, s5, #OP_ADD
         x18.mpy s7, s5, s11, s4 ; nclogn
-        alu s8, s14, s7, #ASR
-        ldi s4, #21
+        alui(s4, 21, ASR, s8, s14, s7)
         x18.mpy s4, s5, s11, s4
-        alu s8, s8, s4, #OP_SUB ; offset
-        ldi s4, #2
+        alui(s4, 2, OP_SUB, s8, s8, s4) ; offset
         alu s4, s2, s4, #OP_SUB
         ptst p3, s0, #EQ4, #PTST
         jmp #IF_NOT, #3, fo
         alu s5, s11, s11, #OP_ADD ; (delay slot) 2 den
         nop()                   ; (delay slot)
         alu s8, s8, s5, #OP_ADD
-fo:     alu s6, s9, s8, #OP_ADD ; bits + offset
-        ldi s4, #-4
+fo:     alui(s4, -4, OP_ADD, s6, s9, s8) ; bits + offset
         alu s5, s4, s11, #ASR   ; 16 n
         alu s4, s6, s5, #OP_SUB
         ptst p3, s0, #LT4, #PTST
@@ -501,8 +489,7 @@ fe:     ; ebits = min(max(0, bits + offset + 4 n) / n >> 3, bits >> 3, 8)
         alu s3, s9, s8, #OP_ADD
         alu s4, s4, s3, #OP_SUB
         al_ge0()
-        alu s2, s4, s0, #OP_ADD
-        ldi s4, #-3
+        alui(s4, -3, OP_ADD, s2, s4, s0)
         st_shn(s4)              ; -(3 + C - 1)
         jmp #ALWAYS, #0, fx
         alu s4, s4, s1, #ASR    ; (delay slot)
@@ -510,8 +497,7 @@ fe:     ; ebits = min(max(0, bits + offset + 4 n) / n >> 3, bits >> 3, 8)
 fn1:    al_flr(s4)
         alu s10, s3, s4, #OP_SUB
         relu(s10)
-        alu s9, s3, s10, #OP_SUB
-        ldi s1, #0
+        alui(s1, 0, OP_SUB, s9, s3, s10)
         ldi s2, #1
 fx:     ; excess: extra fine bits up to 8, their priority; the rest is the next balance
         alu s4, s10, s0, #OP_ADD
@@ -523,8 +509,7 @@ fx:     ; excess: extra fine bits up to 8, their priority; the rest is the next 
         ldi s4, #8
         alu s4, s4, s1, #OP_SUB
         smn(s3, s4)            ; extra_fine
-        alu s1, s1, s3, #OP_ADD
-        ldi s4, #-3
+        alui(s4, -3, OP_ADD, s1, s1, s3)
         st_shn(s4)
         alu s3, s4, s3, #ASR    ; extra_bits = extra_fine C << 3
         alu s4, s10, s12, #OP_SUB

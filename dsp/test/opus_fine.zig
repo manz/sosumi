@@ -9,6 +9,7 @@ const player = @import("../opus_player.zig");
 const pk = @import("opus_pkts.zig");
 const twin = @import("opus_twin.zig");
 const side = @import("opus_side.zig");
+const report = @import("stats.zig").report;
 
 const testing = std.testing;
 
@@ -99,5 +100,5 @@ test "celt_fine and celt_final refine the energies as the twin" {
         }
         if (s.anti_collapse_on) ac += 1;
     }
-    std.debug.print("celt_fine: {d} frames, {d} anti-collapse, worst {d} + {d} bundles\n", .{ fs.len, ac, worst[0], worst[1] });
+    report("celt_fine: {d} frames, {d} anti-collapse, worst {d} + {d} bundles\n", .{ fs.len, ac, worst[0], worst[1] });
 }

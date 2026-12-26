@@ -38,8 +38,7 @@
         xfill()
         ldi s3, #-28
         ldi s1, #-10
-        alu s3, s1, s3, #ASR
-        ldi s12, #84
+        alui(s12, 84, ASR, s3, s1, s3)
         xfill()                 ; EB_LOGE, EB_LOGE2 follow EB_OLD
         ldi s3, #0
         xput(SX_DEM, s3)
@@ -64,8 +63,7 @@ crz1:   ptst p3, s0, #LE12, #PTST
         yld(s2, OP_PM)
         ldi s6, #2
         alu s7, s1, s6, #OP_SUB ; 0: CELT
-        alu s8, s2, s6, #OP_SUB ; 0: prev CELT, 1: none
-        ldi s3, #0
+        alui(s3, 0, OP_SUB, s8, s2, s6) ; 0: prev CELT, 1: none
         alu s4, s8, s14, #OP_SUB
         ptst p3, s0, #EQ4, #PTST
         jmp #3, #3, otn         ; no prev_mode
@@ -136,8 +134,7 @@ ors:    callx(rd_tell_sub)
         yat(OP_FLEN)            ; (delay slot) rd_tell keeps e6
         nop()                   ; (delay slot)
         ldi s2, #7
-        alu s1, s1, s2, #OP_ADD
-        ldi s2, #3
+        alui(s2, 3, OP_ADD, s1, s1, s2)
         alu s1, s2, s1, #ASR
         ldy s3, e6
         alu s3, s3, s1, #OP_SUB ; len - ((tell + 7) >> 3)

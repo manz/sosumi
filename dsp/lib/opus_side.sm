@@ -39,8 +39,7 @@
         stk e13, s6
         alu s4, s1, s6, #OP_ADD
         alu s4, s4, s14, #OP_ADD
-        alu s4, s8, s4, #OP_SUB ; budget - (tell + logp + 1)
-        ldi s7, #23
+        alui(s7, 23, OP_SUB, s4, s8, s4) ; budget - (tell + logp + 1)
         alu s4, s7, s4, #ASR
         alu s4, s4, s14, #OP_ADD ; it fits
         ldy s10, e3
@@ -91,13 +90,11 @@ tfs:    cb_at(CB_TF)
         yld(s5, CS_CHG)
         alu s6, s5, s14, #OP_SUB
         relu(s6)
-        alu s5, s5, s6, #OP_SUB
-        ldi s4, #-3
+        alui(s4, -3, OP_SUB, s5, s5, s6)
         alu s1, s4, s1, #ASR
         alu s2, s2, s2, #OP_ADD
         alu s2, s2, s2, #OP_ADD
-        alu s1, s1, s2, #OP_ADD
-        ldi s4, #YT_TFSEL - 1
+        alui(s4, YT_TFSEL - 1, OP_ADD, s1, s1, s2)
         alu s3, s1, s4, #OP_ADD
         ys(CS_ROW)
         yld(s4, CS_RSV)
@@ -157,11 +154,10 @@ put:    alu s3, s1, s0, #OP_ADD
         st_caps_row()
         ldy s15, e9
 cap:    cb_width()
-        cb_at(YT_CAPS)
-        alu s1, s9, s13, #OP_ADD
-        ealu e6, s1, #1, #5
+        ldi s13, #YT_CAPS
+        alui(s4, 64, OP_ADD, s1, s9, s13)
+        emv(e6, s1, s15, OP_ADD)
         ldy s5, e6
-        ldi s4, #64
         alu s5, s5, s4, #OP_ADD
         x18.mpy s5, s4, s5, s2
         st_xc(s5, s4)
@@ -190,8 +186,7 @@ cap:    cb_width()
 bst:    cb_width()
         st_xc(s2, s4)
         ldi s4, #-3
-        alu s5, s4, s2, #ASR    ; 8 width
-        ldi s4, #48
+        alui(s4, 48, ASR, s5, s4, s2) ; 8 width
         smax(s2, s4)
         smn(s2, s5)
         stk e12, s2
@@ -209,9 +204,8 @@ bit:    ocall(rd_tellf_sub)
         alu s4, s4, s2, #OP_SUB ; tellf + (logp << 3) - total: < 0 to go on
         ptst p3, s0, #LT4, #PTST
         jmp #IF_NOT, #3, bdone
-        ldi s13, #CB_CAP - 1    ; (delay slot)
-        alu s13, s15, s13, #OP_ADD ; (delay slot)
-        ealu e6, s13, #1, #5
+        ldi s13, #CB_CAP    ; (delay slot)
+        emv(e6, s15, s13, OP_ADD) ; (delay slot)
         ldy s5, e6
         ldy s4, e14
         alu s4, s4, s5, #OP_SUB
@@ -240,8 +234,7 @@ bdone:  ldy s5, e14
         ptst p3, s0, #LE4, #PTST
         jmp #3, #3, bnext
         yld(s3, CS_DLOGP)       ; (delay slots)
-        alu s3, s3, s14, #OP_SUB
-        ldi s4, #2
+        alui(s4, 2, OP_SUB, s3, s3, s14)
         smax(s3, s4)
         stk e6, s3
 bnext:  cb_next(bst)
@@ -266,9 +259,8 @@ trim:   alu s3, s1, s0, #OP_ADD
         ldi s7, #-3
         alu s2, s7, s2, #ASR
         alu s2, s2, s1, #OP_SUB
-        alu s2, s2, s14, #OP_SUB
+        alui(s4, 2, OP_SUB, s2, s2, s14)
         ldy s5, e3
-        ldi s4, #2
         alu s6, s5, s4, #OP_ADD
         alu s6, s7, s6, #ASR
         alu s8, s2, s6, #OP_SUB

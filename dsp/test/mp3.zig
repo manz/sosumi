@@ -5,6 +5,7 @@ const ref = @import("ref");
 const h = @import("../harness.zig");
 const map = @import("../map.zig");
 const tables = @import("../mp3/tables.zig");
+const report = @import("stats.zig").report;
 
 const testing = std.testing;
 const fixtures = [_][]const u8{
@@ -180,7 +181,7 @@ fn granules(file: []const u8) !void {
             decoded += 1;
         }
     }
-    std.debug.print("mp3 sf: {d} frames decoded, {d} skipped, {d} illegal, {d} preflag; {d} non-zero lines, {d} past 15; {d} syllables, worst frame {d} bundles; {d} M/S frames\n", .{ decoded, skipped, ill, pre, nz, big, prog.len, worst, msf });
+    report("mp3 sf: {d} frames decoded, {d} skipped, {d} illegal, {d} preflag; {d} non-zero lines, {d} past 15; {d} syllables, worst frame {d} bundles; {d} M/S frames\n", .{ decoded, skipped, ill, pre, nz, big, prog.len, worst, msf });
     try testing.expect(2 * decoded > decoded + skipped); // most frames decode, not just skip
 }
 
@@ -288,7 +289,7 @@ test "mp3_stereo's intensity matches ref/dsp/mp3/stereo.zig on random granules" 
         }
         cases[(if (vb == 3) @as(usize, 0) else 3) + kind] += 1;
     }
-    std.debug.print("mp3 intensity: {any} cases\n", .{cases});
+    report("mp3 intensity: {any} cases\n", .{cases});
 }
 
 test "mp3_hybrid matches ref/dsp/mp3/hybrid.zig over random granules" {
@@ -357,7 +358,7 @@ test "mp3_hybrid matches ref/dsp/mp3/hybrid.zig over random granules" {
             cases[if (mixed) 3 else if (bt == 2) 2 else if (bt == 0) 0 else 1] += 1;
         }
     }
-    std.debug.print("mp3 hybrid: {any} granules (long, start/stop, short, mixed), worst {d} bundles\n", .{ cases, worst });
+    report("mp3 hybrid: {any} granules (long, start/stop, short, mixed), worst {d} bundles\n", .{ cases, worst });
 }
 
 test "mp3_synth matches ref/dsp/mp3/synth.zig over random granules" {
@@ -442,7 +443,7 @@ test "mp3_synth matches ref/dsp/mp3/synth.zig over random granules" {
             }
         }
     }
-    std.debug.print("mp3 synth: {d} clipped samples, worst {d} bundles per granule-channel\n", .{ clipped, worst });
+    report("mp3 synth: {d} clipped samples, worst {d} bundles per granule-channel\n", .{ clipped, worst });
     try testing.expect(clipped > 0);
 }
 
@@ -505,7 +506,7 @@ fn packets(file: []const u8) !void {
             frames += 1;
         }
     }
-    std.debug.print("mp3 packet: {d} frames bit-exact, {d} syllables, worst frame {d} bundles, mean {d}\n", .{ frames, prog.len, worst, total / frames });
+    report("mp3 packet: {d} frames bit-exact, {d} syllables, worst frame {d} bundles, mean {d}\n", .{ frames, prog.len, worst, total / frames });
 }
 
 test "mp3_packet decodes every fixture frame into the ring as ref/dsp/mp3's Decoder does: clicks.vbr" {

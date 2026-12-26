@@ -29,8 +29,7 @@ fc:     ocall(rd_bits_sub)       ; q2
         cb_at(CB_FQ - 1)        ; s15 is one on
         ldy s6, e6
         ldi s4, #-10
-        alu s1, s4, s1, #ASR
-        ldi s5, #512
+        alui(s5, 512, ASR, s1, s4, s1)
         alu s1, s1, s5, #OP_ADD
         alu s1, s6, s1, #ASR
         alu s1, s1, s5, #OP_SUB
@@ -72,17 +71,15 @@ fi:     yld(s4, CL_BL)
         st_bl()
         ptst p3, s0, #LE4, #PTST ; fewer than C bits left
         jmp #3, #3, pn
-        ldi s13, #CB_FQ - 1     ; (delay slot)
-        alu s13, s15, s13, #OP_ADD ; (delay slot)
-        ealu e6, s13, #1, #5
+        ldi s13, #CB_FQ     ; (delay slot)
+        emv(e6, s15, s13, OP_ADD) ; (delay slot)
         ldy s6, e6
         ldi s4, #8
         alu s4, s6, s4, #OP_SUB
         ptst p3, s0, #LT4, #PTST ; fine_quant < 8
         jmp #IF_NOT, #3, fsk
-        ldi s13, #CB_FP - 1     ; (delay slot) cb_at(CB_FP): s13 dead at fsk
-        alu s13, s15, s13, #OP_ADD ; (delay slot)
-        ealu e6, s13, #1, #5
+        ldi s13, #CB_FP     ; (delay slot) cb_at(CB_FP): s13 dead at fsk
+        emv(e6, s15, s13, OP_ADD) ; (delay slot)
         ldy s5, e6
         yld(s4, CL_PRIO)
         alu s4, s5, s4, #OP_SUB
@@ -95,10 +92,8 @@ fq1:    callx(rd_bits_sub)
         nop()                   ; (delay slot)
         cb_at(CB_FQ)
         ldy s6, e6
-        alu s6, s6, s14, #OP_ADD
-        ldi s4, #-10
-        alu s1, s4, s1, #ASR
-        ldi s5, #512
+        alui(s4, -10, OP_ADD, s6, s6, s14)
+        alui(s5, 512, ASR, s1, s4, s1)
         alu s1, s1, s5, #OP_SUB
         alu s1, s6, s1, #ASR
         dld s2, A7, s0, e15

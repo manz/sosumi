@@ -28,6 +28,7 @@ pub fn build(b: *std.Build) void {
     // the stage libraries in dsp/lib, run in x17's emulator against ref/dsp
     const x17 = b.dependency("x17", .{ .target = target, .optimize = optimize });
     const filter = b.option([]const u8, "test-filter", "Run only the dsp tests whose name contains this");
+    const stats = b.option(bool, "stats", "Print the sizes and speeds the dsp tests measure") orelse false;
     const dsp_t = b.addTest(.{ .filters = if (filter) |f| b.dupeStrings(&.{f}) else &.{}, .test_runner = .{ .path = b.path("dsp/test_runner.zig"), .mode = .simple }, .root_module = b.createModule(.{
         .root_source_file = b.path("dsp/tests.zig"),
         .target = target,
@@ -66,6 +67,7 @@ pub fn build(b: *std.Build) void {
     for (0..shards) |k| {
         const run = b.addRunArtifact(dsp_t);
         run.addArg(b.fmt("--shard={d}/{d}", .{ k, shards }));
+        if (stats) run.addArg("--stats");
         run.expectExitCode(0); // checked stdio, not inherited: inherit takes a global lock
         test_step.dependOn(&run.step);
     }
@@ -97,6 +99,22 @@ pub fn build(b: *std.Build) void {
         }),
     });
     b.installArtifact(dspplay);
+
+    // an Opus image's bundles a packet, its libraries read at run time
+    const opusbench = b.addExecutable(.{
+        .name = "opusbench",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("tools/opusbench/main.zig"),
+            .target = target,
+            .optimize = .ReleaseFast,
+            .imports = &.{
+                .{ .name = "opus", .module = opus_mod },
+                .{ .name = "asm", .module = x17.module("asm") },
+                .{ .name = "dsp", .module = dspplay.root_module.import_table.get("dsp").? },
+            },
+        }),
+    });
+    b.installArtifact(opusbench);
 
     // the decoders as x17 images: tools/sm1image writes each source, x17 image assembles it
     const sm1image = b.addExecutable(.{

@@ -10,6 +10,7 @@ const player = @import("../opus_player.zig");
 const pk = @import("opus_pkts.zig");
 const twin = @import("opus_twin.zig");
 const side = @import("opus_side.zig");
+const report = @import("stats.zig").report;
 
 const testing = std.testing;
 
@@ -77,5 +78,5 @@ test "celt_alloc shares the bits as the twin" {
         try twin.expectRange(&st, s.rd_alloc);
         if (a.coded_bands < f.before.end) skipped += 1;
     }
-    std.debug.print("celt_alloc: {d} frames, {d} with skipped bands, worst {d} bundles\n", .{ fs.len, skipped, worst });
+    report("celt_alloc: {d} frames, {d} with skipped bands, worst {d} bundles\n", .{ fs.len, skipped, worst });
 }
