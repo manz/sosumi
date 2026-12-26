@@ -60,6 +60,23 @@ sq:
         xv(s2, A9, A9, A9, 0, R0, s3, s1, s1, s0, 1, 10, s10, s3, 2, 31) ; (delay slot)
 }
 
+; x18.macf (RND 0) or x18.mac (RND 1), mode 5, {H:L} = {XH:XL} + 2 A B, beside the word's own ALU
+; slot, D = X op Y (x17 handbook, 0x18 class 111): both read before either writes. The rest is
+; x18.macf's own bits.
+.macro mfa(H, L, A, B, XH, XL, RND, D, X, Y, OP) {
+        x18.7 { mac H, L, A, B, #5, #RND, XH, XL | alu D, X, Y, #OP | dec e0, e0, #1 | agua A14, A14, #0, #0 | y #1 | agu e0, e3, #2 | bits #0, #0, #0, #0x80 }
+}
+
+; psp without its flag, the third slot any code: X:[SA] <- SN, SA + 1; XD <- XB op XA by CODE.
+.macro psc(SN, SA, XD, XA, XB, CODE) {
+        x02 { mul s0, s0, s0, s0, #4, #2 | put s0, #5, #0, #1 | x SA, #3, SN | agua SA, SA, #0, R0 | agu e0, e0, R0, #0 | alu XD, XA, XB, #CODE, #0, #0 }
+}
+
+; SD <- X:[LA], LA kept, beside the third slot's adder (pk's CODE 0): a kernel's constant.
+.macro pkc(SD, LA, XD, XA, XB, OP) {
+        x02.vc SD, LA, A0, A0, LA, s0, s0, s0, s0, #1, #(XD >> 2), #(XD & 3), XA, XB, #OP, #0, #0, #0, R0
+}
+
 ; s11 = 2^23 (0x800000: the macf's low word, unsigned). Uses s4.
 .macro c23() {
         ldi s11, #1
@@ -100,9 +117,8 @@ pg:     x03.acp A13, A0, e7, #1 ; the group's first point (s7 clobbered)
         ldi s12, #5
 pr:     pkp(p3, 0, s1, A9, s0, s0, s0, s12, s12, s14, 5, 2, R1) ; x1; s12 -= 1
         pkf(s2, A10, s0, s0, s0, 1, s9, s1, 0, 6, 3, R1) ; x2; s1 >>= s9 (code 6, 627)
-        alu s2, s9, s2, #ASR
-        pk(s3, A11, s0, s0, s0, 4, s0, s2, 5, 0) ; t1; s4 = -x2
-        pk(s5, A12, s0, s0, s0, 0, s0, s0, 0, 0) ; t2
+        pk(s3, A11, s0, s0, s0, 2, s9, s2, 0, 6) ; t1; s2 >>= s9
+        pk(s5, A12, s0, s0, s0, 4, s0, s2, 5, 0) ; t2; s4 = -x2
         x18.macf s6, #5, s2, s3, s13, s11, s8
         x18.macf s6, #5, s1, s5, s6, s8, s8 ; yr
         x18.macf s8, #5, s1, s3, s13, s11, s7
@@ -143,9 +159,8 @@ tzl:    pk(s1, A5, s0, s0, s0, 0, s0, s0, 0, 0)
         pk(s2, A5, s0, s0, s0, 1, s9, s1, 0, 7)
         pk(s3, A5, s0, s0, s0, 2, s9, s2, 0, 7)
         pk(s4, A5, s0, s0, s0, 3, s9, s3, 0, 7)
-        alu s4, s9, s4, #ASRRS
         psp(p3, 0, s1, A6, s12, s12, s14, 5, 0, R0)
-        pks(2, A6, 0, s0, s0, 0)
+        psc(s2, A6, s4, s9, s4, ASRRS)
         jmp #IF_NOT, #3, tzl
         pks(3, A6, 0, s0, s0, 0) ; (delay slot)
         pks(4, A6, 0, s0, s0, 0) ; (delay slot)
@@ -183,8 +198,7 @@ t1j:    pkf(s2, A7, s0, s0, s0, 0, s0, s0, 0, 0, 1, R0) ; sn
         pkf(s1, A7, s0, s0, s0, 3, s0, s2, 5, 0, 2, R5) ; c; s3 = -sn
         pkp(p3, 0, s4, A8, s0, s0, s0, s12, s12, s14, 5, 0, R0) ; re
         pk(s5, A8, s0, s0, s0, 4, s9, s4, 0, 7) ; im; re >> sh
-        alu s5, s9, s5, #ASRRS
-        x18.macf s6, #5, s4, s1, s13, s13, s7
+        mfa(s6, s7, s4, s1, s13, s13, 0, s5, s9, s5, ASRRS) ; im >> sh
         x18.mac s6, #5, s5, s3, s6, s7, s7
         x18.macf s7, #5, s4, s2, s13, s13, s11
         x18.mac s7, #5, s5, s1, s7, s11, s11
@@ -214,10 +228,9 @@ twj:    pkf(s2, A7, s0, s0, s0, 0, s0, s0, 0, 0, 1, R0) ; sn
         yld(s12, ST_N)
 twi:    pkp(p3, 0, s4, A5, s0, s0, s0, s12, s12, s14, 5, 0, R0) ; re
         pkf(s5, A5, s0, s0, s0, 4, s9, s4, 0, 7, 2, R4) ; im; re >> sh
-        alu s5, s9, s5, #ASRRS
         ; each pair rounds in its x18.mac (fact 1217: hi = sat(acc + 2^23) >> 24; the block's
         ; headroom keeps the sums inside 24 bits), so s11 holds the second pair's low word
-        x18.macf s6, #5, s4, s1, s13, s13, s7
+        mfa(s6, s7, s4, s1, s13, s13, 0, s5, s9, s5, ASRRS) ; im >> sh
         x18.mac s6, #5, s5, s3, s6, s7, s7
         x18.macf s7, #5, s4, s2, s13, s13, s11
         x18.mac s7, #5, s5, s1, s7, s11, s11
@@ -254,19 +267,17 @@ twd:
         pksf(6, A6, 0, s0, s0, 0, 3, R2) ; (delay slot)
 }
 
-; radix 4 (bfly4)
+; radix 4 (bfly4): the loads by F0, F2, F1, F3 (R4 = 4 m), so that each pair's sum and
+; difference run beside the next loads
 .macro kb4(K) {
-        pk(s1, A5, s0, s0, s0, 0, s0, s0, 0, 0) ; F0
-        pkf(s2, A5, s0, s0, s0, 0, s0, s0, 0, 0, 2, R1)
-        pk(s3, A5, s0, s0, s0, 0, s0, s0, 0, 0) ; F1
-        pkf(s4, A5, s0, s0, s0, 0, s0, s0, 0, 0, 2, R1)
-        pk(s5, A5, s0, s0, s0, 0, s0, s0, 0, 0) ; F2
-        pkf(s6, A5, s0, s0, s0, 9, s1, s5, 5, 0, 2, R1) ; s5r = F0 - F2
-        pk(s7, A5, s0, s0, s0, 1, s1, s5, 0, 0) ; F3; f0r = F0 + F2
-        pkf(s8, A5, s0, s0, s0, 10, s2, s6, 5, 0, 3, R2) ; s5i
-        alu s2, s2, s6, #OP_ADD ; f0i
-        alu s5, s3, s7, #OP_ADD ; s3r = F1 + F3
-        alu s3, s3, s7, #OP_SUB ; s4r = F1 - F3
+        pkf(s1, A5, s0, s0, s0, 0, s0, s0, 0, 0, 2, R4) ; F0r
+        pkf(s5, A5, s0, s0, s0, 0, s0, s0, 0, 0, 0, R0) ; F2r
+        pkf(s6, A5, s0, s0, s0, 9, s1, s5, 5, 0, 3, R4) ; F2i; s5r = F0 - F2
+        pkf(s2, A5, s0, s0, s0, 1, s1, s5, 0, 0, 2, R1) ; F0i; f0r = F0 + F2
+        pkf(s3, A5, s0, s0, s0, 10, s2, s6, 5, 0, 2, R4) ; F1r; s5i
+        pkf(s7, A5, s0, s0, s0, 2, s2, s6, 0, 0, 0, R0) ; F3r; f0i
+        pkf(s8, A5, s0, s0, s0, 5, s3, s7, 0, 0, 3, R4) ; F3i; s3r = F1 + F3
+        pkf(s4, A5, s0, s0, s0, 3, s3, s7, 5, 0, 3, R1) ; F1i; s4r = F1 - F3
         alu s6, s4, s8, #OP_ADD ; s3i
         alu s4, s4, s8, #OP_SUB ; s4i
         alu s7, s1, s5, #OP_ADD ; X0r
@@ -282,24 +293,21 @@ twd:
         pksf(8, A6, 0, s0, s0, 0, 3, R2) ; (delay slot)
 }
 
-; radix 3 (bfly3): s12 = epi3
+; radix 3 (bfly3): s12 = epi3; the loads by F0r, F1r, F2r, F2i, F1i, F0i (R8 = 2 m)
 .macro kb3(K) {
-        pk(s1, A5, s0, s0, s0, 0, s0, s0, 0, 0) ; F0
-        pkf(s2, A5, s0, s0, s0, 0, s0, s0, 0, 0, 2, R1)
-        pk(s3, A5, s0, s0, s0, 0, s0, s0, 0, 0) ; F1
-        pkf(s4, A5, s0, s0, s0, 0, s0, s0, 0, 0, 2, R1)
-        pk(s5, A5, s0, s0, s0, 0, s0, s0, 0, 0) ; F2
-        pkf(s6, A5, s0, s0, s0, 7, s3, s5, 0, 0, 3, R2) ; s3r = F1 + F2
-        alu s3, s3, s5, #OP_SUB ; s0r = F1 - F2
+        pkf(s1, A5, s0, s0, s0, 0, s0, s0, 0, 0, 2, R8) ; F0r
+        pkf(s3, A5, s0, s0, s0, 0, s0, s0, 0, 0, 2, R8) ; F1r
+        pkf(s5, A5, s0, s0, s0, 0, s0, s0, 0, 0, 0, R0) ; F2r
+        pkf(s6, A5, s0, s0, s0, 7, s3, s5, 0, 0, 3, R8) ; F2i; s3r = F1 + F2
+        pkf(s4, A5, s0, s0, s0, 3, s3, s5, 5, 0, 3, R8) ; F1i; s0r = F1 - F2
+        pkf(s2, A5, s0, s0, s0, 9, s14, s7, 0, 6, 0, R0) ; F0i; s3r / 2
         alu s8, s4, s6, #OP_ADD ; s3i
         alu s4, s4, s6, #OP_SUB ; s0i
-        alu s9, s14, s7, #ASR
         alu s9, s1, s9, #OP_SUB ; fm.r = F0r - s3r / 2
         alu s10, s14, s8, #ASR
-        alu s10, s2, s10, #OP_SUB ; fm.i
         alu s5, s1, s7, #OP_ADD ; X0r
         pksm(5, A6, s3, s3, s12, 6, s2, s8, 0) ; s0r epi3; X0i
-        pksmf(6, A6, s4, s4, s12, 0, s0, s0, 0, 2, R1) ; s0i epi3
+        pksmf(6, A6, s4, s4, s12, 10, s2, s10, 5, 2, R1) ; s0i epi3; fm.i
         alu s5, s9, s4, #OP_SUB ; X1r = fm.r - s0.i
         pks(5, A6, 6, s10, s3, 0) ; X1i = fm.i + s0.r
         pksf(6, A6, 5, s9, s4, 0, 2, R1) ; X2r = fm.r + s0.i
@@ -309,74 +317,66 @@ twd:
         pksf(6, A6, 0, s0, s0, 0, 3, R2) ; (delay slot)
 }
 
-; dot into H: H = HI + round((a ca + b cb) / 2^23), the constants at X:[CA], X:[CB] (s12).
-.macro kdot(H, HI, A, CA, B, CB) {
-        ldi s13, #0             ; HI may be s13, zeroed (fact 1214)
-        dld s12, CA, s0, e15
-        x18.macf H, #5, A, s12, HI, s11, s13
-        dld s12, CB, s0, e15
-        x18.macf H, #5, B, s12, H, s13, s13
-}
-
-; kdot with HI not s13.
-.macro kdoth(H, HI, A, CA, B, CB) {
-        dld s12, CA, s0, e15
-        x18.macf H, #5, A, s12, HI, s11, s13
-        dld s12, CB, s0, e15
-        x18.macf H, #5, B, s12, H, s13, s13
-}
-
-; radix 5 (bfly5): the points through A5, A9..A12 (A15 = 2 m), the constants at A2 ya.r, A3
-; yb.r, A4 ya.i, A7 yb.i, A8 -yb.i, A13 -ya.i. Loads leave each pointer on its point's re
-; (+1, then -1); the stores step it on by 2.
-.macro kb5() {
+; radix 5 (bfly5) at A5, back to K while A5 is short of R10: the points through A5, A9..A12
+; (A15 = 2 m), the constants at A2 ya.r, A3 yb.r, A4 ya.i, A7 yb.i, A8 -yb.i, A13 -ya.i. Loads
+; leave each pointer on its point's re (+1, then -1); the stores step it on by 2. Pn = Fn + F(5-n),
+; Mn = Fn - F(5-n); each dot is two taps from a low word of 2^23 (s11), the constant loaded before.
+.macro kb5(K) {
         x02.aa A9, A5, R8, #2, A10, A15
         x02.aa A11, A10, R8, #2, A12, A15
-        pk(s1, A5, s0, s0, s0, 0, s0, s0, 0, 0) ; F0
-        pkf(s2, A5, s0, s0, s0, 0, s0, s0, 0, 0, 1, R0)
-        pk(s3, A9, s0, s0, s0, 0, s0, s0, 0, 0) ; F1
-        pkf(s4, A9, s0, s0, s0, 0, s0, s0, 0, 0, 1, R0)
-        pk(s5, A10, s0, s0, s0, 0, s0, s0, 0, 0) ; F2
-        pkf(s6, A10, s0, s0, s0, 0, s0, s0, 0, 0, 1, R0)
-        pk(s7, A11, s0, s0, s0, 0, s0, s0, 0, 0) ; F3
-        pkf(s8, A11, s0, s0, s0, 15, s5, s7, 5, 0, 1, R0) ; M2r
-        pk(s9, A12, s0, s0, s0, 5, s5, s7, 0, 0) ; F4; P2r
-        pkf(s10, A12, s0, s0, s0, 7, s0, s15, 0, 0, 1, R0) ; s7 = M2r
-        alu s15, s6, s8, #OP_SUB
-        alu s6, s6, s8, #OP_ADD ; P2i
-        alu s8, s15, s0, #OP_ADD ; M2i
-        alu s15, s3, s9, #OP_SUB
-        alu s3, s3, s9, #OP_ADD ; P1r
-        alu s9, s15, s0, #OP_ADD ; M1r
-        alu s15, s4, s10, #OP_SUB
-        alu s4, s4, s10, #OP_ADD ; P1i
-        alu s10, s15, s0, #OP_ADD ; M1i
+        pk(s3, A9, s0, s0, s0, 13, s14, s14, 5, 0) ; F1r; s13 = 0
+        pkf(s4, A9, s0, s0, s0, 0, s0, s0, 0, 0, 1, R0) ; F1i
+        pk(s9, A12, s0, s0, s0, 0, s0, s0, 0, 0) ; F4r
+        pkf(s10, A12, s0, s0, s0, 15, s3, s9, 5, 0, 1, R0) ; F4i; M1r
+        pk(s5, A10, s0, s0, s0, 3, s3, s9, 0, 0) ; F2r; P1r
+        pkf(s6, A10, s0, s0, s0, 9, s4, s10, 5, 0, 1, R0) ; F2i; M1i
+        pk(s7, A11, s0, s0, s0, 4, s4, s10, 0, 0) ; F3r; P1i
+        pkf(s8, A11, s0, s0, s0, 10, s5, s7, 5, 0, 1, R0) ; F3i; M2r
+        pk(s1, A5, s0, s0, s0, 5, s5, s7, 0, 0) ; F0r; P2r
+        pkf(s2, A5, s0, s0, s0, 7, s6, s8, 5, 0, 1, R0) ; F0i; M2i
         ; real parts: s6r = M1i ya.i + M2i yb.i; s12r = M2i ya.i - M1i yb.i
-        kdot(s15, s13, s10, A4, s8, A7)
-        kdot(s10, s13, s10, A8, s8, A4)
-        kdoth(s8, s1, s3, A2, s5, A3) ; s5r
-        alu s13, s8, s15, #OP_SUB
-        pks(13, A9, 13, s8, s15, 0) ; X1r; X4r
-        pks(13, A12, 0, s0, s0, 0)
-        kdoth(s8, s1, s3, A3, s5, A2) ; s11r
-        alu s13, s8, s10, #OP_ADD
-        pks(13, A10, 13, s8, s10, 5) ; X2r; X3r
-        pks(13, A11, 13, s3, s5, 0)
-        alu s13, s1, s13, #OP_ADD
-        pks(13, A5, 0, s0, s0, 0) ; X0r
+        pkc(s12, A4, 6, s6, s8, 0) ; P2i
+        x18.macf s8, #5, s9, s12, s13, s11, s13
+        pkc(s12, A7, 0, s0, s0, 0)
+        x18.macf s8, #5, s7, s12, s8, s13, s13 ; s6r
+        pkc(s12, A8, 13, s14, s14, 5)
+        x18.macf s9, #5, s9, s12, s13, s11, s13
+        pkc(s12, A4, 0, s0, s0, 0)
+        x18.macf s9, #5, s7, s12, s9, s13, s13 ; s12r
+        pkc(s12, A2, 0, s0, s0, 0)
+        x18.macf s7, #5, s3, s12, s1, s11, s13
+        pkc(s12, A3, 0, s0, s0, 0)
+        x18.macf s7, #5, s5, s12, s7, s13, s13 ; s5r = F0r + P1r ya.r + P2r yb.r
+        alu s13, s7, s8, #OP_SUB
+        pks(13, A9, 8, s7, s8, 0) ; X1r; X4r
+        pks(8, A12, 0, s0, s0, 0)
+        x18.macf s7, #5, s3, s12, s1, s11, s13
+        pkc(s12, A2, 8, s3, s5, 0)
+        x18.macf s7, #5, s5, s12, s7, s13, s13 ; s11r = F0r + P1r yb.r + P2r ya.r
+        pkc(s12, A4, 13, s7, s9, 0) ; the imaginary parts' first constant
+        pks(13, A10, 9, s7, s9, 5) ; X2r = s11r + s12r; X3r
+        pks(9, A11, 8, s1, s8, 0)
+        pks(8, A5, 13, s14, s14, 5) ; X0r; s13 = 0
         ; imaginary parts: -s6i = M1r ya.i + M2r yb.i; s12i = M1r yb.i - M2r ya.i
-        kdot(s15, s13, s9, A4, s7, A7)
-        kdot(s9, s13, s9, A7, s7, A13)
-        kdoth(s8, s2, s4, A2, s6, A3) ; s5i
-        alu s13, s8, s15, #OP_ADD
-        pks(13, A9, 13, s8, s15, 5) ; X1i; X4i
-        pks(13, A12, 0, s0, s0, 0)
-        kdoth(s8, s2, s4, A3, s6, A2) ; s11i
-        alu s13, s8, s9, #OP_ADD
-        pks(13, A10, 13, s8, s9, 5) ; X2i; X3i
-        pks(13, A11, 13, s4, s6, 0)
-        alu s13, s2, s13, #OP_ADD
-        pks(13, A5, 0, s0, s0, 0) ; X0i
+        x18.macf s8, #5, s15, s12, s13, s11, s3
+        pkc(s12, A7, 0, s0, s0, 0)
+        x18.macf s8, #5, s10, s12, s8, s3, s3 ; -s6i
+        x18.macf s9, #5, s15, s12, s13, s11, s3
+        pkc(s12, A13, 0, s0, s0, 0)
+        x18.macf s9, #5, s10, s12, s9, s3, s3 ; s12i
+        pkc(s12, A2, 0, s0, s0, 0)
+        x18.macf s7, #5, s4, s12, s2, s11, s3
+        x18.macf s1, #5, s6, s12, s2, s11, s5
+        pkc(s12, A3, 10, s4, s6, 0)
+        mfa(s7, s3, s6, s12, s7, s3, 0, s10, s2, s10, OP_ADD) ; s5i; X0i
+        mfa(s1, s5, s4, s12, s1, s5, 0, s13, s7, s8, OP_ADD) ; s11i; X1i
+        pks(13, A9, 8, s7, s8, 5) ; X4i
+        pks(8, A12, 13, s1, s9, 0) ; X2i = s11i + s12i
+        pks(10, A5, 9, s1, s9, 5) ; X0i; X3i
+        pcond p3, R10, A5, #30
+        jmp #3, #3, K
+        pks(13, A10, 0, s0, s0, 0) ; (delay slot)
+        pks(9, A11, 0, s0, s0, 0) ; (delay slot)
 }
 
 ; The post-rotation: point c's (re, im) = FB[2c + 1], FB[2c], each rnd(>> sh), with t0 =
@@ -405,9 +405,8 @@ po:     pk(s1, A9, s0, s0, s0, 0, s0, s0, 0, 0) ; im
         pk(s4, A12, s0, s0, s0, 5, s0, s1, 5, 0) ; t1; -im
         x18.macf s6, #5, s2, s3, s13, s11, s8
         x18.macf s6, #5, s1, s4, s6, s8, s8
-        x18.macf s8, #5, s2, s4, s13, s11, s7
+        mfa(s8, s7, s2, s4, s13, s11, 0, s6, s10, s6, ASRRS)
         x18.macf s8, #5, s5, s3, s8, s7, s7
-        alu s6, s10, s6, #ASRRS
         pcond p3, R3, A9, #30
         alujmp(3, p3, po, ASRRS, s8, s10, s8)
         pksf(6, A13, 0, s0, s0, 0, 2, R2) ; (delay slot)
@@ -496,6 +495,7 @@ stg1:   ycpy(SV_ST, s13, STW)
         lda A5, #FB
         lda A6, #FB
         yld(s1, ST_2M)
+        rmv(R4, s1, s1, OP_ADD) ; 4 m (kb4)
         ldi s3, #FB
         alu s3, s3, s1, #OP_ADD
         ys(SV_GE)
@@ -518,11 +518,7 @@ kgj:    yld(s4, ST_P)
         jmp #3, #3, r2
         lda A2, #SX_K           ; (delay slot)
         nop()                   ; (delay slot)
-r5:     kb5()
-        pcond p3, R10, A5, #30
-        jmp #3, #3, r5
-        nop()                   ; (delay slot)
-        nop()                   ; (delay slot)
+r5:     kb5(r5)
 kt:     x02.aa A5, A5, R3, #2, A6, A0
         pcond p3, R9, A5, #30
         jmp #3, #3, kgi1
